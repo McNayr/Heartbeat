@@ -1,0 +1,21 @@
+# User unit: bring a Compose service up at login, for hosts where Docker is
+# socket-activated (docker.service disabled, docker.socket enabled), where a
+# restart policy alone does not survive a reboot.
+#
+# Install: install -Dm644 <this file> ~/.config/systemd/user/<svc>.service
+#          systemctl --user daemon-reload && systemctl --user enable --now <svc>.service
+# Undo:    systemctl --user disable --now <svc>.service && rm ~/.config/systemd/user/<svc>.service
+
+[Unit]
+Description=<Service> (Docker Compose)
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=<absolute path to the compose directory>
+ExecStart=/usr/bin/docker compose up -d --wait --wait-timeout 120
+ExecStop=/usr/bin/docker compose stop
+TimeoutStartSec=180
+
+[Install]
+WantedBy=default.target

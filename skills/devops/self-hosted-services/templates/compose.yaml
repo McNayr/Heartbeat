@@ -1,0 +1,30 @@
+# Starter: one self-hosted service, private by default. Replace every <...>.
+# Pin by digest:
+#   docker pull <repo>:<tag>
+#   docker image inspect <repo>:<tag> --format '{{index .RepoDigests 0}}'
+# Compose interpolates $VAR in this file: write $$ for a literal dollar sign.
+name: <project>
+
+services:
+  <service>:
+    image: <repo>:<tag>@sha256:<digest>
+    container_name: <service>
+    restart: unless-stopped
+    env_file: ./auth.env          # git-ignored, mode 600: secrets and private URLs
+    volumes:
+      - ./<config-file>:/<app>/<config-file>:ro
+      - <service>-data:/<app>/data
+    ports:
+      - "127.0.0.1:<host-port>:<container-port>"   # local health checks only
+    healthcheck:
+      # HTTP check with bash only, for images without curl or wget.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/<container-port> && printf 'GET <health-path> HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s          # fast checks while starting, so `up --wait` returns quickly
+
+volumes:
+  <service>-data:
+    name: <service>-data

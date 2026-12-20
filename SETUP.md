@@ -26,6 +26,8 @@ skip the others.
 | Part | What it gives them | Needs |
 | --- | --- | --- |
 | Hermes | one agent for every project, with skills, profiles and a kanban board | the Hermes install and a model login |
+| Skills | 37 Hermes skills: planning, reviews, debugging, Obsidian, Herdr, Android, Godot, self-hosted services | Hermes |
+| Agent catalogs | 172 Claude Code and 175 Codex specialist agents (reviewer, debugger, security auditor and more) | Claude Code or Codex |
 | Herdr | a workspace per project, agents side by side with their live status | the Herdr install |
 | Console | a local web app: project map, live agents, kanban board, usage, orchestrator chat | `uv`, Node.js 22 or newer |
 | Orchestrator | a Hermes profile that plans work and hands it to other agents; chat with it in the Console | Hermes and the Console |
@@ -65,6 +67,10 @@ scripts/install_runtime_links.sh    # the Heartbeat skill for Claude Code, Codex
 scripts/self_test.sh                # check: ends with "PASSED"
 ```
 
+If they want the agent catalogs: `agents/install_agents.sh` (check:
+`agents/install_agents.sh --check`). It never overwrites an agent file they
+changed unless they agree to `--force`, which backs theirs up first.
+
 ## 4. Hermes
 
 Check: `hermes --version`.
@@ -80,6 +86,7 @@ Check: `hermes --version`.
    integrations/hermes/install_heartbeat_skill.sh         # the Heartbeat skill
    integrations/hermes/install_opsec_skill.sh             # scan before publishing anything
    integrations/hermes/install_program_status_plugin.sh   # tells Herdr and the Console when Hermes works or waits
+   skills/install_skills.sh                               # the kit's other skills, if they want them (--check reports)
    mkdir -p ~/.local/bin && ln -sf "$HEARTBEAT_HOME/integrations/hermes/bin/hermes-hb" ~/.local/bin/hermes-hb
    ```
 
