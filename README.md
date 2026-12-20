@@ -25,6 +25,10 @@ is not.
   Antigravity), `CLAUDE.md` (Claude Code) and `GEMINI.md` (Gemini CLI), plus
   one Heartbeat skill shared by all of them
   ([integrations/skills/heartbeat/SKILL.md](./integrations/skills/heartbeat/SKILL.md)).
+- **hermes-bag** ([hermes-bag/](./hermes-bag/README.md)): command-line
+  helpers for Hermes or any agent with a terminal: one compact startup read
+  for every project (`prime`), lane checkpoints that survive a crash or a new
+  session, and usage and log checks that set the operating mode.
 - **Opsec skill**: scans a repository for secrets, personal details and
   machine paths before you publish it
   ([integrations/hermes/skills/opsec/SKILL.md](./integrations/hermes/skills/opsec/SKILL.md)).
@@ -46,6 +50,8 @@ You need Linux or macOS with `bash`, `git`, `python3` and `rg` (ripgrep).
    use Hermes, also run `integrations/hermes/install_heartbeat_skill.sh` and
    `integrations/hermes/install_opsec_skill.sh`.
 3. Check the install: `scripts/self_test.sh`, then `scripts/preflight.sh`.
+   hermes-bag needs no install: try `python3 -m hermes_bag.cli prime` from
+   `hermes-bag/`.
 4. Register your first project: [PROJECTS.md](./PROJECTS.md) explains how.
 
 Then start your agent and say **"Open Heartbeat"**.
@@ -70,6 +76,8 @@ Then start your agent and say **"Open Heartbeat"**.
 | Usage left this session | `scripts/session_usage_check.sh` | [USAGE_AND_LIMITS.md](./USAGE_AND_LIMITS.md) |
 | Codex agent catalog health | `scripts/agent_maintenance_check.sh` | [AGENT_MAINTENANCE.md](./AGENT_MAINTENANCE.md) |
 | Monthly review of the system | `scripts/monthly_os_review.sh` | [MONTHLY_OS_REVIEW.md](./MONTHLY_OS_REVIEW.md) |
+| Startup read for every project | `python3 -m hermes_bag.cli prime` in `hermes-bag/` | [hermes-bag/README.md](./hermes-bag/README.md) |
+| Save a lane's restart point | `python3 -m hermes_bag.cli checkpoint --json <payload> --target . --lane <slug>` | [hermes-bag/README.md](./hermes-bag/README.md) |
 | Publish without leaking | the opsec skill | [opsec SKILL.md](./integrations/hermes/skills/opsec/SKILL.md) |
 
 ## Map
@@ -87,3 +95,7 @@ Then start your agent and say **"Open Heartbeat"**.
 
 The registry, board and logs start blank: fill them with your own projects,
 and adjust the rules to fit how you work.
+
+## License
+
+MIT: see [LICENSE](./LICENSE).

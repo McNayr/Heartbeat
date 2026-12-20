@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.python-version
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Build/package output
+build/
+dist/
+*.egg-info/
+
+# Hermes bag generated runtime state
+.hermes-bag/
+tmp/
+SESSION_CONTEXT_CHECKPOINT.md
+checkpoints/
+docs/FAILURES.md
+*.checkpoint.md
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.token
+secrets.*
+
+# Editor/OS noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
