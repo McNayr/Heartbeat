@@ -16,6 +16,14 @@ for a in "$@"; do
   esac
 done
 backup="${XDG_STATE_HOME:-$HOME/.local/state}/heartbeat-kit/skill-backups/$(date +%Y%m%d-%H%M%S)"
+# same files with the same bytes, ignoring __pycache__, *.pyc and dotfiles
+# (find and cmp only: works with the macOS, Linux and BusyBox tools)
+list_files() { (cd "$1" && find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -name '.*' | LC_ALL=C sort); }
+same_tree() {
+  local f
+  [ "$(list_files "$1")" = "$(list_files "$2")" ] || return 1
+  while IFS= read -r f; do cmp -s "$1/$f" "$2/$f" || return 1; done < <(list_files "$1")
+}
 new=0 same=0 differ=0
 while IFS= read -r md; do
   rel="${md#"$here"/}"
@@ -27,7 +35,7 @@ while IFS= read -r md; do
       mkdir -p "$dest/$(dirname "$rel")"
       cp -R "$here/$rel" "$dest/$rel"
     fi
-  elif diff -rq -x __pycache__ -x '*.pyc' -x '.*' "$here/$rel" "$dest/$rel" >/dev/null 2>&1; then
+  elif same_tree "$here/$rel" "$dest/$rel"; then
     same=$((same + 1))
   elif [ "$check" = 0 ] && [ "$force" = 1 ]; then
     differ=$((differ + 1))
