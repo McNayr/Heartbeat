@@ -10,6 +10,16 @@ fi
 printf '\nHeartbeat Preflight\n'
 printf '=========================\n\n'
 
+# The launch brings the Heartbeat Console web app up unless a session already did
+# (operator request 2026-11-09). It runs first so a failing self-test (which ends
+# preflight) cannot skip it; check modes only report. Never fails preflight.
+printf 'Step 0: Heartbeat Console\n'
+if [ "$CHECK_ONLY" = "1" ]; then
+  "$BASE/scripts/console_up.sh" --status || printf 'Console: status unavailable\n'
+else
+  "$BASE/scripts/console_up.sh" || printf 'Console: WARN console_up.sh failed\n'
+fi
+
 printf '\nStep 1: Heartbeat self-test\n'
 HEARTBEAT_IN_PREFLIGHT=1 "$BASE/scripts/self_test.sh"
 

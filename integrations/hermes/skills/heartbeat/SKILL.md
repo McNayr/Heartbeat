@@ -12,21 +12,31 @@ is not.
 
 ## Open Heartbeat
 
-Do the orientation immediately — do not just acknowledge.
+Startup is orientation, not work. Run these two together, in one batch, then
+reply; do not just acknowledge.
 
-1. Run the launcher (prints runtime, startup path, and registered briefs):
-   `"$HEARTBEAT_HOME/bin/heartbeat.sh"`
-2. Read `PROJECTS.md` (priority order) and `MISSION_BOARD.md` (one-line state
-   per project). Do not read every brief or root doc.
-3. Offer preflight before project work: `"$HEARTBEAT_HOME/scripts/preflight.sh"`.
-4. Present the resume candidates in priority order with state and resume point,
-   then ask what to resume or whether to start something new. If the user
-   already named a project, skip the question.
-5. For the chosen project open, in order: `projects/<name>.md` brief, then the
-   project's `README.md`, `CURRENT_STATE.md`/`RESUME.md`, `SESSION_SAVE.md`,
-   `TODO.md`, the latest `CHRONOLOGY.md` window, and any runbook the brief names.
+- `cd "$HEARTBEAT_HOME/hermes-bag" && python3 -m hermes_bag.cli prime`: every
+  active project with its next step, the operating mode and the agent limits.
+- `"$HEARTBEAT_HOME/scripts/preflight.sh"`: Step 0 brings the Heartbeat Console
+  up at http://127.0.0.1:8787, then the self-test, agent check and usage
+  tracker.
 
-Full ladder: `START_HERE.md`. Runtime-specific notes: `RUNTIMES.md`.
+Reply in this shape and nothing more: `Heartbeat is open; preflight <result>;
+Console <up|started> at http://127.0.0.1:8787.` (report a `Console:` warning or
+"not set up" line as it is), one line for the mode, the projects as numbered
+candidates (name, state, next move), and the one you recommend. Make no other
+call until the user picks. With no projects yet, offer to register the first
+one (`PROJECTS.md`).
+
+`resume <project>`, or a project already named: run
+`cd "$HEARTBEAT_HOME/hermes-bag" && python3 -m hermes_bag.cli prime --project <slug>`
+and `"$HEARTBEAT_HOME/scripts/console_up.sh"` together, then open in order
+`projects/<name>.md`, the project's `README.md`, `CURRENT_STATE.md`/`RESUME.md`,
+`SESSION_SAVE.md`, `TODO.md`, the latest `CHRONOLOGY.md` window, and any
+runbook the brief names.
+
+Full ladder: `START_HERE.md`. Runtime notes: `RUNTIMES.md`. Setup problems:
+`scripts/doctor.sh`.
 
 ## While Working
 

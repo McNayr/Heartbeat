@@ -228,6 +228,70 @@ stop() {
   health >/dev/null && printf 'Console: still answering at %s (started outside this script; stop it where it was started)\n' "$URL"
 }
 
+# A fresh kit that skipped the Console: say so instead of failing.
+if [ ! -f "$REPO/frontend/dist/index.html" ] && ! curl -fsS --max-time 2 "$URL/api/health" >/dev/null 2>&1; then
+  printf 'Console: not set up yet (build it once: cd "%s/frontend" && npm ci && npm run build)\n' "$REPO"
+  exit 0
+fi
+
+# macOS has no systemd: the Console, and the orchestrator gateway when its profile
+# exists, run as background process groups that outlive this shell, remembered by
+# pid files. HEARTBEAT_OS=Darwin exercises this path on Linux (tests).
+if [ "${HEARTBEAT_OS:-$(uname -s)}" = Darwin ]; then
+  RUNDIR="${HEARTBEAT_RUNTIME_DIR:-$HOME/Library/Caches/heartbeat}"
+  LOGDIR="${HEARTBEAT_LOG_DIR:-$HOME/Library/Logs/heartbeat}"
+  mkdir -p "$RUNDIR" "$LOGDIR"
+  answers() { curl -fsS --max-time 2 "$1" >/dev/null 2>&1; }
+  bg_stop() {  # name
+    local f="$RUNDIR/$1.pid"
+    if [ -f "$f" ]; then
+      kill -- "-$(cat "$f")" 2>/dev/null || kill "$(cat "$f")" 2>/dev/null || true
+      rm -f "$f"
+    fi
+  }
+  bg_start() {  # name, command...
+    local name="$1"
+    shift
+    set -m
+    nohup "$@" >>"$LOGDIR/$name.log" 2>&1 </dev/null &
+    echo "$!" >"$RUNDIR/$name.pid"
+    set +m
+  }
+  mac_report() {  # word
+    local chat=""
+    if answers "$OURL/health"; then chat=" (orchestrator chat on)"; fi
+    if answers "$URL/api/health"; then
+      printf 'Console: %s at %s%s\n' "$1" "$URL" "$chat"
+    else
+      printf 'Console: down at %s\n' "$URL"
+    fi
+  }
+  case "${1:-}" in
+    --status) mac_report up; exit 0 ;;
+    --stop) bg_stop "$U_CONSOLE"; bg_stop "$U_ORCH"; printf 'Console: stopped\n'; exit 0 ;;
+    --restart) bg_stop "$U_CONSOLE"; bg_stop "$U_ORCH"; sleep 1 ;;
+  esac
+  if answers "$URL/api/health"; then mac_report up; exit 0; fi
+  # Started earlier but unreachable from here (an agent sandbox can block localhost): no second copy.
+  if [ -f "$RUNDIR/$U_CONSOLE.pid" ] && kill -0 "$(cat "$RUNDIR/$U_CONSOLE.pid")" 2>/dev/null; then
+    printf 'Console: running, not reachable from here; open %s in a browser (log: %s/%s.log)\n' "$URL" "$LOGDIR" "$U_CONSOLE"
+    exit 0
+  fi
+  if [ "${HEARTBEAT_CONSOLE_AUTOSTART:-1}" = 0 ]; then printf 'Console: down at %s (autostart off)\n' "$URL"; exit 0; fi
+  if grep -q '^API_SERVER_ENABLED=true' "$PHOME/.env" 2>/dev/null && ! answers "$OURL/health"; then
+    bg_start "$U_ORCH" "$REPO/scripts/orchestrator-gateway.sh" run
+  fi
+  bg_start "$U_CONSOLE" env HEARTBEAT_CONSOLE_PORT="$PORT" "$REPO/scripts/dev.sh"
+  i=0
+  while [ "$i" -lt "$WAIT" ]; do
+    if answers "$URL/api/health"; then mac_report started; exit 0; fi
+    sleep 1
+    i=$((i + 1))
+  done
+  printf 'Console: WARN not answering after %ss; log: %s/%s.log\n' "$WAIT" "$LOGDIR" "$U_CONSOLE"
+  exit 0
+fi
+
 case "${1:-}" in
   "" | --ensure) ensure ;;
   --status) status ;;

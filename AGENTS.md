@@ -11,11 +11,14 @@ Codex, Antigravity, Gemini CLI, Hermes). Runtime-specific details:
 
 (or "Open Heartbeat", "where are we", "what's next", "resume <project>")
 
-Follow [START_HERE.md](./START_HERE.md). In short: orient from files, list
-resume candidates from [PROJECTS.md](./PROJECTS.md) /
-[MISSION_BOARD.md](./MISSION_BOARD.md), ask what to resume (unless a project was
-named), then open that project's brief in `projects/` and its own state files.
-Do the orientation immediately — don't just acknowledge the request.
+Run the startup in one batch, then reply (the Heartbeat skill has the reply
+shape): `cd "$HEARTBEAT_HOME/hermes-bag" && python3 -m hermes_bag.cli prime`
+and `"$HEARTBEAT_HOME/scripts/preflight.sh"`, whose Step 0 brings the
+Heartbeat Console up at http://127.0.0.1:8787. List the projects as numbered
+candidates with their next move, recommend one, and wait for the pick (unless
+a project was named). Then open that project's brief in `projects/` and its own
+state files. Do the orientation immediately — don't just acknowledge the
+request. Full ladder: [START_HERE.md](./START_HERE.md).
 
 ## Non-Negotiables
 

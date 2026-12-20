@@ -6,11 +6,20 @@ every project's state in plain Markdown files, so any session in any of these
 tools can pick up exactly where the last one stopped. Files are memory; chat
 is not.
 
-**Set up with an agent:** tell Claude Code, Codex, Hermes or any agent with a
-terminal: "Set up Heartbeat from https://github.com/McNayr/Heartbeat by
-following its SETUP.md." It asks before installing anything and leaves logins
-to you. [SETUP.md](./SETUP.md) is also the full guide if you would rather do
-it yourself.
+## Quick Start
+
+Open Codex, Claude Code, Hermes or any agent with a terminal, and paste:
+
+```text
+Set up Heartbeat from https://github.com/McNayr/Heartbeat by following its SETUP.md.
+```
+
+It asks which parts you want, asks before installing anything, and leaves
+logins to you. When it is done, type `hb` in a terminal: your agent opens
+Heartbeat, lists your projects and starts the web Console at
+http://127.0.0.1:8787. `hb doctor` checks every part of the setup.
+[SETUP.md](./SETUP.md) is also the full guide if you would rather do it by
+hand.
 
 ## What's Inside
 
@@ -73,7 +82,8 @@ with its check.
    Open a new terminal afterwards so the variable is set.
 2. Link the Heartbeat skill into Claude Code, Codex and Antigravity/Gemini
    with `scripts/install_runtime_links.sh` (add `--check` to only report),
-   then check with `scripts/self_test.sh`. `agents/install_agents.sh` adds the
+   then check with `scripts/self_test.sh`, and link `bin/hb` into
+   `~/.local/bin` (`hb` opens Heartbeat). `agents/install_agents.sh` adds the
    specialist agents for Claude Code and Codex. hermes-bag needs no install:
    try `python3 -m hermes_bag.cli prime` from `hermes-bag/`.
 3. Hermes (optional): install it with
@@ -104,8 +114,9 @@ Then start your agent and say **"Open Heartbeat"**.
 
 ## Daily Loop
 
-1. **"Open Heartbeat"**: the agent lists your projects in priority order and
-   asks which one to resume.
+1. **`hb`** (or tell your agent "Open Heartbeat"): the agent lists your
+   projects in priority order, starts the Console, and asks which one to
+   resume.
 2. **Work**: the agent keeps that project's state in the project's own files
    and asks before anything risky ([AUTONOMY.md](./AUTONOMY.md)).
 3. **"Close out"** (or "save"): the agent records the restart point, updates
@@ -115,6 +126,9 @@ Then start your agent and say **"Open Heartbeat"**.
 
 | Need | Command | Read |
 | --- | --- | --- |
+| Open Heartbeat in your agent | `hb` (`hb resume <project>`) | [SETUP.md](./SETUP.md) |
+| Check the whole setup | `hb doctor` (`scripts/doctor.sh`) | [SETUP.md](./SETUP.md) |
+| Open the Console | `hb console` | [console/README.md](./console/README.md) |
 | Orient | `bin/heartbeat.sh` | [START_HERE.md](./START_HERE.md) |
 | Check before project work | `scripts/preflight.sh` | [PREFLIGHT.md](./PREFLIGHT.md) |
 | Is Heartbeat itself healthy | `scripts/self_test.sh` | [SELF_TEST.md](./SELF_TEST.md) |

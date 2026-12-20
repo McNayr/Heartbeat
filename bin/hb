@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# hb: open Heartbeat in one step.
+#   hb                      your agent opens in the Heartbeat folder, already asked to "Open Heartbeat"
+#   hb codex|claude|hermes  the same with that agent (default: $HEARTBEAT_AGENT, else the first one installed)
+#   hb resume <project>     your agent opens resuming that project
+#   hb console              start the Heartbeat Console if needed and open it in the browser
+#   hb doctor               check every part of the setup (read-only)
+set -euo pipefail
+KIT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+HB="${HEARTBEAT_HOME:-$KIT}"
+agent="${HEARTBEAT_AGENT:-}"
+prompt="Open Heartbeat"
+case "${1:-}" in
+  -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+  doctor) shift; exec "$HB/scripts/doctor.sh" "$@" ;;
+  console)
+    "$HB/scripts/console_up.sh"
+    url="http://127.0.0.1:${HEARTBEAT_CONSOLE_PORT:-8787}"
+    if [ "$(uname -s)" = Darwin ]; then open "$url"
+    elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 &
+    else echo "Open $url in your browser."; fi
+    exit 0 ;;
+  resume)
+    [ -n "${2:-}" ] || { echo "usage: hb resume <project> [codex|claude|hermes]" >&2; exit 2; }
+    prompt="resume $2"; shift 2 ;;
+  codex|claude|hermes) ;;
+  "") ;;
+  *) echo "hb: unknown command '$1' (see hb --help)" >&2; exit 2 ;;
+esac
+case "${1:-}" in codex|claude|hermes) agent="$1" ;; esac
+if [ -z "$agent" ]; then
+  for a in codex claude hermes; do
+    if command -v "$a" >/dev/null 2>&1; then agent="$a"; break; fi
+  done
+fi
+cd "$HB"
+case "$agent" in
+  codex) exec codex "$prompt" ;;
+  claude) exec claude "$prompt" ;;
+  hermes) exec hermes chat --skills heartbeat -q "$prompt" ;;
+  *) echo "hb: no agent found: install Codex, Claude Code or Hermes (SETUP.md)" >&2; exit 1 ;;
+esac

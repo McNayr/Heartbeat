@@ -74,6 +74,16 @@ scripts/install_runtime_links.sh    # the Heartbeat skill for Claude Code, Codex
 scripts/self_test.sh                # check: ends with "PASSED"
 ```
 
+Then the `hb` command, so Heartbeat opens from any terminal:
+
+```bash
+mkdir -p ~/.local/bin && ln -sf "$HEARTBEAT_HOME/bin/hb" ~/.local/bin/hb
+command -v hb    # prints nothing while ~/.local/bin is not on PATH
+```
+
+If `command -v hb` prints nothing, ask, then add
+`export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` (macOS) or `~/.bashrc`.
+
 If they want the agent catalogs: `agents/install_agents.sh` (check:
 `agents/install_agents.sh --check`). It never overwrites an agent file they
 changed unless they agree to `--force`, which backs theirs up first.
@@ -198,7 +208,16 @@ instead: [integrations/obsidian/README.md](./integrations/obsidian/README.md).
 their agent in the kit folder and says "Open Heartbeat" (Codex:
 `cd ~/Projects/Heartbeat && codex`).
 
-## 10. Report
+## 10. Check and report
 
-Tell the user in plain words what is set up and checked, what was skipped,
-and what is left for them (logins, Obsidian plugin clicks).
+Run `scripts/doctor.sh` (or `hb doctor`). Every part they chose should read
+`ok`; fix the `todo` lines you can, and leave `skip` for parts they declined.
+Then tell the user in plain words what is set up and checked, what was
+skipped, and what is left for them (logins, Obsidian plugin clicks).
+
+## Every day
+
+Tell the user: type `hb` in a terminal and their agent opens in the Heartbeat
+folder and runs the startup (their projects, the checks, and the Console at
+http://127.0.0.1:8787). `hb resume <project>` goes straight to one project,
+`hb console` opens the Console, and `hb doctor` checks the setup.
