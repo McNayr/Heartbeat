@@ -26,6 +26,9 @@ and can run them twice, or concurrently, without harm.
 - Any script written along the way for another task: a remote script run
   over `ssh`, a script the operator runs, a one-off migration. Load this
   before writing it, not after it misbehaves.
+- A script that ships to other machines (a public kit, someone's Mac): write
+  it for bash 3.2 and BSD tools, and test it that way before calling it
+  portable (`references/macos-portability.md`).
 
 ## Procedure
 
@@ -84,6 +87,8 @@ and can run them twice, or concurrently, without harm.
   again. Count only processes of the expected binary (`/proc/<pid>/comm`).
 - A long-running process a script starts runs as a transient user unit, not
   `&`/`nohup`: `local-system-resources` `references/background-services.md`.
+  Where there is no systemd (macOS), branch on `uname -s` and run it as its
+  own process group with a pid file (`references/macos-portability.md`).
 - Output one line per result with a stable prefix (`OK`/`WARN`/`FAIL`/`INFO`,
   or `<Thing>: up|started|down|WARN ...`) so a caller or a model can quote it
   without reading more. Never print secrets: report keys as set/unset, and
@@ -117,7 +122,10 @@ and can run them twice, or concurrently, without harm.
 - Resolve a script's own directory with
   `REPO="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"`.
   With `CDPATH` set, a relative `cd` searches it and prints the directory it
-  chose, so the capture can be another tree, or two lines.
+  chose, so the capture can be another tree, or two lines. A launcher meant
+  to be symlinked into PATH (`~/.local/bin/<cmd>`) resolves the link first,
+  or `dirname` points at `~/.local/bin`: `readlink -f "${BASH_SOURCE[0]}"`
+  (GNU, and macOS 12.3+).
 - Autodetect a device, port or instance only when exactly one candidate
   exists:
   `adb devices | awk 'NR>1 && $2=="device" {n++; s=$1} END {if (n==1) print s}'`.
@@ -208,6 +216,8 @@ and can run them twice, or concurrently, without harm.
 - Never edit a script file while bash is running it. Bash reads a script as it goes, and parses a whole loop before running it. So a running job finishes that loop from the old text, then resumes reading at its old byte offset in the new file and runs whatever fragment sits there. Write the new version under a new name and `mv` it into place (the running bash keeps the old inode), or wait until the run ends.
 - Time steps with `s=$EPOCHREALTIME; ...;
   awk -v s="$s" -v e="$EPOCHREALTIME" 'BEGIN{printf "%.1f", e-s}'`.
+  `$EPOCHREALTIME` is bash 5: under macOS's bash 3.2 it is unset, so `set -u`
+  aborts; a script that must run there times with `date +%s`.
 
 ## Verify
 
@@ -222,7 +232,10 @@ and can run them twice, or concurrently, without harm.
   drops errexit, so it misses a `set -e`.
 - Prove every check of a toolchain or env checker can FAIL: run a scratch
   copy under a fake `HOME` and with fake tool scripts first on `PATH`. The
-  missing-env-file RED proves only the gate.
+  missing-env-file RED proves only the gate. Give each command its own
+  `env -i HOME=<scratch> PATH=<dirs> bash -c '...'`. Never `export HOME=` in
+  the agent's terminal: it keeps its environment between calls, so later
+  commands (scanners, installers) silently run against the scratch home.
 - Concurrency in one terminal call (the agent terminal refuses `&` in
   foreground commands):
   `printf '1\n2\n' | xargs -P2 -I{} sh -c '<script> > "$TMPDIR/run{}.out" 2>&1'`.
