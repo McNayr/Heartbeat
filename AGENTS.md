@@ -1,5 +1,7 @@
 # Heartbeat — Agent Entry Point
 
+Setting this kit up on a new machine? Follow [SETUP.md](./SETUP.md) first.
+
 This folder is the workflow operating system for all project work under
 `~`. These instructions apply to every agent runtime (Claude Code,
 Codex, Antigravity, Gemini CLI, Hermes). Runtime-specific details:

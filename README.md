@@ -6,6 +6,12 @@ every project's state in plain Markdown files, so any session in any of these
 tools can pick up exactly where the last one stopped. Files are memory; chat
 is not.
 
+**Set up with an agent:** tell Claude Code, Codex, Hermes or any agent with a
+terminal: "Set up Heartbeat from https://github.com/McNayr/Heartbeat by
+following its SETUP.md." It asks before installing anything and leaves logins
+to you. [SETUP.md](./SETUP.md) is also the full guide if you would rather do
+it yourself.
+
 ## What's Inside
 
 - **Startup**: an agent opens Heartbeat, reads the project registry and the
@@ -38,13 +44,17 @@ is not.
   agents search and recall from your Obsidian vault, file tasks and questions
   for you there, and log their day in your daily note; an optional two-way
   sync keeps each project's Markdown in the vault too.
+- **Herdr integration** ([integrations/herdr/](./integrations/herdr/HERMES_IN_HERDR.md)):
+  templates that start Heartbeat agents as Herdr terminals, and the steps an
+  orchestrator follows to run, steer and collect them.
 - **Opsec skill**: scans a repository for secrets, personal details and
   machine paths before you publish it
   ([integrations/hermes/skills/opsec/SKILL.md](./integrations/hermes/skills/opsec/SKILL.md)).
 
-## Setup
+## Setup by hand
 
 You need Linux or macOS with `bash`, `git`, `python3` and `rg` (ripgrep).
+[SETUP.md](./SETUP.md) has each step with its check.
 
 1. Clone it where you keep projects, and tell your shell where it is:
 
@@ -54,22 +64,31 @@ You need Linux or macOS with `bash`, `git`, `python3` and `rg` (ripgrep).
    ```
 
    Open a new terminal afterwards so the variable is set.
-2. Link the Heartbeat skill into Claude Code, Codex and Antigravity/Gemini:
-   `scripts/install_runtime_links.sh` (add `--check` to only report). If you
-   use Hermes, also run `integrations/hermes/install_heartbeat_skill.sh` and
-   `integrations/hermes/install_opsec_skill.sh`.
-3. Check the install: `scripts/self_test.sh`, then `scripts/preflight.sh`.
-   hermes-bag needs no install: try `python3 -m hermes_bag.cli prime` from
-   `hermes-bag/`.
-4. Optional, the Console (needs `uv` and Node.js): build it once with
+2. Link the Heartbeat skill into Claude Code, Codex and Antigravity/Gemini
+   with `scripts/install_runtime_links.sh` (add `--check` to only report),
+   then check with `scripts/self_test.sh`. hermes-bag needs no install: try
+   `python3 -m hermes_bag.cli prime` from `hermes-bag/`.
+3. Hermes (optional): install it with
+   `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`,
+   pick a model and log in with `hermes setup`, then run
+   `integrations/hermes/install_heartbeat_skill.sh`,
+   `install_opsec_skill.sh` and `install_program_status_plugin.sh`, and link
+   `integrations/hermes/bin/hermes-hb` into `~/.local/bin`: it starts Hermes
+   with the Heartbeat skill loaded.
+4. Herdr (optional): install it from https://herdr.dev
+   (`curl -fsSL https://herdr.dev/install.sh | sh`), add the Heartbeat roles
+   with `integrations/herdr/install_herdr_templates.sh`, and give each project
+   its own Herdr space with Hermes in a pane
+   ([HERMES_IN_HERDR.md](./integrations/herdr/HERMES_IN_HERDR.md)).
+5. Console (optional, needs `uv` and Node.js 22+): build it once with
    `cd console/frontend && npm ci && npm run build`, then start it with
-   `scripts/console_up.sh` and open http://127.0.0.1:8787. The orchestrator
-   chat also needs Hermes: [console/docs/ORCHESTRATOR.md](./console/docs/ORCHESTRATOR.md).
-5. Optional, the vault brain: set `vault` in
-   `integrations/obsidian/vault_sync.json` to your Obsidian vault folder, then
-   check it with `python3 scripts/vault_brain.py status`
+   `scripts/console_up.sh` and open http://127.0.0.1:8787.
+6. Orchestrator (optional): a Hermes profile that plans work and hands it to
+   other agents, with its chat in the Console: [SETUP.md](./SETUP.md) step 7.
+7. Vault brain (optional): `python3 integrations/obsidian/check_obsidian.py`
+   looks for Obsidian, a vault and the plugins, and says what to do next
    ([BRAIN.md](./integrations/obsidian/BRAIN.md)).
-6. Register your first project: [PROJECTS.md](./PROJECTS.md) explains how.
+8. Register your first project: [PROJECTS.md](./PROJECTS.md) explains how.
 
 Then start your agent and say **"Open Heartbeat"**.
 
@@ -96,6 +115,7 @@ Then start your agent and say **"Open Heartbeat"**.
 | Startup read for every project | `python3 -m hermes_bag.cli prime` in `hermes-bag/` | [hermes-bag/README.md](./hermes-bag/README.md) |
 | Save a lane's restart point | `python3 -m hermes_bag.cli checkpoint --json <payload> --target . --lane <slug>` | [hermes-bag/README.md](./hermes-bag/README.md) |
 | Web console: projects, agents, board, chat | `scripts/console_up.sh` | [console/README.md](./console/README.md) |
+| Is Obsidian ready for the vault brain | `python3 integrations/obsidian/check_obsidian.py` | [BRAIN.md](./integrations/obsidian/BRAIN.md) |
 | Recall from your Obsidian vault | `python3 scripts/vault_brain.py search '<words>'` | [BRAIN.md](./integrations/obsidian/BRAIN.md) |
 | Publish without leaking | the opsec skill | [opsec SKILL.md](./integrations/hermes/skills/opsec/SKILL.md) |
 
@@ -103,6 +123,7 @@ Then start your agent and say **"Open Heartbeat"**.
 
 | File | Holds |
 | --- | --- |
+| [SETUP.md](./SETUP.md) | setup, step by step, written for an agent |
 | [AGENTS.md](./AGENTS.md) | the rules every agent loads |
 | [START_HERE.md](./START_HERE.md) | the startup ladder |
 | [PROJECTS.md](./PROJECTS.md), [MISSION_BOARD.md](./MISSION_BOARD.md) | your projects: priority, state, next move |

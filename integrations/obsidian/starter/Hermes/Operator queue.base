@@ -1,0 +1,32 @@
+filters:
+  and:
+    - file.hasTag("task")
+    - contexts.contains("operator")
+views:
+  - type: tasknotesTaskList
+    name: Waiting on you
+    filters:
+      and:
+        - status != "done"
+    order:
+      - status
+      - priority
+      - due
+      - projects
+      - contexts
+    sort:
+      - property: due
+        direction: ASC
+  - type: tasknotesTaskList
+    name: Done
+    filters:
+      and:
+        - status == "done"
+    order:
+      - status
+      - completedDate
+      - projects
+    sort:
+      - property: completedDate
+        direction: DESC
+    limit: 20

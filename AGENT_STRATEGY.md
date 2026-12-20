@@ -67,7 +67,7 @@ domain constraints.
 | `squad` | 3 | mapper + builder + reviewer | cross-layer, real design or reliability risk |
 | `squad+` | 4 | + second builder or docs role | scopes cleanly disjoint and integrator named |
 | `kanban board` | ≤ ceiling per active worker | durable cards with parents, reviews, and handoffs; workers claim cards as the gateway dispatches them (Hermes kanban, see [RUNTIMES.md](./RUNTIMES.md)) | long or parallel pipelines that outlive one session, or work split across profiles; the board holds many cards, but the ceilings above still apply to concurrently *active* workers |
-| `hc lane` | counts toward the ceilings above | a Herdr terminal per role from a template (`heartbeat-worker-a/-b`, `-claude-code`, `-codex`, `-antigravity`), steered with `hc send`, collected with `hc wait --children` (integrations/herdr/HERMES_IN_HERDR.md) | long-running, interactive, or cross-runtime work the operator may watch or take over |
+| `hc lane` | counts toward the ceilings above | a Herdr terminal per role from a template (`heartbeat-worker-a/-b`, `-claude-code`, `-codex`, `-antigravity`), steered with `hc send`, collected with `hc wait --children` ([integrations/herdr/HERMES_IN_HERDR.md](./integrations/herdr/HERMES_IN_HERDR.md)) | long-running, interactive, or cross-runtime work the operator may watch or take over |
 
 Any shape may add an **Antigravity second-opinion / reviewer slot**
 (`heartbeat-antigravity`, Gemini via `agy`): an independent model family for
