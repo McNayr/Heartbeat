@@ -1,0 +1,15 @@
+name: program-status
+version: "0.1.0"
+description: Report Hermes turn state to the terminal with OSC 7501 (herdr-core `hc get` status, Ghostty)
+provides_hooks:
+  - pre_llm_call
+  - post_llm_call
+  - on_session_end
+  - on_human_input_request
+  - on_human_input_resolved
+  - pre_approval_request
+  - post_approval_response
+  - agent_loop_stopped
+  - on_session_finalize
+  - on_session_reset
+  - on_session_delete

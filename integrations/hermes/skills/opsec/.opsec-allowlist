@@ -1,0 +1,8 @@
+# Allowlist for scanning THIS skill directory:
+#   OPSEC_ALLOWLIST_FILE=.opsec-allowlist bash scripts/opsec-scan.sh --tree .
+# Only the invented fixture tokens that scripts/selftest.sh plants in its
+# throwaway repos (every fixture host/domain/person there starts with
+# "planted-"; the fake login is "fakeuser"). Everything listed is fake by
+# construction; add nothing else without a note explaining why it has no value.
+planted-
+/home/fakeuser

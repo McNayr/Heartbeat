@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# opsec pre-push hook (opt-in, per repository).
+#
+# Install:   cp ~/.hermes/skills/security/opsec/templates/pre-push <repo>/.git/hooks/pre-push
+#            chmod +x <repo>/.git/hooks/pre-push
+# Remove:    rm <repo>/.git/hooks/pre-push
+#
+# Runs the read-only opsec scan over the whole repository (tree, untracked,
+# history, reflog/stash, commit + tag metadata) and refuses the push when it
+# finds a secret, PII, system identifier or private identifier. Fails closed:
+# a missing identifiers file or a scanner error also blocks the push.
+#
+# Environment (all optional):
+#   OPSEC_IDENTIFIERS_FILE  default ~/.hermes/opsec/identifiers.txt (chmod 600, never in a repo)
+#   OPSEC_SCAN              default ~/.hermes/skills/security/opsec/scripts/opsec-scan.sh
+#   OPSEC_HISTORY=0         quick check: working tree + metadata only   (OPSEC_HISTORY=0 git push)
+#   OPSEC_ALLOWLIST_FILE    extra benign substrings for this repo (e.g. .opsec-allowlist)
+#   OPSEC_SKIP=1            bypass once, after a deliberate review — say why in the commit/PR
+set -uo pipefail
+
+IDENT="${OPSEC_IDENTIFIERS_FILE:-$HOME/.hermes/opsec/identifiers.txt}"
+SCAN="${OPSEC_SCAN:-$HOME/.hermes/skills/security/opsec/scripts/opsec-scan.sh}"
+say() { printf 'opsec pre-push: %s\n' "$*" >&2; }
+
+if [ "${OPSEC_SKIP:-0}" = "1" ]; then
+  say "SKIPPED by OPSEC_SKIP=1 — record the reason in the commit or PR"
+  exit 0
+fi
+[ -r "$SCAN" ] || { say "scanner not found: $SCAN (install the opsec skill or set OPSEC_SCAN); refusing to push blind"; exit 1; }
+[ -r "$IDENT" ] || { say "identifiers file not readable: $IDENT (see skill opsec, references/identifiers-file.md); refusing to push blind"; exit 1; }
+
+repo="$(git rev-parse --show-toplevel 2>/dev/null)" || { say "not inside a git work tree"; exit 1; }
+out="$(OPSEC_IDENTIFIERS_FILE="$IDENT" bash "$SCAN" "$repo" 2>&1)"; rc=$?
+summary="$(printf '%s\n' "$out" | grep '^OPSEC-SCAN SUMMARY' | tail -1)"
+
+case "$rc" in
+  0) say "clean — ${summary#OPSEC-SCAN SUMMARY }"; exit 0 ;;
+  1)
+    say "BLOCKED — findings (masked; url rows omitted):"
+    printf '%s\n' "$out" | grep -v '^OPSEC-SCAN SUMMARY' | grep -v ':url:' | head -40 | sed 's/^/  /' >&2
+    n="$(printf '%s\n' "$out" | grep -v '^OPSEC-SCAN SUMMARY' | grep -vc ':url:')"
+    [ "$n" -gt 40 ] && say "  … $((n - 40)) more rows"
+    say "${summary#OPSEC-SCAN SUMMARY }"
+    say "next: load skill 'opsec' → references/remediation-playbook.md; raw view (local only): OPSEC_MASK=0 bash \"$SCAN\" \"$repo\""
+    exit 1 ;;
+  *) say "scanner error (exit $rc); refusing to push blind:"; printf '%s\n' "$out" | tail -5 | sed 's/^/  /' >&2; exit 1 ;;
+esac

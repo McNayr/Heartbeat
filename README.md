@@ -1,0 +1,89 @@
+# Heartbeat
+
+Heartbeat is a file-based workflow OS for working with AI agents (Claude Code,
+Codex, Antigravity/Gemini CLI and Hermes) across many projects. Agents keep
+every project's state in plain Markdown files, so any session in any of these
+tools can pick up exactly where the last one stopped. Files are memory; chat
+is not.
+
+## What's Inside
+
+- **Startup**: an agent opens Heartbeat, reads the project registry and the
+  mission board, offers a preflight check, and resumes the project you pick
+  from its save files ([START_HERE.md](./START_HERE.md)).
+- **Closeout**: before a session ends, the agent updates the project's current
+  state, restart point, to-do list and chronology, then commits its own files
+  ([SESSION_SHUTDOWN.md](./SESSION_SHUTDOWN.md)).
+- **Rules for agents**: what to load, when to delegate, when to stop and ask,
+  and what to do near a usage limit ([WORKFLOW_RULES.md](./WORKFLOW_RULES.md),
+  [AGENT_STRATEGY.md](./AGENT_STRATEGY.md), [AUTONOMY.md](./AUTONOMY.md),
+  [USAGE_AND_LIMITS.md](./USAGE_AND_LIMITS.md)).
+- **Templates** for every project file ([templates/](./templates/)).
+- **Scripts**: launcher, preflight, self-test, usage tracker, mid-session
+  check and agent-catalog checks ([scripts/](./scripts/)).
+- **Entry files** each tool loads on its own: `AGENTS.md` (Codex and
+  Antigravity), `CLAUDE.md` (Claude Code) and `GEMINI.md` (Gemini CLI), plus
+  one Heartbeat skill shared by all of them
+  ([integrations/skills/heartbeat/SKILL.md](./integrations/skills/heartbeat/SKILL.md)).
+- **Opsec skill**: scans a repository for secrets, personal details and
+  machine paths before you publish it
+  ([integrations/hermes/skills/opsec/SKILL.md](./integrations/hermes/skills/opsec/SKILL.md)).
+
+## Setup
+
+You need Linux or macOS with `bash`, `git`, `python3` and `rg` (ripgrep).
+
+1. Clone it where you keep projects, and tell your shell where it is:
+
+   ```bash
+   git clone https://github.com/McNayr/Heartbeat.git ~/Projects/Heartbeat
+   echo 'export HEARTBEAT_HOME="$HOME/Projects/Heartbeat"' >> ~/.bashrc   # or ~/.zshrc
+   ```
+
+   Open a new terminal afterwards so the variable is set.
+2. Link the Heartbeat skill into Claude Code, Codex and Antigravity/Gemini:
+   `scripts/install_runtime_links.sh` (add `--check` to only report). If you
+   use Hermes, also run `integrations/hermes/install_heartbeat_skill.sh` and
+   `integrations/hermes/install_opsec_skill.sh`.
+3. Check the install: `scripts/self_test.sh`, then `scripts/preflight.sh`.
+4. Register your first project: [PROJECTS.md](./PROJECTS.md) explains how.
+
+Then start your agent and say **"Open Heartbeat"**.
+
+## Daily Loop
+
+1. **"Open Heartbeat"**: the agent lists your projects in priority order and
+   asks which one to resume.
+2. **Work**: the agent keeps that project's state in the project's own files
+   and asks before anything risky ([AUTONOMY.md](./AUTONOMY.md)).
+3. **"Close out"** (or "save"): the agent records the restart point, updates
+   the to-do list and chronology, and commits its own files.
+
+## Tools
+
+| Need | Command | Read |
+| --- | --- | --- |
+| Orient | `bin/heartbeat.sh` | [START_HERE.md](./START_HERE.md) |
+| Check before project work | `scripts/preflight.sh` | [PREFLIGHT.md](./PREFLIGHT.md) |
+| Is Heartbeat itself healthy | `scripts/self_test.sh` | [SELF_TEST.md](./SELF_TEST.md) |
+| Drifting in a long session | `scripts/mid_session_check.sh` | [MID_SESSION_CHECK.md](./MID_SESSION_CHECK.md) |
+| Usage left this session | `scripts/session_usage_check.sh` | [USAGE_AND_LIMITS.md](./USAGE_AND_LIMITS.md) |
+| Codex agent catalog health | `scripts/agent_maintenance_check.sh` | [AGENT_MAINTENANCE.md](./AGENT_MAINTENANCE.md) |
+| Monthly review of the system | `scripts/monthly_os_review.sh` | [MONTHLY_OS_REVIEW.md](./MONTHLY_OS_REVIEW.md) |
+| Publish without leaking | the opsec skill | [opsec SKILL.md](./integrations/hermes/skills/opsec/SKILL.md) |
+
+## Map
+
+| File | Holds |
+| --- | --- |
+| [AGENTS.md](./AGENTS.md) | the rules every agent loads |
+| [START_HERE.md](./START_HERE.md) | the startup ladder |
+| [PROJECTS.md](./PROJECTS.md), [MISSION_BOARD.md](./MISSION_BOARD.md) | your projects: priority, state, next move |
+| [CURRENT_STATE.md](./CURRENT_STATE.md), [IMPROVEMENTS.md](./IMPROVEMENTS.md), [CHRONOLOGY.md](./CHRONOLOGY.md) | Heartbeat's own state, backlog and history |
+| [RUNTIMES.md](./RUNTIMES.md) | how each tool loads Heartbeat |
+| [SESSION_STARTUP.md](./SESSION_STARTUP.md), [SESSION_SHUTDOWN.md](./SESSION_SHUTDOWN.md) | how sessions start and end |
+| [KNOWLEDGE_SYSTEM.md](./KNOWLEDGE_SYSTEM.md), [SESSION_LEARNINGS.md](./SESSION_LEARNINGS.md), [PATTERN_LIBRARY.md](./PATTERN_LIBRARY.md), [RECURRING_PROBLEMS.md](./RECURRING_PROBLEMS.md) | what is worth keeping, and where |
+| [PROJECT_LIFECYCLE.md](./PROJECT_LIFECYCLE.md) | starting, pausing and retiring projects |
+
+The registry, board and logs start blank: fill them with your own projects,
+and adjust the rules to fit how you work.

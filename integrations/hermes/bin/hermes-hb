@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# hermes-hb — Hermes with the Heartbeat skill preloaded.
+#
+# The interactive bash function `hermes()` in ~/.bashrc adds `--skills heartbeat`,
+# but herdr-core (`hc run`), hc templates, cron and other non-interactive
+# launchers bypass .bashrc. Use this wrapper there:
+#
+#   hc run --bg --name worker-a --cwd /path/to/repo hermes-hb --profile worker-a
+#   hermes-hb --profile orchestrator chat -q "Open Heartbeat"
+#
+# On a terminal it also
+#   - exports PROGRAM_STATUS_TTY=/dev/pts/N for the `program-status` Hermes plugin
+#     (OSC 7501 working/blocked/done reports reach this pty even though Hermes runs
+#     the turn in the profile's gateway; the profile must list PROGRAM_STATUS_TTY in
+#     terminal.client_env_passthrough), and
+#   - announces `idle` (OSC 7501) once the Hermes prompt reader has put the pty into
+#     raw mode (-icanon). hc treats that first status as "ready": a template's first
+#     message or `hc send` is typed only then, not into a terminal Hermes has not
+#     started reading (text typed earlier is flushed and lost). Set
+#     HERMES_HB_ANNOUNCE_IDLE=0 to skip the announcement.
+# Everything else is passed to `hermes` unchanged.
+set -euo pipefail
+
+announce_idle_when_ready() { # dev
+  local dev="$1" seen=0 i
+  for i in $(seq 1 480); do # up to ~2 minutes (a cold profile gateway takes a while)
+    if stty -F "$dev" -a 2>/dev/null | grep -q -- '-icanon'; then
+      seen=$((seen + 1))
+      if [ "$seen" -ge 2 ]; then
+        printf '\033]7501;state=idle:app=hermes\033\\' > "$dev" 2>/dev/null || true
+        return 0
+      fi
+    else
+      seen=0
+    fi
+    sleep 0.25
+  done
+}
+
+for fd in 0 1 2; do
+  dev="$(readlink "/proc/self/fd/$fd" 2>/dev/null || true)"
+  case "$dev" in
+    /dev/pts/*|/dev/tty*)
+      export PROGRAM_STATUS_TTY="$dev"
+      if [ "${HERMES_HB_ANNOUNCE_IDLE:-1}" = 1 ]; then
+        announce_idle_when_ready "$dev" </dev/null >/dev/null 2>&1 &
+      fi
+      break
+      ;;
+  esac
+done
+
+exec hermes --skills heartbeat "$@"
