@@ -1,0 +1,20 @@
+{
+  "_doc": "Two-way Markdown sync between ~/Projects/<name> and <vault>/Projects/<name>: scripts/vault_sync.py, integrations/obsidian/README.md",
+  "projects_root": "~/Projects",
+  "vault": "",
+  "vault_subdir": "Projects",
+  "registry": "Heartbeat/PROJECTS.md",
+  "always": ["Heartbeat"],
+  "extra_projects": [],
+  "exclude_projects": [],
+  "suffixes": [".md"],
+  "skip_dir_names": ["node_modules", "__pycache__", "venv", "site-packages", "target", "build", "dist", "vendor", "obj", "coverage"],
+  "skip_paths": {},
+  "skip_nested_repos": true,
+  "max_file_bytes": 5000000,
+  "max_deletes": 25,
+  "settle_seconds": 3,
+  "state_dir": "~/.local/state/heartbeat-vault-sync",
+  "trash_days": 30,
+  "allow_held": []
+}

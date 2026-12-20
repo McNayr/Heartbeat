@@ -1,0 +1,3 @@
+[Unit]
+Description=Heartbeat: two-way Markdown sync between ~/Projects and the Vault Obsidian vault
+Documentation=https://github.com/McNayr/Heartbeat/blob/main/integrations/obsidian/README.md

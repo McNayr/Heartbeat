@@ -34,6 +34,10 @@ is not.
   machine, your Hermes kanban board, usage gauges, and a chat with the
   orchestrator, a Hermes profile that plans work and hands it to worker
   agents.
+- **Vault brain** ([integrations/obsidian/](./integrations/obsidian/BRAIN.md)):
+  agents search and recall from your Obsidian vault, file tasks and questions
+  for you there, and log their day in your daily note; an optional two-way
+  sync keeps each project's Markdown in the vault too.
 - **Opsec skill**: scans a repository for secrets, personal details and
   machine paths before you publish it
   ([integrations/hermes/skills/opsec/SKILL.md](./integrations/hermes/skills/opsec/SKILL.md)).
@@ -61,7 +65,11 @@ You need Linux or macOS with `bash`, `git`, `python3` and `rg` (ripgrep).
    `cd console/frontend && npm ci && npm run build`, then start it with
    `scripts/console_up.sh` and open http://127.0.0.1:8787. The orchestrator
    chat also needs Hermes: [console/docs/ORCHESTRATOR.md](./console/docs/ORCHESTRATOR.md).
-5. Register your first project: [PROJECTS.md](./PROJECTS.md) explains how.
+5. Optional, the vault brain: set `vault` in
+   `integrations/obsidian/vault_sync.json` to your Obsidian vault folder, then
+   check it with `python3 scripts/vault_brain.py status`
+   ([BRAIN.md](./integrations/obsidian/BRAIN.md)).
+6. Register your first project: [PROJECTS.md](./PROJECTS.md) explains how.
 
 Then start your agent and say **"Open Heartbeat"**.
 
@@ -88,6 +96,7 @@ Then start your agent and say **"Open Heartbeat"**.
 | Startup read for every project | `python3 -m hermes_bag.cli prime` in `hermes-bag/` | [hermes-bag/README.md](./hermes-bag/README.md) |
 | Save a lane's restart point | `python3 -m hermes_bag.cli checkpoint --json <payload> --target . --lane <slug>` | [hermes-bag/README.md](./hermes-bag/README.md) |
 | Web console: projects, agents, board, chat | `scripts/console_up.sh` | [console/README.md](./console/README.md) |
+| Recall from your Obsidian vault | `python3 scripts/vault_brain.py search '<words>'` | [BRAIN.md](./integrations/obsidian/BRAIN.md) |
 | Publish without leaking | the opsec skill | [opsec SKILL.md](./integrations/hermes/skills/opsec/SKILL.md) |
 
 ## Map
