@@ -4,6 +4,9 @@
 # Exit 0 = pass (warnings allowed), 1 = at least one failure.
 set -uo pipefail
 
+# sha256sum on Linux, shasum on macOS
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'; }
+
 BASE="${HEARTBEAT_HOME:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)}"
 ROOT_DOC_BUDGET=35          # tracked root *.md files (excl. SESSION_USAGE_STATUS.md)
 STALE_DAYS=120              # warn when a canonical doc's "Last updated" is older
@@ -58,8 +61,9 @@ head -1 CLAUDE.md | grep -qx '@AGENTS.md' && pass "CLAUDE.md imports AGENTS.md" 
 grep -q 'AGENTS.md' GEMINI.md && pass "GEMINI.md points to AGENTS.md" || fail "GEMINI.md does not point to AGENTS.md"
 
 section "Registry consistency"
-mapfile -t BRIEFS < <(find projects -maxdepth 1 -name '*.md' ! -name '_*' -printf '%f\n' | sort)
-for b in "${BRIEFS[@]}"; do
+BRIEFS=()
+while IFS= read -r b; do BRIEFS+=("$b"); done < <(find projects -maxdepth 1 -name '*.md' ! -name '_*' | sed 's|.*/||' | sort)
+for b in ${BRIEFS[@]+"${BRIEFS[@]}"}; do
   grep -q "projects/$b" PROJECTS.md || fail "PROJECTS.md does not register projects/$b"
   grep -q "projects/$b" MISSION_BOARD.md || fail "MISSION_BOARD.md has no entry for projects/$b"
   grep -qE '^## (Current State|Current Summary|Current Situation)' "projects/$b" || warn "projects/$b has no Current State heading"
@@ -178,7 +182,7 @@ done
 python3 -m py_compile scripts/hermes_agent_catalog_index.py 2>/dev/null || { fail "python syntax error: scripts/hermes_agent_catalog_index.py"; syntax_ok=0; }
 [ "$syntax_ok" = 1 ] && pass "all scripts parse"
 launcher="$(bin/heartbeat.sh 2>&1)" && pass "bin/heartbeat.sh runs" || fail "bin/heartbeat.sh failed"
-for b in "${BRIEFS[@]}"; do
+for b in ${BRIEFS[@]+"${BRIEFS[@]}"}; do
   printf '%s\n' "$launcher" | grep -Fq "projects/$b" || fail "launcher does not list projects/$b"
 done
 scripts/heartbeat-home.sh >/dev/null 2>&1 && pass "scripts/heartbeat-home.sh (compat) runs" || fail "scripts/heartbeat-home.sh failed"
@@ -209,7 +213,7 @@ fi
 
 section "Side effects"
 usage="$BASE/SESSION_USAGE_STATUS.md"
-before="$( [ -f "$usage" ] && sha256sum "$usage" | awk '{print $1}' )"
+before="$( [ -f "$usage" ] && sha256_of "$usage" )"
 tmp_usage="$(mktemp)"
 HEARTBEAT_USAGE_STATUS_FILE="$tmp_usage" scripts/session_usage_init.sh >/dev/null 2>&1 && [ -s "$tmp_usage" ] \
   && pass "session_usage_init.sh honors HEARTBEAT_USAGE_STATUS_FILE" \
@@ -218,7 +222,7 @@ rm -f "$tmp_usage"
 if [ "${HEARTBEAT_IN_PREFLIGHT:-0}" != "1" ]; then
   scripts/preflight.sh --check-only >/dev/null 2>&1 && pass "preflight.sh --check-only runs" || fail "preflight.sh --check-only failed"
 fi
-after="$( [ -f "$usage" ] && sha256sum "$usage" | awk '{print $1}' )"
+after="$( [ -f "$usage" ] && sha256_of "$usage" )"
 [ "$before" = "$after" ] && pass "SESSION_USAGE_STATUS.md untouched by self-test" || fail "self-test mutated SESSION_USAGE_STATUS.md"
 
 printf '\n'

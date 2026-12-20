@@ -12,8 +12,8 @@ upstream_list="$WORK_DIR/upstream.txt"
 local_list="$WORK_DIR/local.txt"
 changed_list="$WORK_DIR/changed.txt"
 
-find "$REPO_DIR/categories" -type f -name '*.toml' -printf '%f\n' | sort > "$upstream_list"
-find "$LOCAL_DIR" -maxdepth 1 -type f -name '*.toml' -printf '%f\n' | sort > "$local_list"
+find "$REPO_DIR/categories" -type f -name '*.toml' | sed 's|.*/||' | sort > "$upstream_list"
+find "$LOCAL_DIR" -maxdepth 1 -type f -name '*.toml' | sed 's|.*/||' | sort > "$local_list"
 
 : > "$changed_list"
 while IFS= read -r name; do

@@ -17,6 +17,10 @@ following its SETUP.md."
   output.
 - Commands run from the kit folder, `$HEARTBEAT_HOME`, unless a step says
   otherwise.
+- Codex: your sandbox keeps you off the network and inside the folder you
+  started in. Cloning, downloads, installs, and writes to `~/.codex`,
+  `~/.hermes`, `~/.local/bin` or `~/.zshrc` need the user's approval each
+  time. Ask for it; never work around it.
 
 ## 0. Ask what they want
 
@@ -35,8 +39,8 @@ skip the others.
 
 ## 1. Tools
 
-Check: `bash --version`, `git --version`, `python3 --version` (tested with
-3.14), `rg --version`. For the Console also `uv --version` and
+Check: `bash --version`, `git --version`, `python3 --version` (3.11 or
+newer), `rg --version`. For the Console also `uv --version` and
 `node --version`.
 
 Missing ones, by system (ask first):
@@ -45,7 +49,10 @@ Missing ones, by system (ask first):
 - Debian or Ubuntu: `sudo apt install git python3 ripgrep`, then uv from
   https://docs.astral.sh/uv/ and Node.js 22+ from https://nodejs.org (the
   distro's Node.js is often older)
-- macOS: `brew install git python ripgrep uv node`
+- macOS: Homebrew from https://brew.sh, then
+  `brew install git python ripgrep uv node`. Open a new terminal afterwards:
+  `python3 --version` must show Homebrew's Python, not the 3.9 that comes
+  with macOS.
 
 ## 2. The kit
 
@@ -116,7 +123,9 @@ scripts/console_up.sh     # then open http://127.0.0.1:8787
 ```
 
 `console/scripts/dev.sh` runs it in the foreground instead
-([console/README.md](./console/README.md)).
+([console/README.md](./console/README.md)). On macOS use `dev.sh`, in a
+terminal of its own: `console_up.sh` needs Linux's systemd. Some live-agent
+details come from Linux's `/proc` and stay empty on a Mac.
 
 ## 7. Orchestrator
 
@@ -153,7 +162,9 @@ Needs steps 4 and 6. Check: `console/scripts/orchestrator-gateway.sh status`.
    ```
 
 5. Start it with `console/scripts/orchestrator-gateway.sh run` in a terminal
-   of its own (a Herdr pane works), then `scripts/console_up.sh --restart`.
+   of its own (a Herdr pane works), then restart the Console:
+   `scripts/console_up.sh --restart`, or on macOS stop `dev.sh` (Ctrl+C) and
+   start it again.
    The Console finds it on 127.0.0.1:8643 and opens its chat.
 
 Worker profiles for kanban cards, models and approvals:
@@ -177,13 +188,15 @@ Run `python3 integrations/obsidian/check_obsidian.py` and work through its
   note.
 
 Then `python3 scripts/vault_brain.py status`. The optional two-way sync of
-project docs into the vault runs as a user service (ask first):
-[integrations/obsidian/README.md](./integrations/obsidian/README.md).
+project docs into the vault runs as a user service on Linux (ask first); on
+macOS run `python3 scripts/vault_sync.py --watch 20` in a terminal of its own
+instead: [integrations/obsidian/README.md](./integrations/obsidian/README.md).
 
 ## 9. First project
 
 [PROJECTS.md](./PROJECTS.md) shows how to register one. Then the user starts
-their agent and says "Open Heartbeat".
+their agent in the kit folder and says "Open Heartbeat" (Codex:
+`cd ~/Projects/Heartbeat && codex`).
 
 ## 10. Report
 

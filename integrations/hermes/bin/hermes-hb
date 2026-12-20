@@ -24,7 +24,7 @@ set -euo pipefail
 announce_idle_when_ready() { # dev
   local dev="$1" seen=0 i
   for i in $(seq 1 480); do # up to ~2 minutes (a cold profile gateway takes a while)
-    if stty -F "$dev" -a 2>/dev/null | grep -q -- '-icanon'; then
+    if { stty -F "$dev" -a 2>/dev/null || stty -f "$dev" -a 2>/dev/null; } | grep -q -- '-icanon'; then
       seen=$((seen + 1))
       if [ "$seen" -ge 2 ]; then
         printf '\033]7501;state=idle:app=hermes\033\\' > "$dev" 2>/dev/null || true
@@ -39,6 +39,7 @@ announce_idle_when_ready() { # dev
 
 for fd in 0 1 2; do
   dev="$(readlink "/proc/self/fd/$fd" 2>/dev/null || true)"
+  [ -n "$dev" ] || dev="$(tty <&"$fd" 2>/dev/null || true)"   # macOS has no /proc
   case "$dev" in
     /dev/pts/*|/dev/tty*)
       export PROGRAM_STATUS_TTY="$dev"

@@ -24,8 +24,9 @@ for f in START_HERE.md PROJECTS.md MISSION_BOARD.md CURRENT_STATE.md WORKFLOW_RU
 done
 
 printf '\nRegistered projects (PROJECTS.md priority order):\n'
-mapfile -t briefs < <(grep -Eo '\./projects/[A-Za-z0-9._-]+\.md' "$root/PROJECTS.md" | sed 's|^\./||' | awk '!seen[$0]++')
-for rel in "${briefs[@]}"; do
+briefs=()
+while IFS= read -r rel; do briefs+=("$rel"); done < <(grep -Eo '\./projects/[A-Za-z0-9._-]+\.md' "$root/PROJECTS.md" | sed 's|^\./||' | awk '!seen[$0]++')
+for rel in ${briefs[@]+"${briefs[@]}"}; do
   title="$(grep -m1 '^# ' "$root/$rel" 2>/dev/null | sed 's/^# //; s/ Brief$//')"
   status=""
   if awk -v r="$rel" '$0 ~ "^## Paused" {p=1} p && index($0, r) {f=1} END {exit !f}' "$root/MISSION_BOARD.md"; then

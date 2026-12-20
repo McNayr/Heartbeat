@@ -10,9 +10,11 @@ t25_epoch="$((start_epoch + 13500))"
 t10_epoch="$((start_epoch + 16200))"
 t5_epoch="$((start_epoch + 17100))"
 
-t25_human="$(date -d "@$t25_epoch" '+%Y-%m-%d %H:%M:%S %Z')"
-t10_human="$(date -d "@$t10_epoch" '+%Y-%m-%d %H:%M:%S %Z')"
-t5_human="$(date -d "@$t5_epoch" '+%Y-%m-%d %H:%M:%S %Z')"
+# GNU date, else BSD date (macOS)
+human_at() { date -d "@$1" '+%Y-%m-%d %H:%M:%S %Z' 2>/dev/null || date -r "$1" '+%Y-%m-%d %H:%M:%S %Z'; }
+t25_human="$(human_at "$t25_epoch")"
+t10_human="$(human_at "$t10_epoch")"
+t5_human="$(human_at "$t5_epoch")"
 
 cat >"$STATUS" <<EOF
 # Session Usage Status

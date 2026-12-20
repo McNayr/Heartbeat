@@ -59,8 +59,9 @@ it yourself.
 
 ## Setup by hand
 
-You need Linux or macOS with `bash`, `git`, `python3` and `rg` (ripgrep).
-[SETUP.md](./SETUP.md) has each step with its check.
+You need Linux or macOS with `bash`, `git`, `python3` 3.11 or newer and `rg`
+(ripgrep); on a Mac, Homebrew's Python. [SETUP.md](./SETUP.md) has each step
+with its check.
 
 1. Clone it where you keep projects, and tell your shell where it is:
 
@@ -90,7 +91,8 @@ You need Linux or macOS with `bash`, `git`, `python3` and `rg` (ripgrep).
    ([HERMES_IN_HERDR.md](./integrations/herdr/HERMES_IN_HERDR.md)).
 5. Console (optional, needs `uv` and Node.js 22+): build it once with
    `cd console/frontend && npm ci && npm run build`, then start it with
-   `scripts/console_up.sh` and open http://127.0.0.1:8787.
+   `scripts/console_up.sh` (on macOS: `console/scripts/dev.sh`) and open
+   http://127.0.0.1:8787.
 6. Orchestrator (optional): a Hermes profile that plans work and hands it to
    other agents, with its chat in the Console: [SETUP.md](./SETUP.md) step 7.
 7. Vault brain (optional): `python3 integrations/obsidian/check_obsidian.py`
