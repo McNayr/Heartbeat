@@ -1,0 +1,36 @@
+[project]
+name = "heartbeat-console"
+version = "0.1.0"
+description = "Heartbeat Console backend: read-only local command-center API (FastAPI)"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.7",
+    "sse-starlette>=2.1",
+]
+
+[project.scripts]
+heartbeat-console = "heartbeat_console.app:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",
+    "pytest-asyncio>=0.23",
+    "httpx2>=2.16.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["heartbeat_console"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+filterwarnings = ["error::DeprecationWarning:heartbeat_console.*"]
+asyncio_default_fixture_loop_scope = "function"

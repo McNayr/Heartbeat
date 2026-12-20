@@ -1,0 +1,48 @@
+{
+  "provider": "codex",
+  "runtime": "codex",
+  "source": "/home/fakeuser/.codex/sessions/2026/10/30/rollout-2026-10-30T17-22-12-01a18eb1.jsonl",
+  "observed_at": "2026-10-31T13:58:15.233Z",
+  "plan_type": "plus",
+  "windows": [
+    {
+      "name": "5h",
+      "used_percent": 25.0,
+      "remaining_percent": 75.0,
+      "window_minutes": 300,
+      "resets_at": 1793459111
+    },
+    {
+      "name": "weekly",
+      "used_percent": 100.0,
+      "remaining_percent": 0.0,
+      "window_minutes": 10080,
+      "resets_at": 1793792029
+    }
+  ],
+  "rate_limit_reached_type": null,
+  "stale": true,
+  "most_constrained_remaining": 0.0,
+  "decision": {
+    "band": "exhausted",
+    "remaining_percent": 0.0,
+    "constrained_window": "weekly",
+    "should_checkpoint": true,
+    "max_parallel_agents": 0,
+    "allow_broad_research": false,
+    "allow_heavy_runtime_experiments": false,
+    "advice": [
+      "Stop codex-backed work and switch to offline/local or documentation-only tasks."
+    ]
+  },
+  "total_token_usage": {
+    "input_tokens": 36484240,
+    "cached_input_tokens": 35977344,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 91936,
+    "reasoning_output_tokens": 35464,
+    "total_tokens": 36576176
+  },
+  "last_token_usage": null,
+  "model_context_window": 258400
+}

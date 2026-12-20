@@ -1,0 +1,269 @@
+{
+ "_note": "Recorded from a live herdr 0.9.5 server on 2026-11-06 via the Unix socket (newline-delimited JSON). agent_list_two_agents is synthesised from the AgentInfo schema (herdr api schema --json, protocol 22) because no agent panes were running when recorded.",
+ "ping": {
+  "id": "req_1",
+  "result": {
+   "type": "pong",
+   "version": "0.9.5",
+   "protocol": 22,
+   "capabilities": {
+    "live_handoff": true,
+    "detached_server_daemon": true,
+    "endpoint_protocol_generation": 1,
+    "surface_interest": true,
+    "health_check": true,
+    "ssh_agent_registration": true
+   }
+  }
+ },
+ "workspace_list": {
+  "id": "req_1",
+  "result": {
+   "type": "workspace_list",
+   "workspaces": [
+    {
+     "workspace_id": "w2",
+     "number": 1,
+     "label": "~",
+     "focused": true,
+     "pane_count": 1,
+     "tab_count": 1,
+     "active_tab_id": "w2:t1",
+     "agent_status": "unknown"
+    },
+    {
+     "workspace_id": "w3",
+     "number": 2,
+     "label": "console",
+     "focused": false,
+     "pane_count": 1,
+     "tab_count": 1,
+     "active_tab_id": "w3:t1",
+     "agent_status": "unknown"
+    }
+   ]
+  }
+ },
+ "tab_list": {
+  "id": "req_1",
+  "result": {
+   "type": "tab_list",
+   "tabs": [
+    {
+     "tab_id": "w2:t1",
+     "workspace_id": "w2",
+     "number": 1,
+     "label": "1",
+     "focused": true,
+     "pane_count": 1,
+     "agent_status": "unknown"
+    },
+    {
+     "tab_id": "w3:t1",
+     "workspace_id": "w3",
+     "number": 1,
+     "label": "1",
+     "focused": false,
+     "pane_count": 1,
+     "agent_status": "unknown"
+    }
+   ]
+  }
+ },
+ "pane_list": {
+  "id": "req_1",
+  "result": {
+   "type": "pane_list",
+   "panes": [
+    {
+     "pane_id": "w2:p1",
+     "terminal_id": "term_65fa372c4028d1",
+     "workspace_id": "w2",
+     "tab_id": "w2:t1",
+     "focused": true,
+     "cwd": "/home/fakeuser",
+     "foreground_cwd": "/home/fakeuser",
+     "terminal_title": "fakeuser@Beacon:~",
+     "terminal_title_stripped": "fakeuser@Beacon:~",
+     "agent_status": "unknown",
+     "scroll": {
+      "offset_from_bottom": 0,
+      "max_offset_from_bottom": 0,
+      "viewport_rows": 40
+     },
+     "revision": 1
+    },
+    {
+     "pane_id": "w3:p1",
+     "terminal_id": "term_65fa37ab899cd2",
+     "workspace_id": "w3",
+     "tab_id": "w3:t1",
+     "focused": false,
+     "cwd": "/home/fakeuser/Projects/heartbeat-console",
+     "foreground_cwd": "/home/fakeuser/Projects/heartbeat-console",
+     "terminal_title": "fakeuser@Beacon:~/Projects/heartbeat-console",
+     "terminal_title_stripped": "fakeuser@Beacon:~/Projects/heartbeat-console",
+     "agent_status": "unknown",
+     "scroll": {
+      "offset_from_bottom": 0,
+      "max_offset_from_bottom": 0,
+      "viewport_rows": 40
+     },
+     "revision": 1
+    },
+    {
+     "_note": "observed live 2026-11-06: plain `hermes` launched via `herdr pane run`; detected (agent=hermes) but never named, so agent.list may lag behind pane.list",
+     "pane_id": "w3:p4",
+     "terminal_id": "term_65fa46ec430496",
+     "workspace_id": "w3",
+     "tab_id": "w3:t1",
+     "focused": false,
+     "cwd": "/home/fakeuser/Projects/heartbeat-console",
+     "foreground_cwd": "/home/fakeuser/Projects/heartbeat-console",
+     "terminal_title": "fakeuser@Beacon:~/Projects/heartbeat-console",
+     "terminal_title_stripped": "fakeuser@Beacon:~/Projects/heartbeat-console",
+     "agent": "hermes",
+     "display_agent": null,
+     "agent_status": "idle",
+     "agent_session": null,
+     "title": null,
+     "label": null,
+     "scroll": {
+      "offset_from_bottom": 0,
+      "max_offset_from_bottom": 3,
+      "viewport_rows": 40
+     },
+     "revision": 1
+    }
+   ]
+  }
+ },
+ "agent_list_empty": {
+  "id": "req_1",
+  "result": {
+   "type": "agent_list",
+   "agents": []
+  }
+ },
+ "agent_list_two_agents": {
+  "id": "req_1",
+  "result": {
+   "type": "agent_list",
+   "agents": [
+    {
+     "terminal_id": "term_aaa",
+     "pane_id": "w3:p1",
+     "workspace_id": "w3",
+     "tab_id": "w3:t1",
+     "focused": false,
+     "revision": 12,
+     "agent": "claude",
+     "display_agent": "Claude Code",
+     "name": "reviewer",
+     "title": "claude",
+     "agent_status": "working",
+     "cwd": "/home/fakeuser/Projects/heartbeat-console",
+     "foreground_cwd": "/home/fakeuser/Projects/heartbeat-console",
+     "interactive_ready": true,
+     "launch_pending": false,
+     "screen_detection_skipped": false,
+     "state_change_seq": 4,
+     "state_labels": {},
+     "tokens": {},
+     "agent_session": {
+      "source": "herdr:claude",
+      "agent": "claude",
+      "kind": "id",
+      "value": "sess-aaa"
+     }
+    },
+    {
+     "terminal_id": "term_bbb",
+     "pane_id": "w3:p2",
+     "workspace_id": "w3",
+     "tab_id": "w3:t1",
+     "focused": true,
+     "revision": 3,
+     "agent": "codex",
+     "display_agent": "Codex",
+     "name": null,
+     "title": null,
+     "agent_status": "blocked",
+     "cwd": "/home/fakeuser/Projects/heartbeat-console/frontend",
+     "foreground_cwd": null,
+     "interactive_ready": true,
+     "launch_pending": false,
+     "screen_detection_skipped": false,
+     "state_change_seq": 1,
+     "state_labels": {
+      "approval": "waiting"
+     },
+     "tokens": {},
+     "agent_session": null
+    }
+   ]
+  }
+ },
+ "pane_read": {
+  "id": "req_1",
+  "result": {
+   "type": "pane_read",
+   "read": {
+    "pane_id": "w2:p1",
+    "workspace_id": "w2",
+    "tab_id": "w2:t1",
+    "source": "recent",
+    "format": "text",
+    "text": "\n~ \u276f\n",
+    "revision": 0,
+    "truncated": true
+   }
+  }
+ },
+ "pane_read_w3p1": {
+  "id": "req_1",
+  "result": {
+   "type": "pane_read",
+   "read": {
+    "pane_id": "w3:p1",
+    "workspace_id": "w3",
+    "tab_id": "w3:t1",
+    "source": "recent",
+    "format": "text",
+    "text": "$ uv run pytest -q\n....\n4 passed in 0.12s\n",
+    "revision": 12,
+    "truncated": false
+   }
+  }
+ },
+ "error_not_found": {
+  "id": "req_1",
+  "error": {
+   "code": "pane_not_found",
+   "message": "pane w99:p99 not found"
+  }
+ },
+ "error_bad_method": {
+  "id": "req_1",
+  "error": {
+   "code": "invalid_request",
+   "message": "invalid request: unknown variant `nope.method`, expected one of `ping`, `server.stop`, `server.live_handoff`, `server.re\u2026"
+  }
+ },
+ "subscribe_ack": {
+  "id": "sub_1",
+  "result": {
+   "type": "subscription_started"
+  }
+ },
+ "subscription_event_example": {
+  "event": "pane_agent_status_changed",
+  "data": {
+   "pane_id": "w3:p1",
+   "workspace_id": "w3",
+   "agent": "claude",
+   "agent_status": "done",
+   "state_labels": {}
+  }
+ }
+}

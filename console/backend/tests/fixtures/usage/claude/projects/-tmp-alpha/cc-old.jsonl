@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-10-01T12:00:00.000Z","sessionId":"cc-old","cwd":"/tmp/alpha","message":{"role":"user","content":"old session"}}
+{"type":"assistant","timestamp":"2026-10-01T12:00:05.000Z","sessionId":"cc-old","cwd":"/tmp/alpha","requestId":"req_9","uuid":"u-9","message":{"id":"msg_9","model":"claude-opus-4-8","role":"assistant","content":[{"type":"text","text":"Old answer."}],"usage":{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":900,"output_tokens_details":{"thinking_tokens":0}}}}

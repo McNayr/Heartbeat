@@ -1,0 +1,14 @@
+{"timestamp": "2026-11-05T14:00:00.000Z", "type": "session_meta", "payload": {"id": "cdx-1111", "timestamp": "2026-11-05T14:00:00.000Z", "cwd": "/tmp/alpha", "originator": "codex-tui", "cli_version": "0.166.0", "source": "cli", "thread_source": "user", "model_provider": "openai"}}
+{"timestamp": "2026-11-05T14:00:00.100Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}}
+{"timestamp": "2026-11-05T14:00:00.200Z", "type": "response_item", "payload": {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "<permissions instructions>..."}]}}
+{"timestamp": "2026-11-05T14:00:00.300Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>\n<cwd>/tmp/alpha</cwd>\n</environment_context>"}]}}
+{"timestamp": "2026-11-05T14:00:00.400Z", "type": "turn_context", "payload": {"turn_id": "t1", "cwd": "/tmp/alpha", "model": "gpt-6-sol", "effort": "medium"}}
+{"timestamp": "2026-11-05T14:00:00.500Z", "type": "event_msg", "payload": {"type": "user_message", "message": "Review the release blockers"}}
+{"timestamp": "2026-11-05T14:00:00.500Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Review the release blockers"}]}}
+{broken json
+{"timestamp": "2026-11-05T14:00:04.000Z", "type": "response_item", "payload": {"type": "reasoning", "summary": [], "encrypted_content": "xxx"}}
+{"timestamp": "2026-11-05T14:00:05.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Reviewing now."}], "phase": "commentary"}}
+{"timestamp": "2026-11-05T14:00:06.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "update_plan", "arguments": "{}", "call_id": "c1"}}
+{"timestamp": "2026-11-05T14:00:06.100Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1", "output": "Plan updated"}}
+{"timestamp": "2026-11-05T14:02:00.000Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "**Findings**\n- none"}]}}
+{"timestamp": "2026-11-05T14:02:00.100Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1", "last_agent_message": "**Findings**"}}

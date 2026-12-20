@@ -1,0 +1,318 @@
+{
+ "_note": "Recorded from the live herdr-core 0.1.18 socket (/run/user/1000/herdr-core/default.sock, JSON-RPC 2.0 one message per line) on 2026-11-06; t2/t4 are the operator's real terminals (hermes launcher argv trimmed), t6/t7 are synthesised from the OpenRPC schema to cover status/parent mapping; the subscribe response and events were recorded while a throwaway `hc run --bg --rm --no-notify --name console-smoke -- sleep 2` ran.",
+ "server_status": {
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+   "core": {
+    "id": "1ef777a1236a83c548a269bc392b12b1",
+    "name": "beacon"
+   },
+   "finished": 0,
+   "holder": {
+    "current": true,
+    "instance": "24ffd9ec12b123894290438f25cf7628",
+    "pid": 108125,
+    "terminals": 4
+   },
+   "holders": [
+    {
+     "current": true,
+     "instance": "24ffd9ec12b123894290438f25cf7628",
+     "pid": 108125,
+     "terminals": 4
+    }
+   ],
+   "installed_by": null,
+   "live": 4,
+   "pid": 107373,
+   "uptime_ms": 5562763,
+   "version": "0.1.18"
+  }
+ },
+ "terminal_list_all": {
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+   "hidden_finished": 0,
+   "terminals": [
+    {
+     "address": "t2",
+     "argv": [
+      "/usr/bin/bash"
+     ],
+     "cols": 112,
+     "created_ms": 1794005868336,
+     "cwd": "/home/fakeuser",
+     "die_with_parent": false,
+     "exit_code": null,
+     "finished_ms": null,
+     "foreground": {
+      "argv": [
+       "/home/fakeuser/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+       "<hermes launcher -c script trimmed>",
+       "import os, re, sys\nimport contextlib, hashlib, io, pathlib, shutil, subprocess\nos.environ.pop('PYTHONHOME', None)\nos.environ.pop('PYTHONPATH', None)\nsys.path.insert(0, '/home/fakeuser/.hermes/hermes-agent')\ndef _hermes_closure_repair():\n    import contextlib, hashlib, io, shutil, subprocess\n    from pathlib import Path\n    root = Path('/home/fakeuser/.hermes/hermes-agent')\n    git = root / '.git'\n    try:\n        if git.is_file():\n            text = git.read_text(encoding='utf-8-sig').strip()\n            git = root / text[7:].strip() if text.startswith('gitdir:') else git\n        fields = dict(line.partition('=')[::2] for line in (git / 'hermes-update-pull').read_text(encoding='utf-8-sig').splitlines())\n    except OSError:\n        return\n    pre = fields.get('pre', '').strip()\n    if not re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', pre):\n        return\n    closure = git / 'hermes-update-recovery' / pre\n    files = (*('hermes_cli/_early_recovery.py', 'hermes_cli/update_lock.py', 'hermes_cli/update_custody.py'), 'hermes_cli/__init__.py')\n\n    def blob_id(data):\n        return hashlib.new('sha1' if len(pre) == 40 else 'sha256', b'blob %d\\0' % len(data) + data).hexdigest()\n\n    def verified():\n        try:\n            listed = dict(line.split(' ', 1)[::-1] for line in (closure / 'MANIFEST').read_text(encoding='utf-8-sig').splitlines())\n            return (set(listed) == set(files) and listed['hermes_cli/__init__.py'] == blob_id(b'')\n                    and all(blob_id((closure / rel).read_bytes()) == oid for rel, oid in listed.items()))\n        except (OSError, ValueError):\n            return False\n\n    if not verified():\n        exe = fields.get('git', '').strip()\n        if not (os.path.isabs(exe) and os.path.isfile(exe)):\n            names = ('git.exe',) if os.name == 'nt' else ('git',)\n            exe = next((os.path.join(d, n) for d in os.environ.get('PATH', '').split(os.pathsep) if os.path.isabs(d)\n                        for n in names if os.path.isfile(os.path.join(d, n))), '')\n        if not exe:\n            return\n\n        def git_out(*args):\n            done = subprocess.run([exe, '--no-replace-objects', '-C', str(root), *args], capture_output=True, timeout=60,\n                                  stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))\n            if done.returncode != 0:\n                raise OSError(done.stderr)\n            return done.stdout\n\n        staging = closure.with_name('.%s.%d.launch' % (pre, os.getpid()))\n        try:\n            ids = {}\n            for entry in git_out('ls-tree', '-z', '--full-tree', pre, '--', *('hermes_cli/_early_recovery.py', 'hermes_cli/update_lock.py', 'hermes_cli/update_custody.py')).split(b'\\0'):\n                meta, _, rel = entry.decode('utf-8', 'replace').partition('\\t')\n                if meta.split()[1:2] == ['blob']:\n                    ids[rel] = meta.split()[2]\n            blobs = {'hermes_cli/__init__.py': b''}\n            for rel in ('hermes_cli/_early_recovery.py', 'hermes_cli/update_lock.py', 'hermes_cli/update_custody.py'):\n                blobs[rel] = git_out('cat-file', 'blob', ids[rel])\n                if blob_id(blobs[rel]) != ids[rel]:  # an object that inflates to bytes pre never had\n                    raise OSError('%s does not hash to %s' % (rel, ids[rel]))\n            blobs['MANIFEST'] = ''.join('%s %s\\n' % (blob_id(data), rel) for rel, data in blobs.items()).encode('utf-8')\n            for rel, data in blobs.items():\n                (staging / rel).parent.mkdir(parents=True, exist_ok=True)\n                (staging / rel).write_bytes(data)\n            shutil.rmtree(closure, ignore_errors=True)\n            os.replace(staging, closure)\n        except (OSError, KeyError, subprocess.SubprocessError):\n            pass\n        finally:\n            shutil.rmtree(staging, ignore_errors=True)\n        if not verified():\n            return\n    for name in [n for n in sys.modules if n.split('.')[0] in ('hermes_cli', 'hermes_bootstrap', 'hermes_constants', 'pm')]:\n        del sys.modules[name]\n    tree = os.path.normcase(os.path.realpath(root))\n    sys.path[:] = [str(closure)] + [p for p in sys.path if p and os.path.normcase(os.path.realpath(p)) != tree\n                                    and not os.path.normcase(os.path.realpath(p)).startswith(tree + os.sep)]\n    sys.dont_write_bytecode = True\n    said = io.StringIO()\n    restored = False\n    try:\n        with contextlib.redirect_stderr(said):\n            from hermes_cli import _early_recovery\n            restored = _early_recovery.restore_interrupted_pull(root)\n    except Exception as exc:\n        said.write('hermes: the checkout cannot start after an interrupted `hermes update`, and it was not '\n                   'repaired: %s\\n' % (exc,))\n    if restored:\n        sys.stderr.write('hermes: the checkout could not start after an interrupted `hermes update`; '\n                         'repaired it with the recovery code saved before the update.\\n' + said.getvalue())\n        _early_recovery.relaunch_after_restore()\n    sys.stderr.write(said.getvalue() or 'hermes: the checkout cannot start after an interrupted `hermes update`; '\n                     'launch again once the update that owns it finishes.\\n')\n    raise SystemExit(1)\nif sys.argv[1:2] == ['--print-runtime-command']:\n    sys.dont_write_bytecode = True\n    from pathlib import Path\n    try:\n        from hermes_cli import _early_recovery\n    except Exception as exc:\n        if _hermes_closure_repair() or not isinstance(exc, ImportError):\n            raise\n        _early_recovery = None  # a tree without the repair: the imports below report real damage\n    if _early_recovery is not None and _early_recovery.restore_interrupted_pull(Path('/home/fakeuser/.hermes/hermes-agent')):\n        _early_recovery.relaunch_after_restore()\n    from hermes_constants import get_default_hermes_root\n    os.environ['HERMES_HOME'] = os.environ.get('HERMES_HOME') or str(get_default_hermes_root())\n    from hermes_cli._launchers import print_runtime_command\n    print_runtime_command(Path('/home/fakeuser/.hermes/hermes-agent'), sys.argv[2:])\n    sys.exit(0)\nsys._hermes_pin_default_home = True\ntry:\n    import hermes_bootstrap\nexcept Exception:\n    _hermes_closure_repair()\n    raise\nif not os.environ.get('HERMES_HOME'):\n    from hermes_constants import get_default_hermes_root\n    os.environ['HERMES_HOME'] = str(get_default_hermes_root())\nif sys.argv[1:2] == ['--run-module']:\n    import runpy\n    if len(sys.argv) < 3: sys.exit('hermes: --run-module needs a module')\n    module = sys.argv.pop(2)\n    del sys.argv[1]\n    runpy.run_module(module, run_name='__main__', alter_sys=True)\n    sys.exit(0)\nfrom hermes_cli.main import main\nsys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\nsys.exit(main())\n",
+       "--skills",
+       "heartbeat"
+      ],
+      "cwd": "/home/fakeuser",
+      "name": "hermes",
+      "pid": 162542
+     },
+     "identity": "ghostty",
+     "keep": true,
+     "labels": {
+      "herdr.seen": "0",
+      "herdr.space": "sp403ec3fef133adfae3eb7e57acb5b538",
+      "herdr.tab": "tb13f9b7d4670efc3c6a56bdc402884ca8",
+      "where": "Cove - Seabreeze / 1"
+     },
+     "name": null,
+     "notify": true,
+     "parent": null,
+     "pid": 156973,
+     "reason": null,
+     "reported": false,
+     "rm": false,
+     "rows": 24,
+     "screen": "exact",
+     "signal": null,
+     "state": "live",
+     "status": null,
+     "status_ms": null,
+     "template": null,
+     "title": "fakeuser@Beacon:~",
+     "turn": 0
+    },
+    {
+     "address": "t4",
+     "argv": [
+      "/usr/bin/bash"
+     ],
+     "cols": 112,
+     "created_ms": 1794007692861,
+     "cwd": "/home/fakeuser/Projects/hermes-bag",
+     "die_with_parent": false,
+     "exit_code": null,
+     "finished_ms": null,
+     "foreground": {
+      "argv": [
+       "/home/fakeuser/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+       "<hermes launcher -c script trimmed>",
+       "import os, re, sys\nimport contextlib, hashlib, io, pathlib, shutil, subprocess\nos.environ.pop('PYTHONHOME', None)\nos.environ.pop('PYTHONPATH', None)\nsys.path.insert(0, '/home/fakeuser/.hermes/hermes-agent')\ndef _hermes_closure_repair():\n    import contextlib, hashlib, io, shutil, subprocess\n    from pathlib import Path\n    root = Path('/home/fakeuser/.hermes/hermes-agent')\n    git = root / '.git'\n    try:\n        if git.is_file():\n            text = git.read_text(encoding='utf-8-sig').strip()\n            git = root / text[7:].strip() if text.startswith('gitdir:') else git\n        fields = dict(line.partition('=')[::2] for line in (git / 'hermes-update-pull').read_text(encoding='utf-8-sig').splitlines())\n    except OSError:\n        return\n    pre = fields.get('pre', '').strip()\n    if not re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', pre):\n        return\n    closure = git / 'hermes-update-recovery' / pre\n    files = (*('hermes_cli/_early_recovery.py', 'hermes_cli/update_lock.py', 'hermes_cli/update_custody.py'), 'hermes_cli/__init__.py')\n\n    def blob_id(data):\n        return hashlib.new('sha1' if len(pre) == 40 else 'sha256', b'blob %d\\0' % len(data) + data).hexdigest()\n\n    def verified():\n        try:\n            listed = dict(line.split(' ', 1)[::-1] for line in (closure / 'MANIFEST').read_text(encoding='utf-8-sig').splitlines())\n            return (set(listed) == set(files) and listed['hermes_cli/__init__.py'] == blob_id(b'')\n                    and all(blob_id((closure / rel).read_bytes()) == oid for rel, oid in listed.items()))\n        except (OSError, ValueError):\n            return False\n\n    if not verified():\n        exe = fields.get('git', '').strip()\n        if not (os.path.isabs(exe) and os.path.isfile(exe)):\n            names = ('git.exe',) if os.name == 'nt' else ('git',)\n            exe = next((os.path.join(d, n) for d in os.environ.get('PATH', '').split(os.pathsep) if os.path.isabs(d)\n                        for n in names if os.path.isfile(os.path.join(d, n))), '')\n        if not exe:\n            return\n\n        def git_out(*args):\n            done = subprocess.run([exe, '--no-replace-objects', '-C', str(root), *args], capture_output=True, timeout=60,\n                                  stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))\n            if done.returncode != 0:\n                raise OSError(done.stderr)\n            return done.stdout\n\n        staging = closure.with_name('.%s.%d.launch' % (pre, os.getpid()))\n        try:\n            ids = {}\n            for entry in git_out('ls-tree', '-z', '--full-tree', pre, '--', *('hermes_cli/_early_recovery.py', 'hermes_cli/update_lock.py', 'hermes_cli/update_custody.py')).split(b'\\0'):\n                meta, _, rel = entry.decode('utf-8', 'replace').partition('\\t')\n                if meta.split()[1:2] == ['blob']:\n                    ids[rel] = meta.split()[2]\n            blobs = {'hermes_cli/__init__.py': b''}\n            for rel in ('hermes_cli/_early_recovery.py', 'hermes_cli/update_lock.py', 'hermes_cli/update_custody.py'):\n                blobs[rel] = git_out('cat-file', 'blob', ids[rel])\n                if blob_id(blobs[rel]) != ids[rel]:  # an object that inflates to bytes pre never had\n                    raise OSError('%s does not hash to %s' % (rel, ids[rel]))\n            blobs['MANIFEST'] = ''.join('%s %s\\n' % (blob_id(data), rel) for rel, data in blobs.items()).encode('utf-8')\n            for rel, data in blobs.items():\n                (staging / rel).parent.mkdir(parents=True, exist_ok=True)\n                (staging / rel).write_bytes(data)\n            shutil.rmtree(closure, ignore_errors=True)\n            os.replace(staging, closure)\n        except (OSError, KeyError, subprocess.SubprocessError):\n            pass\n        finally:\n            shutil.rmtree(staging, ignore_errors=True)\n        if not verified():\n            return\n    for name in [n for n in sys.modules if n.split('.')[0] in ('hermes_cli', 'hermes_bootstrap', 'hermes_constants', 'pm')]:\n        del sys.modules[name]\n    tree = os.path.normcase(os.path.realpath(root))\n    sys.path[:] = [str(closure)] + [p for p in sys.path if p and os.path.normcase(os.path.realpath(p)) != tree\n                                    and not os.path.normcase(os.path.realpath(p)).startswith(tree + os.sep)]\n    sys.dont_write_bytecode = True\n    said = io.StringIO()\n    restored = False\n    try:\n        with contextlib.redirect_stderr(said):\n            from hermes_cli import _early_recovery\n            restored = _early_recovery.restore_interrupted_pull(root)\n    except Exception as exc:\n        said.write('hermes: the checkout cannot start after an interrupted `hermes update`, and it was not '\n                   'repaired: %s\\n' % (exc,))\n    if restored:\n        sys.stderr.write('hermes: the checkout could not start after an interrupted `hermes update`; '\n                         'repaired it with the recovery code saved before the update.\\n' + said.getvalue())\n        _early_recovery.relaunch_after_restore()\n    sys.stderr.write(said.getvalue() or 'hermes: the checkout cannot start after an interrupted `hermes update`; '\n                     'launch again once the update that owns it finishes.\\n')\n    raise SystemExit(1)\nif sys.argv[1:2] == ['--print-runtime-command']:\n    sys.dont_write_bytecode = True\n    from pathlib import Path\n    try:\n        from hermes_cli import _early_recovery\n    except Exception as exc:\n        if _hermes_closure_repair() or not isinstance(exc, ImportError):\n            raise\n        _early_recovery = None  # a tree without the repair: the imports below report real damage\n    if _early_recovery is not None and _early_recovery.restore_interrupted_pull(Path('/home/fakeuser/.hermes/hermes-agent')):\n        _early_recovery.relaunch_after_restore()\n    from hermes_constants import get_default_hermes_root\n    os.environ['HERMES_HOME'] = os.environ.get('HERMES_HOME') or str(get_default_hermes_root())\n    from hermes_cli._launchers import print_runtime_command\n    print_runtime_command(Path('/home/fakeuser/.hermes/hermes-agent'), sys.argv[2:])\n    sys.exit(0)\nsys._hermes_pin_default_home = True\ntry:\n    import hermes_bootstrap\nexcept Exception:\n    _hermes_closure_repair()\n    raise\nif not os.environ.get('HERMES_HOME'):\n    from hermes_constants import get_default_hermes_root\n    os.environ['HERMES_HOME'] = str(get_default_hermes_root())\nif sys.argv[1:2] == ['--run-module']:\n    import runpy\n    if len(sys.argv) < 3: sys.exit('hermes: --run-module needs a module')\n    module = sys.argv.pop(2)\n    del sys.argv[1]\n    runpy.run_module(module, run_name='__main__', alter_sys=True)\n    sys.exit(0)\nfrom hermes_cli.main import main\nsys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\nsys.exit(main())\n",
+       "--skills",
+       "heartbeat"
+      ],
+      "cwd": "/home/fakeuser/Projects/hermes-bag",
+      "name": "hermes",
+      "pid": 323860
+     },
+     "identity": "ghostty",
+     "keep": true,
+     "labels": {
+      "herdr.seen": "0",
+      "herdr.space": "sped26ca11745571783add1cb1d97f2db6",
+      "herdr.tab": "tb6140fad50dba003e0a0052135a1c3db8",
+      "where": "hermes-bag / improvement-plan"
+     },
+     "name": null,
+     "notify": true,
+     "parent": null,
+     "pid": 319166,
+     "reason": null,
+     "reported": false,
+     "rm": false,
+     "rows": 24,
+     "screen": "exact",
+     "signal": null,
+     "state": "live",
+     "status": null,
+     "status_ms": null,
+     "template": null,
+     "title": "fakeuser@Beacon:~/Projects/hermes-bag",
+     "turn": 0
+    },
+    {
+     "_note": "synthesised: a finished template child of t4 (claude reported done, exit 0)",
+     "address": "t6",
+     "argv": [
+      "claude"
+     ],
+     "cols": 200,
+     "created_ms": 1794007800000,
+     "cwd": "/home/fakeuser/Projects/heartbeat-console",
+     "die_with_parent": true,
+     "exit_code": 0,
+     "finished_ms": 1794008400000,
+     "foreground": null,
+     "identity": "ghostty",
+     "keep": false,
+     "labels": {
+      "where": "console / review"
+     },
+     "name": "review",
+     "notify": true,
+     "parent": "t4",
+     "pid": 400001,
+     "reason": "exited",
+     "reported": true,
+     "rm": false,
+     "rows": 120,
+     "screen": "exact",
+     "signal": null,
+     "state": "finished",
+     "status": "done",
+     "status_ms": 1794008390000,
+     "template": "reviewer",
+     "title": "claude",
+     "turn": 3
+    },
+    {
+     "_note": "synthesised: a live codex child of t4 waiting for approval (blocked)",
+     "address": "t7",
+     "argv": [
+      "codex",
+      "--no-daemon"
+     ],
+     "cols": 200,
+     "created_ms": 1794008000000,
+     "cwd": "/home/fakeuser/Projects/heartbeat-console/frontend",
+     "die_with_parent": true,
+     "exit_code": null,
+     "finished_ms": null,
+     "foreground": {
+      "argv": [
+       "codex",
+       "--no-daemon"
+      ],
+      "cwd": "/home/fakeuser/Projects/heartbeat-console/frontend",
+      "name": "codex",
+      "pid": 400002
+     },
+     "identity": "ghostty",
+     "keep": false,
+     "labels": {},
+     "name": "frontend-fix",
+     "notify": true,
+     "parent": "t4",
+     "pid": 400002,
+     "reason": null,
+     "reported": false,
+     "rm": false,
+     "rows": 120,
+     "screen": "exact",
+     "signal": null,
+     "state": "live",
+     "status": "blocked",
+     "status_ms": 1794008100000,
+     "template": null,
+     "title": "codex",
+     "turn": 2
+    }
+   ]
+  }
+ },
+ "terminal_read_t4": {
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+   "complete": true,
+   "how": "screen",
+   "text": "─ 13m03s · edited 38 files +117 -129 · read 15 files, 1 skill · ran 13 commands · searched 9 paths · 7:10 PM\n  💾 Self-improvement review: Skill 'heartbeat' patched · Skill 'heartbeat' patched (references/hermes-bag-patterns.md)\n──────────────────────────────────────────────────────────────────────────────────────────── Open heartbeat #8 ─\n❯ Ask anything, or type / for commands…\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n ☤ claude-fable-5-1 · ~191K/1M · [██░░░░░░░░] ~19% · ◎ 95.1% · ◷ 27.0s · ↑ 86 t/s · ⛓ 1 · 44m · ⏲ 13m 3s · ✓ 6m\n"
+  }
+ },
+ "terminal_read_t2": {
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+   "complete": true,
+   "how": "screen",
+   "text": "\n❯ Ask anything, or type / for commands…\n────────\n ☤ claude-fable-5-1 · ~12% · ◎ 95% · 2h · …/fakeuser\n"
+  }
+ },
+ "error_not_found": {
+  "error": {
+   "code": -32000,
+   "data": {
+    "hint": "see `hc ls --all`",
+    "kind": "not_found"
+   },
+   "message": "no terminal \"t999\""
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+ },
+ "subscribe_response": {
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+   "channel": "c1",
+   "seq": 87,
+   "terminals": []
+  }
+ },
+ "events": [
+  {
+   "jsonrpc": "2.0",
+   "method": "event",
+   "params": {
+    "data": {
+     "address": "t5",
+     "argv": [
+      "sleep",
+      "2"
+     ],
+     "name": "console-smoke",
+     "state": "live",
+     "status": null
+    },
+    "seq": 88,
+    "terminal": "t5",
+    "type": "created"
+   }
+  },
+  {
+   "jsonrpc": "2.0",
+   "method": "event",
+   "params": {
+    "data": {
+     "argv": [
+      "sleep",
+      "2"
+     ],
+     "cwd": "/home/fakeuser/.hermes/cache/scratch",
+     "name": "sleep",
+     "pid": 385444
+    },
+    "seq": 89,
+    "terminal": "t5",
+    "type": "foreground"
+   }
+  },
+  {
+   "jsonrpc": "2.0",
+   "method": "event",
+   "params": {
+    "data": {
+     "exit_code": 0,
+     "finished_ms": 1794010608940,
+     "reason": "exited",
+     "signal": null
+    },
+    "seq": 90,
+    "terminal": "t5",
+    "type": "finished"
+   }
+  },
+  {
+   "jsonrpc": "2.0",
+   "method": "event",
+   "params": {
+    "data": {},
+    "seq": 91,
+    "terminal": "t5",
+    "type": "removed"
+   }
+  }
+ ]
+}

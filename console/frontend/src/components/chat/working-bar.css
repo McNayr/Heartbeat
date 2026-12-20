@@ -1,0 +1,19 @@
+/* The working bar's indeterminate motion (a turn's length is unknowable, so no percent). Plain classes, not
+   Tailwind utilities: they set only `animation`, so no utility on the same element competes with them. The global
+   prefers-reduced-motion rule in index.css stills them. */
+@keyframes hb-bar-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.hb-bar-slide {
+  animation: hb-bar-slide 1.4s ease-in-out infinite;
+}
+
+.hb-bar-slide-slow {
+  animation: hb-bar-slide 2.8s ease-in-out infinite;
+}

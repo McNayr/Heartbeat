@@ -29,6 +29,11 @@ is not.
   helpers for Hermes or any agent with a terminal: one compact startup read
   for every project (`prime`), lane checkpoints that survive a crash or a new
   session, and usage and log checks that set the operating mode.
+- **Heartbeat Console** ([console/](./console/README.md)): a local web app
+  with a map of your projects, a live panel of every agent session on the
+  machine, your Hermes kanban board, usage gauges, and a chat with the
+  orchestrator, a Hermes profile that plans work and hands it to worker
+  agents.
 - **Opsec skill**: scans a repository for secrets, personal details and
   machine paths before you publish it
   ([integrations/hermes/skills/opsec/SKILL.md](./integrations/hermes/skills/opsec/SKILL.md)).
@@ -52,7 +57,11 @@ You need Linux or macOS with `bash`, `git`, `python3` and `rg` (ripgrep).
 3. Check the install: `scripts/self_test.sh`, then `scripts/preflight.sh`.
    hermes-bag needs no install: try `python3 -m hermes_bag.cli prime` from
    `hermes-bag/`.
-4. Register your first project: [PROJECTS.md](./PROJECTS.md) explains how.
+4. Optional, the Console (needs `uv` and Node.js): build it once with
+   `cd console/frontend && npm ci && npm run build`, then start it with
+   `scripts/console_up.sh` and open http://127.0.0.1:8787. The orchestrator
+   chat also needs Hermes: [console/docs/ORCHESTRATOR.md](./console/docs/ORCHESTRATOR.md).
+5. Register your first project: [PROJECTS.md](./PROJECTS.md) explains how.
 
 Then start your agent and say **"Open Heartbeat"**.
 
@@ -78,6 +87,7 @@ Then start your agent and say **"Open Heartbeat"**.
 | Monthly review of the system | `scripts/monthly_os_review.sh` | [MONTHLY_OS_REVIEW.md](./MONTHLY_OS_REVIEW.md) |
 | Startup read for every project | `python3 -m hermes_bag.cli prime` in `hermes-bag/` | [hermes-bag/README.md](./hermes-bag/README.md) |
 | Save a lane's restart point | `python3 -m hermes_bag.cli checkpoint --json <payload> --target . --lane <slug>` | [hermes-bag/README.md](./hermes-bag/README.md) |
+| Web console: projects, agents, board, chat | `scripts/console_up.sh` | [console/README.md](./console/README.md) |
 | Publish without leaking | the opsec skill | [opsec SKILL.md](./integrations/hermes/skills/opsec/SKILL.md) |
 
 ## Map

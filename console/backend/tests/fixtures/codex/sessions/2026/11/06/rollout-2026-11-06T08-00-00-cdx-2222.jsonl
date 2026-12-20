@@ -1,0 +1,4 @@
+{"timestamp": "2026-11-06T08:00:00.000Z", "type": "session_meta", "payload": {"id": "cdx-2222", "timestamp": "2026-11-06T08:00:00.000Z", "cwd": "/tmp/beta", "originator": "codex-tui", "cli_version": "0.166.0", "source": {"subagent": {"thread_spawn": {"parent_thread_id": "cdx-1111"}}}, "thread_source": "subagent", "model_provider": "openai"}}
+{"timestamp": "2026-11-06T08:00:01.000Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Summarise the diff"}]}}
+{"timestamp": "2026-11-06T08:00:02.000Z", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "shell", "input": "git diff", "call_id": "c9"}}
+{"timestamp": "2026-11-06T08:00:03.000Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "c9", "output": "diff --git a b"}}

@@ -1,0 +1,9 @@
+{"type": "mode", "mode": "normal", "sessionId": "sess-aaa"}
+{"type": "permission-mode", "permissionMode": "auto", "sessionId": "sess-aaa"}
+{"type": "user", "sessionId": "sess-aaa", "timestamp": "2026-11-05T10:00:00.000Z", "uuid": "u1", "isSidechain": false, "message": {"role": "user", "content": "please open heartbeat"}, "cwd": "/tmp/alpha", "version": "2.1.318", "gitBranch": "main"}
+{"type": "assistant", "sessionId": "sess-aaa", "timestamp": "2026-11-05T10:00:05.000Z", "uuid": "a1", "isSidechain": false, "message": {"role": "assistant", "model": "claude-fable-5-1", "content": [{"type": "thinking", "thinking": "secret"}, {"type": "text", "text": "I'll open Heartbeat using its skill."}, {"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "ls"}}]}, "cwd": "/tmp/alpha", "version": "2.1.318", "gitBranch": "main"}
+this line is not json {
+{"type": "user", "sessionId": "sess-aaa", "timestamp": "2026-11-05T10:00:07.000Z", "uuid": "u2", "isSidechain": false, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "README.md\ndocs"}]}, "cwd": "/tmp/alpha", "version": "2.1.318", "gitBranch": "main"}
+{"type": "api-request", "id": "x", "sessionId": "sess-aaa"}
+{"type": "assistant", "sessionId": "sess-aaa", "timestamp": "2026-11-05T10:01:00.000Z", "uuid": "a2", "isSidechain": false, "message": {"role": "assistant", "model": "claude-fable-5-1", "content": [{"type": "text", "text": "Done; 17 projects listed."}]}, "cwd": "/tmp/alpha", "version": "2.1.318", "gitBranch": "main"}
+["not", "an", "object"]

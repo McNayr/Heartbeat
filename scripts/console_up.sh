@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+# Heartbeat launch step: make sure the Heartbeat Console web app answers at
+# http://127.0.0.1:8787, with the orchestrator gateway (127.0.0.1:8643) behind
+# its chat panel. Operator request 2026-11-09: the Heartbeat launch brings it
+# online unless a session already did. Called by preflight.sh Step 5 and by the
+# `resume <project>` startup batch.
+#
+# Idempotent and quick: when the Console already answers it only reports. When
+# it does not, it runs the Console repo's own scripts (scripts/orchestrator-
+# gateway.sh run, scripts/dev.sh) as transient systemd user units, so they
+# outlive the pane and the session that started them. Nothing is installed or
+# enabled; the units end at logout or reboot (the next launch starts them
+# again), and both servers bind 127.0.0.1 only. A lock keeps panes that open
+# together from starting two copies. An orchestrator gateway that `hermes update`
+# relaunched inside a Herdr pane (that pane's cgroup and hc identity) is moved
+# back under its unit when idle; --status only reports it.
+#
+# Usage: console_up.sh            ensure, then report (one or two lines)
+#        console_up.sh --status   report only, read-only (preflight --check)
+#        console_up.sh --restart  stop the units this script started, then ensure
+#        console_up.sh --stop     stop the units this script started
+# Env:   HEARTBEAT_CONSOLE_AUTOSTART=0  report only, never start
+#        HEARTBEAT_CONSOLE_WAIT=N       seconds to wait for the Console (default 15)
+# Logs:  journalctl --user -u heartbeat-console -u heartbeat-orchestrator-gw
+set -uo pipefail
+
+REPO="${HEARTBEAT_CONSOLE_REPO:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)/console}"
+PORT="${HEARTBEAT_CONSOLE_PORT:-8787}"
+URL="http://127.0.0.1:$PORT"
+PROFILE="${ORCHESTRATOR_PROFILE:-orchestrator}"
+PHOME="$HOME/.hermes/profiles/$PROFILE"
+OPORT="$(sed -n 's/^API_SERVER_PORT=//p' "$PHOME/.env" 2>/dev/null | tail -1)"
+OURL="http://127.0.0.1:${OPORT:-8643}"
+U_CONSOLE=heartbeat-console
+U_ORCH=heartbeat-orchestrator-gw
+RUNDIR="${HEARTBEAT_RUNTIME_DIR:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/heartbeat}"
+LOCK="$RUNDIR/console-up.lock"
+WAIT="${HEARTBEAT_CONSOLE_WAIT:-15}"
+LOGS="journalctl --user -u $U_CONSOLE -u $U_ORCH -n 40"
+
+health() { curl -fs --max-time 5 "$URL/api/health" 2>/dev/null; }
+orch_up() { curl -fs --max-time 2 "$OURL/health" >/dev/null 2>&1; }
+port_held() { ss -ltnH "sport = :$PORT" 2>/dev/null | grep -q .; }
+have_systemd() { command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; }
+unit_up() { systemctl --user is-active --quiet "$1.service" 2>/dev/null; }
+orch_lock_pid() { # print the pid the profile's gateway.lock names when it is alive (pid + start time)
+  local pid st
+  pid="$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$PHOME/gateway.lock" 2>/dev/null)"
+  st="$(sed -n 's/.*"start_time": *\([0-9][0-9]*\).*/\1/p' "$PHOME/gateway.lock" 2>/dev/null)"
+  [ -n "$pid" ] && [ -r "/proc/$pid/stat" ] || return 1
+  [ -z "$st" ] || [ "$(sed -E 's/^.*\) //' "/proc/$pid/stat" | awk '{print $20}')" = "$st" ] || return 1
+  printf '%s\n' "$pid"
+}
+orch_lock_alive() { orch_lock_pid >/dev/null; }
+# The gateway can end up outside the unit this script starts: `hermes update` relaunches
+# every running profile gateway from the updater's own process, so an update run
+# from a Herdr pane leaves the orchestrator in that pane's cgroup with its HC_TERMINAL_ID/HC_SCOPE
+# and session markers (2026-11-18), and its `hc run --bg` children attach to that pane.
+orch_stray_pid() { # print the live gateway's pid when it is not in $U_ORCH's cgroup
+  local pid
+  have_systemd || return 1
+  pid="$(orch_lock_pid)" || return 1
+  grep -q "/$U_ORCH\.service\$" "/proc/$pid/cgroup" 2>/dev/null && return 1
+  printf '%s\n' "$pid"
+}
+orch_tainted() { # $1 = pid: it started with a Herdr pane's or a Hermes session's markers
+  tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null |
+    grep -Eq '^(HC_TERMINAL_ID|HC_SCOPE|HERMES_INTERACTIVE|HERMES_KANBAN_BOARD)='
+}
+orch_origin() { # $1 = pid: the hc terminal it inherited, else its cgroup's unit
+  local t
+  t="$(tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | sed -n 's/^HC_TERMINAL_ID=//p' | head -1)"
+  if [ -n "$t" ]; then printf 'hc terminal %s' "$t"
+  else sed -n 's#^0::.*/##p' "/proc/$1/cgroup" 2>/dev/null | head -1; fi
+}
+orch_idle() { grep -Eq '"active_agents": *0[,}]' "$PHOME/gateway_state.json" 2>/dev/null; }
+orch_rehome() { # $1 = stray pid: stop it, then start the gateway again under $U_ORCH (clean env)
+  local pid="$1" i
+  "$REPO/scripts/orchestrator-gateway.sh" stop >/dev/null 2>&1
+  for i in $(seq 1 80); do [ -d "/proc/$pid" ] || break; sleep 0.25; done
+  [ -d "/proc/$pid" ] && return 1
+  start_bg "$U_ORCH" "Heartbeat Console orchestrator gateway (127.0.0.1:${OPORT:-8643})" -- \
+    "$REPO/scripts/orchestrator-gateway.sh" run
+}
+orch_heal() { # a pane-inherited gateway goes back under $U_ORCH when idle; prints a note for the report
+  local pid origin
+  pid="$(orch_stray_pid)" || return 0
+  origin="$(orch_origin "$pid")"
+  if ! orch_tainted "$pid"; then
+    printf '; orchestrator gateway pid %s runs outside its unit (%s), left as is' "$pid" "$origin"
+  elif ! orch_idle; then
+    printf '; WARN orchestrator gateway pid %s was relaunched inside %s and is busy: run console_up.sh again when it is idle' "$pid" "$origin"
+  elif orch_rehome "$pid"; then
+    printf '; orchestrator gateway moved back under its unit (it had been relaunched inside %s)' "$origin"
+  else
+    printf '; WARN orchestrator gateway pid %s (relaunched inside %s) did not stop (%s)' "$pid" "$origin" "$LOGS"
+  fi
+}
+# Not pgrep: a gateway's command line is a python bootstrap, and a pattern would
+# also match any shell whose command text mentions it. The lock survives a clean
+# stop, so it counts only when its pid is alive with the recorded start time.
+orch_running() { orch_up || unit_up "$U_ORCH" || orch_lock_alive; }
+orch_ready() { # the preconditions orchestrator-gateway.sh run enforces
+  [ -f "$PHOME/config.yaml" ] && grep -q '^API_SERVER_ENABLED=true' "$PHOME/.env" 2>/dev/null &&
+    grep -Eq '^\s*standalone:\s*true' "$PHOME/config.yaml" &&
+    grep -Eq '^\s*dispatch_in_gateway:\s*false' "$PHOME/config.yaml"
+}
+chat_state() { # $1 = /api/health JSON
+  if printf '%s' "$1" | grep -Eq '"orchestrator": ?true'; then echo on
+  elif orch_running && ! orch_up; then echo "starting"
+  else echo off; fi
+}
+since() { awk -v s="$1" -v e="$EPOCHREALTIME" 'BEGIN { printf "%.1f", e - s }'; }
+
+start_bg() { # unit description [VAR=value ...] -- command...
+  local unit="$1" desc="$2" e; shift 2
+  local -a envs=()
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done
+  shift
+  if have_systemd; then
+    local -a sets=()
+    for e in "${envs[@]}"; do sets+=("--setenv=$e"); done
+    systemd-run --user --quiet --collect --unit="$unit" --description="$desc" \
+      -p WorkingDirectory="$REPO" "${sets[@]}" "$@" >/dev/null 2>&1
+  else # no user bus: detach into its own session, log under $RUNDIR
+    (cd "$REPO" && env "${envs[@]}" setsid -f nohup "$@" >>"$RUNDIR/$unit.log" 2>&1 </dev/null)
+  fi
+}
+
+wait_console() { # seconds watch-own-unit -> 0 once /api/health answers
+  local end=$((SECONDS + $1))
+  while [ "$SECONDS" -lt "$end" ]; do
+    health >/dev/null && return 0
+    if [ "$2" = 1 ] && have_systemd && ! unit_up "$U_CONSOLE"; then return 1; fi # unit exited
+    sleep 0.25
+  done
+  return 1
+}
+
+status() {
+  local h pid
+  if h="$(health)"; then printf 'Console: up at %s (orchestrator chat %s)\n' "$URL" "$(chat_state "$h")"
+  elif port_held; then printf 'Console: WARN port %s is held but %s/api/health does not answer\n' "$PORT" "$URL"
+  else printf 'Console: down (the Heartbeat launch starts it: scripts/console_up.sh)\n'; fi
+  if pid="$(orch_stray_pid)"; then
+    printf 'Console: WARN orchestrator gateway pid %s runs outside its unit (inside %s)%s\n' "$pid" \
+      "$(orch_origin "$pid")" "$(orch_tainted "$pid" && printf '; console_up.sh moves it back when idle')"
+  fi
+}
+
+ensure() {
+  local h t0 note=""
+  if [ "${HEARTBEAT_CONSOLE_AUTOSTART:-1}" = "0" ]; then status; return; fi
+  if h="$(health)"; then
+    # Up already. Bring its chat gateway back when it is configured but down, or move a
+    # gateway relaunched inside a pane back under its unit.
+    if orch_ready && ! orch_running; then
+      start_bg "$U_ORCH" "Heartbeat Console orchestrator gateway (127.0.0.1:${OPORT:-8643})" -- \
+        "$REPO/scripts/orchestrator-gateway.sh" run
+    elif orch_ready; then
+      note="$(orch_heal)"
+      [ -n "$note" ] && h="$(health)"
+    fi
+    printf 'Console: up at %s (already running; orchestrator chat %s)%s\n' "$URL" "$(chat_state "$h")" "$note"
+    return
+  fi
+  if port_held && ! unit_up "$U_CONSOLE"; then
+    printf 'Console: WARN port %s is held by another process and %s/api/health does not answer; not starting a second copy\n' "$PORT" "$URL"
+    return
+  fi
+  mkdir -p "$RUNDIR"
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    [ -n "$(find "$LOCK" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$LOCK" 2>/dev/null
+    if ! mkdir "$LOCK" 2>/dev/null; then # another pane is starting it right now
+      if wait_console "$WAIT" 0; then
+        h="$(health)"
+        printf 'Console: up at %s (another session started it just now; orchestrator chat %s)\n' "$URL" "$(chat_state "$h")"
+      else
+        printf 'Console: WARN another session is starting it, still not answering after %ss (%s)\n' "$WAIT" "$LOGS"
+      fi
+      return
+    fi
+  fi
+  trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+  if unit_up "$U_CONSOLE"; then # ours, still starting
+    wait_console "$WAIT" 1 && { status; return; }
+    printf 'Console: WARN unit %s is running but %s/api/health does not answer (%s)\n' "$U_CONSOLE" "$URL" "$LOGS"
+    return
+  fi
+  if [ ! -x "$REPO/scripts/dev.sh" ]; then
+    printf 'Console: WARN %s/scripts/dev.sh not found; not started\n' "$REPO"
+    return
+  fi
+  local -a bridge=()
+  if orch_ready; then
+    note="$(orch_heal)"
+    if ! orch_running; then
+      start_bg "$U_ORCH" "Heartbeat Console orchestrator gateway (127.0.0.1:${OPORT:-8643})" -- \
+        "$REPO/scripts/orchestrator-gateway.sh" run ||
+        printf 'Console: WARN orchestrator gateway did not start (%s)\n' "$LOGS"
+    fi
+    # dev.sh enables the chat bridge only when the gateway already answers; the
+    # gateway is still starting here, so name the bridge explicitly (it checks
+    # the gateway's /health on every request).
+    bridge=("HEARTBEAT_CONSOLE_BRIDGE=heartbeat_console.orchestrator:HermesApiBridge")
+  fi
+  t0=$EPOCHREALTIME
+  if ! start_bg "$U_CONSOLE" "Heartbeat Console web app (127.0.0.1:$PORT)" \
+    HEARTBEAT_CONSOLE_HOST=127.0.0.1 "HEARTBEAT_CONSOLE_PORT=$PORT" "${bridge[@]}" -- "$REPO/scripts/dev.sh"; then
+    printf 'Console: WARN could not start it (%s)\n' "$LOGS"
+    return
+  fi
+  if wait_console "$WAIT" 1; then
+    h="$(health)"
+    printf 'Console: started at %s in %ss (orchestrator chat %s)%s\n' "$URL" "$(since "$t0")" "$(chat_state "$h")" "$note"
+  else
+    printf 'Console: WARN started, but %s/api/health did not answer within %ss (%s)\n' "$URL" "$WAIT" "$LOGS"
+  fi
+}
+
+stop() {
+  local u stopped=()
+  for u in "$U_CONSOLE" "$U_ORCH"; do
+    unit_up "$u" && systemctl --user stop "$u.service" && stopped+=("$u")
+  done
+  if [ "${#stopped[@]}" -gt 0 ]; then printf 'Console: stopped %s\n' "${stopped[*]}"
+  else printf 'Console: no units started by this script are running\n'; fi
+  health >/dev/null && printf 'Console: still answering at %s (started outside this script; stop it where it was started)\n' "$URL"
+}
+
+case "${1:-}" in
+  "" | --ensure) ensure ;;
+  --status) status ;;
+  --stop) stop ;;
+  --restart) stop; ensure ;;
+  -h | --help) sed -n '2,24p' "$0" ;;
+  *) printf 'usage: %s [--status|--stop|--restart]\n' "$0" >&2; exit 2 ;;
+esac
+exit 0
