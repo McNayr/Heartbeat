@@ -44,7 +44,12 @@ class Settings:
     # orchestrator's dispatch jobs (scripts/dispatch.py's store) and the Herdr desktop app binary.
     lanes_file: Path = field(default_factory=lambda: Path.home() / ".config" / "heartbeat-console" / "lanes.json")
     dispatch_dir: Path = field(default_factory=lambda: Path.home() / ".hermes" / "cache" / "dispatch")
+    company_dir: Path | None = None  # None -> <heartbeat_workspace>/company (the Office view; scripts/company.py writes it)
     herdr_app_bin: Path | None = None  # None -> herdr-app on $PATH, else ~/.local/bin/herdr-app (scripts/lanes.py's rule)
+
+    def __post_init__(self) -> None:
+        if self.company_dir is None:
+            self.company_dir = self.heartbeat_workspace / "company"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -69,5 +74,6 @@ class Settings:
             port=int(_float(env, "HEARTBEAT_CONSOLE_PORT", 8787)),
             lanes_file=_path(env, "HEARTBEAT_CONSOLE_LANES_FILE", home / ".config" / "heartbeat-console" / "lanes.json"),
             dispatch_dir=_path(env, "HEARTBEAT_DISPATCH_DIR", home / ".hermes" / "cache" / "dispatch"),
+            company_dir=Path(env["HEARTBEAT_CONSOLE_COMPANY_DIR"]).expanduser() if env.get("HEARTBEAT_CONSOLE_COMPANY_DIR") else None,
             herdr_app_bin=Path(herdr_app).expanduser() if herdr_app else None,
         )

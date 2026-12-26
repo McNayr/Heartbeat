@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router'
-import { Activity, Bot, Gauge, Kanban, LayoutGrid, MessageSquare, Radar, Waypoints, type LucideIcon } from 'lucide-react'
+import { Activity, Bot, Building2, Gauge, Kanban, LayoutGrid, MessageSquare, Radar, Waypoints, type LucideIcon } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { useRunSignal, type RunSignal } from '../chat/chatState'
 
@@ -14,6 +14,9 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/map', label: 'Map', icon: Radar, key: '1' },
   { to: '/projects', label: 'Projects', icon: LayoutGrid, key: '2' },
   { to: '/agents', label: 'Agents', icon: Bot, key: '3' },
+  // The Office sits beside Agents (its people are the agents at work) but takes the next free key, 9, so the keys
+  // the operator already knows keep their meaning.
+  { to: '/office', label: 'Office', icon: Building2, key: '9' },
   { to: '/board', label: 'Board', icon: Kanban, key: '4' },
   { to: '/chat', label: 'Chat', icon: MessageSquare, key: '5' },
   { to: '/usage', label: 'Usage', icon: Gauge, key: '6' },

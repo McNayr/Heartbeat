@@ -4,3 +4,5 @@ SESSION_USAGE_STATUS.md
 .backups/
 __pycache__/
 *.pyc
+# company.py's lock while it changes the roster
+company/.lock

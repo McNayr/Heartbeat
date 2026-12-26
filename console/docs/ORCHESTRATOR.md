@@ -151,7 +151,7 @@ whole cycle in single calls: `scripts/dispatch.py` (tests `backend/tests/test_di
 
 | Command | What it does |
 | --- | --- |
-| `start <claude\|codex\|agy\|worker-a\|worker-b> --cwd D --task T [--mode ask\|edit\|session] [--project P] [--lane L] [--model M]` | creates `~/.hermes/cache/dispatch/<name>/` (`task.md`, `meta.json`, and for one-shots `run.sh`, `report.md`, `stderr.log`, `exit`), then `hc run --bg --json --name <name> --cwd D --label by=orchestrator --label runtime=… --label mode=… [--label project=… lane=…] --outlive-parent --no-parent --no-notify -- …` |
+| `start <claude\|codex\|agy\|worker-a\|worker-b> --cwd D --task T [--mode ask\|edit\|session] [--project P] [--lane L] [--model M] [--as STAFF]` | `--as` makes it a staff job: the person's persona goes before the task, their model applies unless `--model` is given, and `meta.json` records `employee` (paused or departed staff, the Chief of Staff and unknown names are refused, exit 5 or 64; **The company** below). Then it creates `~/.hermes/cache/dispatch/<name>/` (`task.md`, `meta.json`, and for one-shots `run.sh`, `report.md`, `stderr.log`, `exit`), then `hc run --bg --json --name <name> --cwd D --label by=orchestrator --label runtime=… --label mode=… [--label project=… lane=…] --outlive-parent --no-parent --no-notify -- …` |
 | `wait <name> [--timeout S]` | exit 0 done, 2 still running, 3 blocked (on what), 1 error; a one-shot that exits 0 with an empty report says so |
 | `result <name> [--lines N]` | the report (head + tail), exit code, the stderr tail on failure; session jobs: `hc read` of the screen |
 | `ls [--all]` / `close <name>` | jobs it started, newest first / `hc kill` + `hc rm` only for a job with its `meta.json` and the `by=orchestrator` label; the job dir is kept |
@@ -163,7 +163,7 @@ visible in the Console's Herdr tab and outlive the chat turn):
 | --- | --- | --- | --- |
 | Claude Code | `claude -p --permission-mode default --allowedTools Read,Grep,Glob,LS,Bash(git log/status/diff/show:*),Bash(ls:*),Bash(wc:*) < task.md` | `--permission-mode acceptEdits` | `heartbeat-claude-code` |
 | Codex | `codex exec -s read-only -C D --skip-git-repo-check -o last.md - < task.md` | `-s workspace-write` | `heartbeat-codex` |
-| agy | `agy -p "$(cat task.md)" --print-timeout 0 --settings '{"agentMode":""}'` + "file tools only" in the prompt | `--mode accept-edits` | `heartbeat-antigravity` |
+| agy | `agy -p "$(cat task.md)" --print-timeout 0 --mode plan` + "file tools only" in the prompt | `--mode accept-edits` | `heartbeat-antigravity` |
 
 Caps on live jobs: Codex 3, agy 3, worker-a 1, worker-b 1, Claude Code none (exit 4 names the
 jobs holding the cap). Session jobs end their reply with a short report (did / verified / not
@@ -199,6 +199,37 @@ and offered Claude Code. All three jobs closed; `hc ls` showed none left.
 Not verified yet: session mode end to end for any runtime (needs the operator to trust the
 folder once in Claude Code / agy), edit mode on a real task, worker-a/b sessions through
 `dispatch.py`.
+
+Update 2026-12-26: agy 1.6.4's headless Default mode (`{"agentMode":""}`) also denies `read_file`,
+so an ask run ended with no answer ("a tool required the read_file permission that headless mode
+cannot prompt for"). Ask runs now pass `--mode plan`, which reads files and changes nothing; in a
+scratch folder it read a file and answered correctly (`dispatch.py` `agy_mode`). The same day Claude
+Code was signed out (`claude auth status`: `loggedIn: false`), so Claude Code jobs fail at once until
+the operator runs `claude auth login`, and `codex` failed inside its mise shim.
+
+## The company: staff jobs (2026-12-26)
+
+McNayr Industries (Heartbeat `plans/2026-12-26-mcnayr-industries.md`) makes the operator the CEO of a
+company of 30 named staff. The orchestrator is its Chief of Staff, Iris Calderón (the profile's
+`SOUL.md`, **The company** section): it turns his words into directives and hands them to staff.
+
+- Roster: Heartbeat `company/org.json` (rooms, seats, holders, former staff), `ledger.jsonl` (hired,
+  fired, paused, resumed, reviewed), `staff/<slug>.md` persona files (built from the agent catalog) and
+  `alumni/`. `scripts/company.py` is the only writer: `init`, `roster`, `check`, `build`, `persona`,
+  `pause`, `resume`, `fire`, `hire`, `review`, `scorecard` (exit codes 0, 1, 2 usage, 3 unknown,
+  4 conflict; `--json` prints one result line). Tests: `backend/tests/test_company_script.py`.
+- Work: `dispatch.py start <runtime> --as <slug> ...`. Claude Code is the staff's default runtime; the
+  routing table and the caps still apply.
+- Only the CEO hires, pauses and fires. The Office view's buttons and the orchestrator (on his word,
+  with his reason) both run `company.py`. Firing pauses the person, lets their running jobs finish
+  unless he ticks "stop their work now", moves the persona to `alumni/`, leaves the seat vacant with
+  candidates and records why. Nothing is deleted.
+- The scorecard (jobs, first-pass rate, rework, blocked, cycle time, overrides) informs him and never
+  acts; he judges after 10 finished jobs.
+- Verified 2026-12-26: two smoke jobs as Simon Park showed live in the Office (working, then done or
+  error) and were then relabelled so they do not count. Pause and Resume through the Office page
+  changed the roster and the ledger, and `dispatch.py start ... --as simon-park` was refused (exit 5)
+  while he was paused.
 
 ## Lanes: each Heartbeat lane with its Herdr space (2026-11-19)
 

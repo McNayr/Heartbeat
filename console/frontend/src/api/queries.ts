@@ -16,6 +16,8 @@ export const qk = {
   agents: ['agents'] as const,
   agent: (source: AgentSource, id: string) => ['agents', source, id] as const,
   board: ['board'] as const,
+  /** GET /api/office. LiveProvider also invalidates it on `agents` and `board` events (it joins both). */
+  office: ['office'] as const,
 }
 
 export function useHealth() {
@@ -63,6 +65,12 @@ export function useAgentDetail(source: AgentSource | null, id: string | null) {
 export function useBoard() {
   const { pollInterval } = useLive()
   return useQuery({ queryKey: qk.board, queryFn: api.board, refetchInterval: pollInterval, retry: 1 })
+}
+
+/** The Office view's company snapshot: polls like the agents (5 s, 30 s while the event stream is open). */
+export function useOffice() {
+  const { pollInterval } = useLive()
+  return useQuery({ queryKey: qk.office, queryFn: api.office, refetchInterval: pollInterval, retry: 1 })
 }
 
 export function useChat() {

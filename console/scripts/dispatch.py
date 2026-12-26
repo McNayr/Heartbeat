@@ -6,7 +6,7 @@ its own hc terminal (visible in herdr-app, labelled by=orchestrator) and a job d
 the report and the exit code after the terminal is gone.
 
   dispatch.py start <runtime> --cwd DIR (--task TEXT | --task-file FILE) [--mode ask|edit|session]
-              [--name NAME] [--project SLUG] [--lane SLUG] [--model M] [--report-to-parent] [--json]
+              [--name NAME] [--project SLUG] [--lane SLUG] [--model M] [--as STAFF] [--report-to-parent] [--json]
   dispatch.py ls [--all] [--json]
   dispatch.py wait <name> [--timeout SECONDS] [--json]       (default 150 s; 0 = check once)
   dispatch.py result <name> [--lines N] [--json]             (default 200; 0 = everything)
@@ -17,10 +17,10 @@ Runtimes: claude (alias claude-code), codex, agy (aliases antigravity, gemini), 
   ask (default)  one non-interactive, read-only run; its stdout is the report
                  claude -p --permission-mode default --allowedTools <read-only set> [--model M] < task.md
                  codex exec -s read-only -C <cwd> --skip-git-repo-check -o <job>/last.md [-m M] - < task.md
-                 agy -p "$(cat task.md)" --print-timeout 0 --settings '{"agentMode":""}' [--model M]
-                 (agy 1.5.11 starts headless runs in Auto mode, which edits files and runs commands a reviewer
-                 agent approves; "agentMode": "" keeps ask runs in Default mode, where any shell command is
-                 denied and ends the run with no answer: exit 0, the reason on stderr, shown by result)
+                 agy -p "$(cat task.md)" --print-timeout 0 --mode plan [--model M]
+                 (headless agy starts in Auto mode, which edits files and runs commands a reviewer agent
+                 approves; plan mode reads files and changes nothing. A run that still ends with no answer
+                 exits 0 with the reason on stderr, shown by result)
   edit           the same run, allowed to change files under --cwd (claude --permission-mode acceptEdits,
                  codex -s workspace-write, agy --mode accept-edits)
   session        the heartbeat-<runtime> template in a terminal the operator can watch and steer; the agent
@@ -34,6 +34,12 @@ Job dir: ~/.hermes/cache/dispatch/<name>/ (HEARTBEAT_DISPATCH_DIR overrides): ta
 run.sh (one-shot modes: stdout -> report.md, stderr -> stderr.log, both also on screen, exit code -> exit,
 last line `DISPATCH-EXIT <code>`), report.md, stderr.log, exit, last.md (codex), meta.json. Job dirs are
 never deleted; `close` kills and removes the terminal and marks the job closed.
+
+Staff jobs: --as <slug> gives the job to a member of the company's staff (scripts/company.py roster lists
+them). Their persona (a preamble naming them, their title, manager and loyalty, then their catalog agent file)
+goes before the task, the job folder records `employee`, and the Console's Office view shows them at work. A
+claude ask or edit run uses the persona's model unless --model says otherwise. Paused or departed staff, the
+orchestrator herself and unknown names are refused before anything starts.
 
 Caps on live jobs: codex 3, agy 3, worker-a 1, worker-b 1, claude none.
 Names: --name, else <runtime>-<project or cwd folder>-<4 hex>, sanitised to [a-z0-9_-]{1,32}.
@@ -49,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import importlib.util
 import json
 import math
 import os
@@ -85,14 +92,13 @@ CLAUDE_READ_ONLY_TOOLS = (
 )
 
 
-def agy_settings(mode: str) -> dict[str, Any] | None:
-    """agy's session-only --settings for a one-shot run (never saved). Measured with agy 1.5.11 on 2026-11-18:
-    headless -p runs start in Auto mode, where file edits and the commands a reviewer agent deems safe run
-    without asking (an ask run ran `find | sort`). "agentMode": "" keeps ask runs in Default mode, where
-    headless agy denies every shell command and ends the run there, with no answer. Session-only allow-rules
-    (permissions.allow, e.g. command(git log)) load, but none was seen to let a command run in a real
-    Default-mode run, so none are passed. Edit runs pass --mode accept-edits instead."""
-    return {"agentMode": ""} if mode == "ask" else None
+def agy_mode(mode: str) -> str:
+    """agy's --mode for a one-shot run. Headless -p runs start in Auto mode, where file edits and the commands a
+    reviewer agent deems safe run without asking (agy 1.5.11, 2026-11-18: an ask run ran `find | sort`). The old
+    fix, the session setting "agentMode": "" (Default mode), stopped working in agy 1.6.4: Default mode also
+    denies read_file in headless runs, so an ask run ended with no answer (2026-12-26). Plan mode reads files and
+    changes nothing, and answered the same question. Ask runs use plan; edit runs use accept-edits."""
+    return "accept-edits" if mode == "edit" else "plan"
 
 
 ASK_FOOTER = (
@@ -107,7 +113,7 @@ SESSION_FOOTER = (
     "When you finish, end your reply with a short final report: what you did, what you verified, "
     "what you could not verify, files changed, next step. Then stop and wait for instructions."
 )
-# Headless agy denies every shell command in one-shot runs and ends the run there, with no answer.
+# Headless agy cannot ask for approval, so a shell command ends a one-shot run with no answer.
 AGY_HINT = (
     "Work with your file tools only (read, list, search, and edit when the task allows it). Do not run any "
     "shell command: in this run every shell command is denied and ends the run without an answer."
@@ -467,12 +473,7 @@ def oneshot_command(runtime: str, mode: str, binary: str, job: Path, cwd: Path, 
         words = [binary, "exec", "-s", "workspace-write" if mode == "edit" else "read-only", "-C", str(cwd),
                  "--skip-git-repo-check", "-o", str(job / "last.md")]
         return words + (["-m", model] if model else []) + ["-"], task
-    words = [binary, "-p", Shell(f'"$(cat {shlex.quote(task)})"'), "--print-timeout", "0"]
-    settings = agy_settings(mode)
-    if settings:
-        words += ["--settings", json.dumps(settings, separators=(",", ":"))]
-    if mode == "edit":
-        words += ["--mode", "accept-edits"]
+    words = [binary, "-p", Shell(f'"$(cat {shlex.quote(task)})"'), "--print-timeout", "0", "--mode", agy_mode(mode)]
     return words + (["--model", model] if model else []), "/dev/null"
 
 
@@ -547,6 +548,56 @@ def _read_task(args: argparse.Namespace) -> str:
     return text.strip()
 
 
+def load_company() -> Any:
+    """scripts/company.py, the company's personnel office, as a module (stdlib only, like this script)."""
+    path = Path(__file__).resolve().with_name("company.py")
+    spec = importlib.util.spec_from_file_location("heartbeat_company", path)
+    if spec is None or spec.loader is None:
+        raise Failure(EXIT_ERROR, f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def staff_persona(slug: str) -> tuple[str, str | None]:
+    """(persona text, persona model or None) for a staff job, or a refusal that says why."""
+    company = load_company()
+    if not company.SLUG_RE.match(slug):
+        raise Usage(f"--as takes a staff name such as kai-nakamura (company.py roster lists them): {slug!r}")
+    try:
+        org = company.load_org()
+    except company.Problem as exc:
+        raise Failure(EXIT_ERROR, exc.message) from exc
+    if org is None:
+        raise Failure(EXIT_ERROR, f"no company yet: {company.company_dir() / 'org.json'} is missing, so --as names nobody")
+    seat = company.find_staff(org, slug)
+    if seat is None:
+        if any(a.get("slug") == slug and not a.get("rehired_at") for a in org.get("alumni", []) if isinstance(a, dict)):
+            raise Failure(EXIT_REFUSED, f"{slug} has left the company; give the job to someone on staff (company.py roster)")
+        raise Usage(f"nobody on staff is called {slug} (company.py roster lists the staff)")
+    holder = seat["holder"]
+    if holder.get("kind") == "profile":
+        raise Failure(EXIT_REFUSED, f"{holder['name']} is the orchestrator profile: she hands out jobs and does not take dispatch jobs")
+    if holder.get("status") == "paused":
+        raise Failure(EXIT_REFUSED, f"{holder['name']} is paused by the CEO; resume them first (company.py resume {slug}) or pick someone else")
+    try:
+        text = company.persona_text(org, slug)
+    except company.Problem as exc:
+        raise Failure(EXIT_ERROR, exc.message) from exc
+    model = holder.get("model")
+    return text, (model if isinstance(model, str) and model and model != "inherit" else None)
+
+
+def remember_blocked(job: Path, meta: dict[str, Any]) -> None:
+    """A job that waited on the operator counts once as stuck on its employee's scorecard (company.py)."""
+    if not meta.get("blocked_seen"):
+        meta["blocked_seen"] = True
+        try:
+            write_meta(job, meta)
+        except OSError:
+            pass
+
+
 def cmd_start(args: argparse.Namespace, ctx: "Context", result: dict[str, Any]) -> tuple[int, list[str]]:
     runtime = RUNTIMES.get(args.runtime.strip().lower())
     if runtime is None:
@@ -559,12 +610,19 @@ def cmd_start(args: argparse.Namespace, ctx: "Context", result: dict[str, Any]) 
         raise Usage(f"--cwd is not a directory: {args.cwd}")
     cwd = cwd.resolve()
     task = _read_task(args)
+    task_title = task.splitlines()[0][:200]
     project, lane = _slug(args.project, "--project"), _slug(args.lane, "--lane")
     model = args.model
     if model is not None and mode == "session":
         raise Usage("--model is for ask and edit runs; a session runs its template's command")
     if model is not None and not MODEL_RE.match(model):
         raise Usage(f"--model does not look like a model name: {model!r}")
+    employee = args.employee.strip() if args.employee is not None else None
+    if employee is not None:
+        persona, persona_model = staff_persona(employee)
+        task = f"{persona}\n\n---\n\nYour job:\n\n{task}"
+        if model is None and runtime == "claude" and mode != "session":
+            model = persona_model
     prompt = build_prompt(task, runtime, mode, cwd)
     if (mode == "session" or runtime == "agy") and len(prompt.encode("utf-8")) > MAX_ARG_TASK:
         raise Usage(f"the task is too long for a {runtime} {mode} run ({len(prompt.encode('utf-8'))} bytes, at most {MAX_ARG_TASK}): shorten it or point to a file in the repo")
@@ -574,6 +632,8 @@ def cmd_start(args: argparse.Namespace, ctx: "Context", result: dict[str, Any]) 
         if not explicit:
             raise Usage(f"--name has nothing usable for an hc name (a-z 0-9 - _): {args.name!r}")
     result.update(runtime=runtime, mode=mode, cwd=str(cwd), project=project, lane=lane, model=model)
+    if employee is not None:
+        result["employee"] = employee
 
     binary = None
     if mode != "session":
@@ -629,7 +689,7 @@ def cmd_start(args: argparse.Namespace, ctx: "Context", result: dict[str, Any]) 
         "name": name, "runtime": runtime, "mode": mode, "cwd": str(cwd), "project": project, "lane": lane,
         "model": model, "address": None, "started_at": iso(ctx.now()), "closed_at": None,
         "template": TEMPLATES[runtime] if session else None, "report_to_parent": bool(args.report_to_parent),
-        "first_turn": None, "first_message": None, "error": None,
+        "first_turn": None, "first_message": None, "error": None, "employee": employee, "task": task_title,
     }
     write_meta(job, meta)
 
@@ -690,6 +750,8 @@ def cmd_ls(args: argparse.Namespace, ctx: "Context", result: dict[str, Any]) -> 
             st = assess(job, meta, ctx.hc)
         except HcError as exc:
             st = State("unknown", f"unknown (hc failed: {exc.message})", error=exc.message)
+        if st.kind == "blocked":
+            remember_blocked(job, meta)
         started = parse_iso(meta.get("started_at"))
         label = report_label(job, meta, st)
         rows.append({
@@ -758,6 +820,8 @@ def cmd_wait(args: argparse.Namespace, ctx: "Context", result: dict[str, Any]) -
     job, meta = require_job(name)
     result["address"] = meta.get("address")
     st, note = wait_for(job, meta, args.timeout, ctx)
+    if st.kind == "blocked":
+        remember_blocked(job, meta)
     ready = report_label(job, meta, st) == "report ready"
     result.update(state=st.kind, state_text=st.text, exit_code=st.exit_code, blocked_on=st.blocked_on, note=note, report_ready=ready)
     if st.kind in ("done", "idle") or (st.kind == "closed" and st.exit_code is not None):
@@ -935,6 +999,7 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     task.add_argument("--task-file", help="a file holding the task")
     start.add_argument("--mode", choices=MODES, help="ask (default; read-only), edit, or session (workers: session)")
     start.add_argument("--name", help="job and hc terminal name (sanitised to a-z 0-9 - _, 32 at most)")
+    start.add_argument("--as", dest="employee", help="a staff member (company.py roster): their persona goes before the task")
     start.add_argument("--project", help="Heartbeat project slug (label, default name)")
     start.add_argument("--lane", help="lane slug (label)")
     start.add_argument("--model", help="model for ask/edit runs")

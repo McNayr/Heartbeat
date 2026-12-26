@@ -594,6 +594,199 @@ export interface LaneResumeResult {
   candidates: string[]
 }
 
+// ------------------------------------------------------------------ office
+// GET /api/office, POST /api/office/staff/{slug}/fire|pause|resume, POST /api/office/jobs/{name}/review
+// (API_CONTRACT "GET /api/office", added 2026-12-26): the operator's company as an office, its rooms, its staff and
+// what each person is doing. The backend only reads; the actions run scripts/company.py.
+
+export type OfficeRoomKind = 'office' | 'boardroom' | 'department' | 'breakroom' | (string & {})
+
+export interface OfficeRoom {
+  id: string
+  name: string
+  kind: OfficeRoomKind
+  description: string
+  /** The head's staff slug; null when the head's seat is vacant (or the room has no head). */
+  head: string | null
+  head_seat: string | null
+  /** Project slugs the room looks after. */
+  projects: string[]
+  /** The room works for the whole company (Security, Knowledge, the Board, the CEO's office). */
+  serves_all: boolean
+}
+
+export type StaffTier = 'board' | 'management' | 'middle' | 'employee'
+
+/** `paused` while the CEO has them paused; else the open job's state (`done` = finished, waiting for his review); else `idle`. */
+export type StaffStatus = 'working' | 'blocked' | 'done' | 'error' | 'idle' | 'paused'
+
+export type OfficeJobState = 'working' | 'blocked' | 'done' | 'error' | 'idle'
+
+/** The person's newest open dispatch job. */
+export interface OfficeJob {
+  name: string
+  /** claude | codex | agy | hermes | worker-a … */
+  runtime: string
+  /** ask (read-only) | edit | session */
+  mode: string | null
+  project: string | null
+  lane: string | null
+  /** The first line of the task, at most 200 characters. */
+  task: string | null
+  started_at: string | null
+  finished_at: string | null
+  state: OfficeJobState | (string & {})
+  /** The job's live herdr row (GET /api/agents/herdr/{agent_id}), when there is one. */
+  agent_id: string | null
+  terminal: string | null
+}
+
+/** A blocked job's pending prompt; answer it with POST /api/agents/{terminal}/approval. */
+export interface OfficeApproval {
+  terminal: string
+  kind: HerdrBlockedKind | null
+  description: string | null
+  command: string | null
+}
+
+/** D6: informs the CEO, nothing acts on it. Rates are null until there is something to divide. */
+export interface Scorecard {
+  jobs_started: number
+  jobs_finished: number
+  /** He judges after this many finished jobs. */
+  judge_after: number
+  reviewed: number
+  accepted_first_pass: number
+  first_pass_rate: number | null
+  rework: number
+  blocked: number
+  blocked_rate: number | null
+  median_cycle_minutes: number | null
+  /** Always null for now: per-job tokens are not measured yet. */
+  tokens_per_accepted: number | null
+  overrides: number
+}
+
+export interface StaffMember {
+  slug: string
+  name: string
+  title: string
+  tier: StaffTier
+  /** The room id. */
+  room: string
+  seat: string
+  /** null: reports to the CEO (board members advise the CEO). */
+  reports_to_seat: string | null
+  /** The manager's staff slug, null when the CEO or a vacant seat. */
+  reports_to: string | null
+  /** Display text: "CEO", "Owen Mercer, Software Lead" or "Software Lead (vacant)". */
+  manager_label: string
+  /** `profile` = the orchestrator profile itself (the Chief of Staff); `catalog` = a persona file. */
+  agent_kind: 'catalog' | 'profile' | (string & {})
+  agent_file: string
+  model: string | null
+  /** YYYY-MM-DD */
+  hired_at: string | null
+  status: StaffStatus
+  activity: string | null
+  job: OfficeJob | null
+  approval: OfficeApproval | null
+  scorecard: Scorecard
+}
+
+export interface Vacancy {
+  seat: string
+  title: string
+  tier: StaffTier
+  room: string
+  reports_to_seat: string | null
+  /** Persona files on the bench that could fill the seat. */
+  candidates: string[]
+}
+
+export interface Alumnus {
+  slug: string
+  name: string
+  title: string
+  seat: string
+  agent_file: string
+  left_at: string | null
+  reason: string | null
+}
+
+/** A live agent no staff job explains: a herdr row, a running Claude Code or Codex session, an active Hermes session. */
+export interface Visitor {
+  id: string
+  source: string
+  label: string
+  state: string
+  activity: string | null
+  blocked_kind: HerdrBlockedKind | null
+  terminal: string | null
+}
+
+export interface OfficeEvent {
+  at: string
+  text: string
+  slug: string | null
+}
+
+export interface OfficeCompany {
+  name: string
+  ceo: string
+  motto: string | null
+}
+
+export interface Office {
+  /** false: no company/org.json yet; every list is empty and `setup_hint` says how to start a company. */
+  configured: boolean
+  generated_at: string
+  setup_hint?: string | null
+  company: OfficeCompany | null
+  rules: { judge_after: number; done_hours: number }
+  rooms: OfficeRoom[]
+  staff: StaffMember[]
+  vacancies: Vacancy[]
+  alumni: Alumnus[]
+  visitors: Visitor[]
+  /** Newest first. */
+  events: OfficeEvent[]
+}
+
+export type StaffAction = 'fire' | 'pause' | 'resume' | 'review'
+export type StaffActionReason = 'usage' | 'unknown' | 'conflict' | 'script_error' | 'timeout' | (string & {})
+
+/** The body of every staff action answer, errors included (400 usage, 404 unknown, 409 conflict, 502, 504). */
+export interface StaffActionResult {
+  ok: boolean
+  /** The employee (for a review: whose job it was). */
+  slug: string | null
+  action: StaffAction | (string & {}) | null
+  /** One plain line for a person. */
+  message: string
+  error: string | null
+  reason: StaffActionReason | null
+}
+
+export interface FireRequest {
+  /** 1 to 500 characters. */
+  reason: string
+  /** Close their running jobs now instead of letting them finish. */
+  stop_live?: boolean
+}
+
+export interface PauseRequest {
+  note?: string
+}
+
+/** The contract also has `override` (he overruled the employee); the Office view offers accept and rework only. */
+export type ReviewVerdict = 'accept' | 'rework' | 'override'
+
+export interface ReviewRequest {
+  verdict: ReviewVerdict
+  note?: string
+}
+
 // ------------------------------------------------------------ chat runs and history
 // API_CONTRACT "Chat runs and history (added 2026-11-19)": each turn runs on the Console's run hub (POST /api/chat/runs,
 // GET /api/chat/runs/{id}/events); the chats are the orchestrator's own `console-` sessions (GET /api/chat/sessions).

@@ -1,0 +1,569 @@
+{
+  "schema": 1,
+  "company": {
+    "name": "Your Company",
+    "ceo": "You",
+    "motto": "Loyal to the company and its CEO."
+  },
+  "rules": {
+    "judge_after": 10,
+    "done_hours": 12
+  },
+  "rooms": [
+    {
+      "id": "board",
+      "name": "Boardroom",
+      "kind": "boardroom",
+      "head_seat": "board-chair",
+      "serves_all": true,
+      "projects": [],
+      "description": "The Board of Directors. They meet when the CEO calls a meeting, working from a report that code builds."
+    },
+    {
+      "id": "ceo",
+      "name": "Office of the CEO",
+      "kind": "office",
+      "head_seat": "chief-of-staff",
+      "serves_all": true,
+      "projects": [],
+      "description": "The CEO and the Chief of Staff, who turns the CEO's words into directives. Personal projects can stay here, with no staff."
+    },
+    {
+      "id": "ventures",
+      "name": "Ventures",
+      "kind": "department",
+      "head_seat": "head-of-ventures",
+      "serves_all": false,
+      "projects": [],
+      "description": "The businesses: side projects, jobs, investing and games."
+    },
+    {
+      "id": "technology",
+      "name": "Technology",
+      "kind": "department",
+      "head_seat": "cto",
+      "serves_all": false,
+      "projects": [],
+      "description": "Software, tools, this kit and local AI, plus hardware builds."
+    },
+    {
+      "id": "operations",
+      "name": "Operations",
+      "kind": "department",
+      "head_seat": "head-of-operations",
+      "serves_all": false,
+      "projects": [],
+      "description": "Servers and services, the computers and the devices."
+    },
+    {
+      "id": "security",
+      "name": "Security",
+      "kind": "department",
+      "head_seat": "ciso",
+      "serves_all": true,
+      "projects": [],
+      "description": "Reviews, audits and hardening for the whole company."
+    },
+    {
+      "id": "knowledge",
+      "name": "Knowledge",
+      "kind": "department",
+      "head_seat": "chief-librarian",
+      "serves_all": true,
+      "projects": [],
+      "description": "The master knowledge repository, research and documentation, for the whole company."
+    },
+    {
+      "id": "breakroom",
+      "name": "Breakroom",
+      "kind": "breakroom",
+      "head_seat": null,
+      "serves_all": false,
+      "projects": [],
+      "description": "Paused staff wait here. Idle staff cost nothing."
+    }
+  ],
+  "seats": [
+    {
+      "id": "chief-of-staff",
+      "title": "Chief of Staff",
+      "tier": "management",
+      "room": "ceo",
+      "reports_to": null,
+      "holder": {
+        "slug": "iris-calderon",
+        "name": "Iris Calderón",
+        "kind": "profile",
+        "agent": "orchestrator",
+        "model": null,
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "board-chair",
+      "title": "Chair of the Board",
+      "tier": "board",
+      "room": "board",
+      "reports_to": null,
+      "holder": {
+        "slug": "theodore-okafor",
+        "name": "Theodore Okafor",
+        "kind": "catalog",
+        "agent": "first-principles-thinking",
+        "model": null,
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "board-audit-risk",
+      "title": "Director, Audit and Risk",
+      "tier": "board",
+      "room": "board",
+      "reports_to": null,
+      "holder": {
+        "slug": "margaret-lindqvist",
+        "name": "Margaret Lindqvist",
+        "kind": "catalog",
+        "agent": "risk-manager",
+        "model": "inherit",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "board-finance",
+      "title": "Director, Finance",
+      "tier": "board",
+      "room": "board",
+      "reports_to": null,
+      "holder": {
+        "slug": "victor-huang",
+        "name": "Victor Huang",
+        "kind": "catalog",
+        "agent": "data-analyst",
+        "model": "haiku",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "head-of-ventures",
+      "title": "Head of Ventures",
+      "tier": "management",
+      "room": "ventures",
+      "reports_to": null,
+      "holder": {
+        "slug": "sofia-marrero",
+        "name": "Sofía Marrero",
+        "kind": "catalog",
+        "agent": "business-analyst",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "business-operations-lead",
+      "title": "Business Operations Lead",
+      "tier": "middle",
+      "room": "ventures",
+      "reports_to": "head-of-ventures",
+      "holder": {
+        "slug": "lucia-ortiz",
+        "name": "Lucía Ortiz",
+        "kind": "catalog",
+        "agent": "project-manager",
+        "model": "haiku",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "market-researcher",
+      "title": "Market Researcher",
+      "tier": "employee",
+      "room": "ventures",
+      "reports_to": "business-operations-lead",
+      "holder": {
+        "slug": "rafael-santiago",
+        "name": "Rafael Santiago",
+        "kind": "catalog",
+        "agent": "market-researcher",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "copywriter",
+      "title": "Copywriter",
+      "tier": "employee",
+      "room": "ventures",
+      "reports_to": "business-operations-lead",
+      "holder": {
+        "slug": "chloe-bennett",
+        "name": "Chloe Bennett",
+        "kind": "catalog",
+        "agent": "content-marketer",
+        "model": "haiku",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "trading-analyst",
+      "title": "Trading Analyst",
+      "tier": "employee",
+      "room": "ventures",
+      "reports_to": "business-operations-lead",
+      "holder": {
+        "slug": "felix-navarro",
+        "name": "Felix Navarro",
+        "kind": "catalog",
+        "agent": "quant-analyst",
+        "model": "inherit",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "cto",
+      "title": "Chief Technology Officer",
+      "tier": "management",
+      "room": "technology",
+      "reports_to": null,
+      "holder": {
+        "slug": "daniel-kessler",
+        "name": "Daniel Kessler",
+        "kind": "catalog",
+        "agent": "architect-reviewer",
+        "model": "inherit",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "software-lead",
+      "title": "Software Lead",
+      "tier": "middle",
+      "room": "technology",
+      "reports_to": "cto",
+      "holder": {
+        "slug": "owen-mercer",
+        "name": "Owen Mercer",
+        "kind": "catalog",
+        "agent": "code-reviewer",
+        "model": "inherit",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "builds-lead",
+      "title": "Builds Lead",
+      "tier": "middle",
+      "room": "technology",
+      "reports_to": "cto",
+      "holder": {
+        "slug": "gustav-andersen",
+        "name": "Gustav Andersen",
+        "kind": "catalog",
+        "agent": "embedded-systems",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "frontend-developer",
+      "title": "Frontend Developer",
+      "tier": "employee",
+      "room": "technology",
+      "reports_to": "software-lead",
+      "holder": {
+        "slug": "kai-nakamura",
+        "name": "Kai Nakamura",
+        "kind": "catalog",
+        "agent": "frontend-developer",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "backend-developer",
+      "title": "Backend Developer",
+      "tier": "employee",
+      "room": "technology",
+      "reports_to": "software-lead",
+      "holder": {
+        "slug": "benjamin-adler",
+        "name": "Benjamin Adler",
+        "kind": "catalog",
+        "agent": "python-pro",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "ai-engineer",
+      "title": "AI Engineer",
+      "tier": "employee",
+      "room": "technology",
+      "reports_to": "software-lead",
+      "holder": {
+        "slug": "zara-quinn",
+        "name": "Zara Quinn",
+        "kind": "catalog",
+        "agent": "ai-engineer",
+        "model": "inherit",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "qa-engineer",
+      "title": "QA Engineer",
+      "tier": "employee",
+      "room": "technology",
+      "reports_to": "software-lead",
+      "holder": {
+        "slug": "tomas-reyes",
+        "name": "Tomás Reyes",
+        "kind": "catalog",
+        "agent": "qa-expert",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "head-of-operations",
+      "title": "Head of Operations",
+      "tier": "management",
+      "room": "operations",
+      "reports_to": null,
+      "holder": {
+        "slug": "hector-rivera",
+        "name": "Héctor Rivera",
+        "kind": "catalog",
+        "agent": "it-ops-orchestrator",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "servers-lead",
+      "title": "Servers Lead",
+      "tier": "middle",
+      "room": "operations",
+      "reports_to": "head-of-operations",
+      "holder": {
+        "slug": "priya-raman",
+        "name": "Priya Raman",
+        "kind": "catalog",
+        "agent": "sre-engineer",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "workstations-lead",
+      "title": "Workstations and Devices Lead",
+      "tier": "middle",
+      "room": "operations",
+      "reports_to": "head-of-operations",
+      "holder": {
+        "slug": "wesley-carter",
+        "name": "Wesley Carter",
+        "kind": "catalog",
+        "agent": "devops-engineer",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "devops-engineer",
+      "title": "DevOps Engineer",
+      "tier": "employee",
+      "room": "operations",
+      "reports_to": "servers-lead",
+      "holder": {
+        "slug": "yusuf-demir",
+        "name": "Yusuf Demir",
+        "kind": "catalog",
+        "agent": "docker-expert",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "network-engineer",
+      "title": "Network Engineer",
+      "tier": "employee",
+      "room": "operations",
+      "reports_to": "servers-lead",
+      "holder": {
+        "slug": "carmen-vega",
+        "name": "Carmen Vega",
+        "kind": "catalog",
+        "agent": "network-engineer",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "incident-responder",
+      "title": "Incident Responder",
+      "tier": "employee",
+      "room": "operations",
+      "reports_to": "servers-lead",
+      "holder": {
+        "slug": "leo-fischer",
+        "name": "Leo Fischer",
+        "kind": "catalog",
+        "agent": "devops-incident-responder",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "device-technician",
+      "title": "Device Technician",
+      "tier": "employee",
+      "room": "operations",
+      "reports_to": "workstations-lead",
+      "holder": {
+        "slug": "ana-colon",
+        "name": "Ana Colón",
+        "kind": "catalog",
+        "agent": "iot-engineer",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "ciso",
+      "title": "Chief Information Security Officer",
+      "tier": "management",
+      "room": "security",
+      "reports_to": null,
+      "holder": {
+        "slug": "nadia-brandt",
+        "name": "Nadia Brandt",
+        "kind": "catalog",
+        "agent": "security-auditor",
+        "model": "inherit",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "security-engineer",
+      "title": "Security Engineer",
+      "tier": "employee",
+      "room": "security",
+      "reports_to": "ciso",
+      "holder": {
+        "slug": "grace-whitfield",
+        "name": "Grace Whitfield",
+        "kind": "catalog",
+        "agent": "security-engineer",
+        "model": "inherit",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "penetration-tester",
+      "title": "Penetration Tester",
+      "tier": "employee",
+      "room": "security",
+      "reports_to": "ciso",
+      "holder": {
+        "slug": "marcus-lee",
+        "name": "Marcus Lee",
+        "kind": "catalog",
+        "agent": "penetration-tester",
+        "model": "inherit",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "chief-librarian",
+      "title": "Chief Librarian",
+      "tier": "management",
+      "room": "knowledge",
+      "reports_to": null,
+      "holder": {
+        "slug": "eleanor-pike",
+        "name": "Eleanor Pike",
+        "kind": "catalog",
+        "agent": "knowledge-synthesizer",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "research-lead",
+      "title": "Research Lead",
+      "tier": "middle",
+      "room": "knowledge",
+      "reports_to": "chief-librarian",
+      "holder": {
+        "slug": "june-hollis",
+        "name": "June Hollis",
+        "kind": "catalog",
+        "agent": "research-analyst",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "archivist",
+      "title": "Archivist",
+      "tier": "employee",
+      "room": "knowledge",
+      "reports_to": "research-lead",
+      "holder": {
+        "slug": "hannah-brooks",
+        "name": "Hannah Brooks",
+        "kind": "catalog",
+        "agent": "search-specialist",
+        "model": "sonnet",
+        "hired_at": null,
+        "status": "active"
+      }
+    },
+    {
+      "id": "technical-writer",
+      "title": "Technical Writer",
+      "tier": "employee",
+      "room": "knowledge",
+      "reports_to": "chief-librarian",
+      "holder": {
+        "slug": "simon-park",
+        "name": "Simon Park",
+        "kind": "catalog",
+        "agent": "technical-writer",
+        "model": "haiku",
+        "hired_at": null,
+        "status": "active"
+      }
+    }
+  ],
+  "alumni": []
+}

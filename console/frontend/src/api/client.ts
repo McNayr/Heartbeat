@@ -22,10 +22,19 @@ import type {
   LaneResumeRequest,
   LaneResumeResult,
   LanesResponse,
+  FireRequest,
+  Office,
+  OfficeRoom,
+  PauseRequest,
   Portfolio,
   Project,
   ProjectContext,
   ProjectDetail,
+  ReviewRequest,
+  Scorecard,
+  StaffAction,
+  StaffActionResult,
+  StaffMember,
   UsageAntigravity,
   UsageResponse,
   UsageTotals,
@@ -307,6 +316,117 @@ async function resumeLane(key: string, opts: LaneResumeRequest = {}): Promise<La
   return laneResult(res.status, await parseBody(res), key)
 }
 
+// ---------------------------------------------------------------- office
+
+const DEFAULT_JUDGE_AFTER = 10
+
+function normalizeScorecard(raw: Partial<Scorecard> | null | undefined, judgeAfter: number): Scorecard {
+  const s = raw ?? {}
+  const rate = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+  return {
+    jobs_started: num(s.jobs_started),
+    jobs_finished: num(s.jobs_finished),
+    judge_after: num(s.judge_after) || judgeAfter,
+    reviewed: num(s.reviewed),
+    accepted_first_pass: num(s.accepted_first_pass),
+    first_pass_rate: rate(s.first_pass_rate),
+    rework: num(s.rework),
+    blocked: num(s.blocked),
+    blocked_rate: rate(s.blocked_rate),
+    median_cycle_minutes: rate(s.median_cycle_minutes),
+    tokens_per_accepted: rate(s.tokens_per_accepted),
+    overrides: num(s.overrides),
+  }
+}
+
+/** GET /api/office with every list and optional field filled in (an unconfigured company answers empty lists). */
+export function normalizeOffice(raw: Partial<Office> | null | undefined): Office {
+  const r = raw ?? {}
+  const judgeAfter = num(r.rules?.judge_after) || DEFAULT_JUDGE_AFTER
+  return {
+    configured: r.configured ?? false,
+    generated_at: r.generated_at ?? '',
+    setup_hint: r.setup_hint ?? null,
+    company: r.company ?? null,
+    rules: { judge_after: judgeAfter, done_hours: num(r.rules?.done_hours) || 12 },
+    rooms: (r.rooms ?? []).map((room: Partial<OfficeRoom>) => ({
+      id: room.id ?? '',
+      name: room.name ?? room.id ?? '',
+      kind: room.kind ?? 'department',
+      description: room.description ?? '',
+      head: room.head ?? null,
+      head_seat: room.head_seat ?? null,
+      projects: room.projects ?? [],
+      serves_all: room.serves_all ?? false,
+    })),
+    staff: (r.staff ?? []).map((s: StaffMember) => ({
+      ...s,
+      reports_to_seat: s.reports_to_seat ?? null,
+      reports_to: s.reports_to ?? null,
+      manager_label: s.manager_label ?? 'CEO',
+      model: s.model ?? null,
+      hired_at: s.hired_at ?? null,
+      status: s.status ?? 'idle',
+      activity: s.activity ?? null,
+      job: s.job ?? null,
+      approval: s.approval ?? null,
+      scorecard: normalizeScorecard(s.scorecard, judgeAfter),
+    })),
+    vacancies: (r.vacancies ?? []).map((v) => ({ ...v, reports_to_seat: v.reports_to_seat ?? null, candidates: v.candidates ?? [] })),
+    alumni: r.alumni ?? [],
+    visitors: r.visitors ?? [],
+    events: r.events ?? [],
+  }
+}
+
+function isStaffResult(body: unknown): body is StaffActionResult {
+  return typeof body === 'object' && body !== null && typeof (body as { ok?: unknown }).ok === 'boolean'
+}
+
+/** Plain words for an answer whose body says nothing itself. */
+const STATUS_TEXT: Record<number, string> = {
+  400: 'The request was not accepted.',
+  404: 'Nobody on staff matches that any more.',
+  409: 'That has already happened.',
+  502: 'The company script failed.',
+  504: 'The company script took too long; check the office again in a moment.',
+}
+
+/** Every answer of a staff action as its result object; an answer without one becomes a failed result. */
+function staffResult(status: number, body: unknown, slug: string | null, action: StaffAction): StaffActionResult {
+  const base: StaffActionResult = { ok: false, slug, action, message: '', error: null, reason: null }
+  if (isStaffResult(body)) {
+    const merged = { ...base, ...body }
+    return { ...merged, message: merged.message || merged.error || (merged.ok ? 'Done.' : STATUS_TEXT[status] ?? `The Console answered ${status}.`) }
+  }
+  const text = typeof body === 'object' && body !== null && typeof (body as { error?: unknown }).error === 'string'
+    ? (body as { error: string }).error
+    : typeof body === 'string' && body.trim()
+      ? body.trim().slice(0, 300)
+      : STATUS_TEXT[status] ?? `The Console answered ${status}.`
+  return { ...base, message: text, error: text }
+}
+
+/**
+ * POST a staff action (fire / pause / resume, or a job review). Never throws on an HTTP status: 400 usage, 404
+ * unknown, 409 conflict, 502 script error and 504 timeout carry the same result object, which is shown as is.
+ * Only an unreachable backend rejects. Fixture mode answers canned results from fixtures/index.ts.
+ */
+async function postStaffAction(path: string, payload: object, slug: string | null, action: StaffAction): Promise<StaffActionResult> {
+  if (usingFixtures()) {
+    const { status, body } = fixtureResponse('POST', path)
+    return staffResult(status, structuredClone(body), slug, action)
+  }
+  const res = await fetch(`${apiBase()}${path}`, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  return staffResult(res.status, await parseBody(res), slug, action)
+}
+
+const staffPath = (slug: string, action: 'fire' | 'pause' | 'resume') => `/api/office/staff/${encodeURIComponent(slug)}/${action}`
+
 export const api = {
   health: () => request<Health>('/api/health'),
 
@@ -343,6 +463,28 @@ export const api = {
   },
 
   resumeLane,
+
+  /** The company as an office: rooms, staff and what each person is doing (read-only). */
+  office: async () => normalizeOffice(await request<Office>('/api/office')),
+
+  /** Fire someone: `{reason (1 to 500 characters), stop_live}`. Their persona is kept, so they can be hired again. */
+  fireStaff: (slug: string, req: FireRequest) =>
+    postStaffAction(staffPath(slug, 'fire'), { reason: req.reason, stop_live: req.stop_live ?? false }, slug, 'fire'),
+
+  /** Pause someone (they take no new work): `{note?}`. */
+  pauseStaff: (slug: string, req: PauseRequest = {}) =>
+    postStaffAction(staffPath(slug, 'pause'), req.note?.trim() ? { note: req.note.trim() } : {}, slug, 'pause'),
+
+  resumeStaff: (slug: string) => postStaffAction(staffPath(slug, 'resume'), {}, slug, 'resume'),
+
+  /** The CEO's verdict on a finished job (`accept` or `rework`, with an optional note); it feeds the scorecard. */
+  reviewJob: (jobName: string, req: ReviewRequest) =>
+    postStaffAction(
+      `/api/office/jobs/${encodeURIComponent(jobName)}/review`,
+      req.note?.trim() ? { verdict: req.verdict, note: req.note.trim() } : { verdict: req.verdict },
+      null,
+      'review',
+    ),
 }
 
 export type Api = typeof api

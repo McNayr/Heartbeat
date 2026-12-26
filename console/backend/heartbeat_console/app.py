@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from . import __version__, approvals, chat_sessions, lane_actions, lanes, util
+from . import __version__, approvals, chat_sessions, lane_actions, lanes, office, util
 from .cache import TTLCache
 from .chat_runs import ChatBusy, RunFinished, RunHub, RunsUnsupported
 from .config import Settings
@@ -179,6 +179,12 @@ def create_app(
     @app.get("/api/agents")
     def agents(limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
         return cached(f"agents:{limit}", lambda: _agents_payload(limit))
+
+    @app.get("/api/office")
+    def office_view() -> dict[str, Any]:
+        """The company's office: the roster joined with staff jobs and live agents (office.py)."""
+        snapshot = cached("agents:200", lambda: _agents_payload(200))
+        return office.build_office(settings.company_dir, settings.dispatch_dir, snapshot, orchestrator_busy=chat_runs.any_active())
 
     @app.get("/api/agents/{source}/{agent_id:path}")
     def agent_detail(source: str, agent_id: str):
@@ -444,6 +450,7 @@ def create_app(
     # POST /api/agents/{terminal}/approval: answer a session's Hermes approval prompt in its hc
     # terminal via scripts/approve.py (the script the orchestrator runs too); see approvals.py.
     app.include_router(approvals.router)
+    app.include_router(office.router)
 
     # ------------------------------------------------------------------ root / static (mounted last)
     dist = Path(settings.frontend_dist)

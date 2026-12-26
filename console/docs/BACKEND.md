@@ -62,7 +62,8 @@ API routes always win over static files. OpenAPI docs: `/api/docs`.
 | `ORCHESTRATOR_API_URL` / `ORCHESTRATOR_API_KEY_FILE` / `ORCHESTRATOR_PROFILE` / `ORCHESTRATOR_TIMEOUT` / `ORCHESTRATOR_HERMES_CMD` | `http://127.0.0.1:8643` / `~/.hermes/profiles/orchestrator/.env` / `orchestrator` / `600` / `hermes` | bridge settings (`docs/ORCHESTRATOR.md`) |
 | `HEARTBEAT_CONSOLE_HOST` / `_PORT` | `127.0.0.1` / `8787` | keep the host local |
 | `HEARTBEAT_CONSOLE_LANES_FILE` | `~/.config/heartbeat-console/lanes.json` | lane → Herdr space pins (read here; `scripts/lanes.py` writes it) |
-| `HEARTBEAT_DISPATCH_DIR` | `~/.hermes/cache/dispatch` | `scripts/dispatch.py` job dirs (open jobs per lane) |
+| `HEARTBEAT_DISPATCH_DIR` | `~/.hermes/cache/dispatch` | `scripts/dispatch.py` job dirs (open jobs per lane; staff jobs in the Office view) |
+| `HEARTBEAT_CONSOLE_COMPANY_DIR` | `<HEARTBEAT_WORKSPACE>/company` | the company folder behind `/api/office` (`org.json`, `ledger.jsonl`, `staff/`, `alumni/`; only `scripts/company.py` writes it) |
 | `HERDR_APP_BIN` | `herdr-app` on PATH, else `~/.local/bin/herdr-app` | the Herdr app CLI (`ls` for lanes; `scripts/lanes.py` also runs `do`) |
 
 ## How each source is read
@@ -221,6 +222,34 @@ Not a `Sources` member. The pieces:
 - **`readable_result`** reads a terminal result's `{"output", "exit_code", "error"}` as text before the 500-char cut.
 - **Bridge:** the Runs and Sessions calls are on `HermesApiBridge` (`orchestrator.py`; `RunRefused` carries the
   HTTP status). A bridge without them answers 501, and the UI falls back to `POST /api/chat/stream`.
+
+### office (`office.py`, `/api/office` and the staff buttons, added 2026-12-26)
+Not a `Sources` member: the Office view of the operator's company (McNayr Industries; plan
+`plans/2026-12-26-mcnayr-industries.md` in Heartbeat).
+- **`build_office(company_dir, dispatch_dir, agents, orchestrator_busy=...)`** is pure over its inputs and writes
+  nothing. It loads `scripts/company.py` as a module (once, `office.company()`) and reuses its readers: `load_org`,
+  `roster`, `read_ledger`, `reviews_by_job`, `list_jobs` and `scorecard`, so the script and the view never disagree.
+  - A person's **open job** is their newest staff job (meta `employee` = their slug) that is not closed, not
+    reviewed, and did not finish (or lose its terminal) more than `rules.done_hours` ago.
+  - A job's state comes from its `exit` file first (0 → `done`, else `error`), then its live herdr row (the row whose
+    `name` is the job name; Herdr `idle`/`done` reads `done` for a `session` job and `working` for a one-shot one),
+    else `working` for its first 30 s and `error` after (the terminal vanished without an exit code).
+  - `status` is `paused` when the roster says so, else the open job's state, else `idle`. The Chief of Staff
+    (`agent_kind: profile`) shows `working` while `RunHub.any_active()` reports a chat turn.
+  - A job blocked right now counts in `scorecard.blocked` even before `dispatch.py` has recorded `blocked_seen`.
+  - **Visitors** are live herdr agent rows (role `agent`, not finished) that no staff job explains.
+  - **Events** (newest 20) mix ledger events (fired, hired, paused, resumed, reviewed) with staff jobs starting and
+    finishing, in plain sentences.
+- `GET /api/office` runs it over the cached agents snapshot (`cached("agents:200")`), so it costs no extra source
+  reads.
+- **Buttons:** `POST /api/office/staff/{slug}/{fire|pause|resume}` and `POST /api/office/jobs/{name}/review` check
+  the request (slug and job patterns, a 1-500 character reason for fire, a known verdict), then run
+  `scripts/company.py ... --json` in a worker thread (30 s) with `HEARTBEAT_COMPANY_DIR` and
+  `HEARTBEAT_DISPATCH_DIR` set from `Settings`, the `approvals.py` pattern. The script's last JSON line is the
+  answer and its exit code the status (0 → 200, 2 → 400, 3 → 404, 4 → 409, else 502; a timeout is 504).
+  `office.get_runner` is the test seam.
+- Tests: `tests/test_office.py` (27: the join over a scratch company, scratch job folders and a fake agents
+  snapshot; the routes with a fake runner; one end-to-end pause through the real script on a scratch company).
 
 ### Common rules
 Malformed JSON lines, missing files, unreadable DBs and failing subprocesses are skipped —

@@ -1,0 +1,546 @@
+/**
+ * The Office's side panels: the employee card (who they are, what they do now, their current job and its review,
+ * the scorecard, Pause / Resume and Fire), the approval panel a raised hand opens, the vacancy panel, and the Fire
+ * confirmation dialog. Every text is for the CEO, in plain words.
+ */
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { Pause, Play, UserX } from 'lucide-react'
+import { useAgentDetail } from '../../api/queries'
+import type { FireRequest, HerdrAgent, Office, Scorecard, StaffMember, Vacancy } from '../../api/types'
+import { cn } from '../../lib/cn'
+import { absoluteTime, relativeTime } from '../../lib/time'
+import { ApprovalControls } from '../agents/ApprovalControls'
+import { KeyValue, Section, SidePanel, type KeyValueRow } from '../ui/SidePanel'
+import {
+  TIER_LABEL,
+  approvalAgent,
+  chiefOfStaff,
+  firstName,
+  formatDay,
+  formatMinutes,
+  formatRate,
+  jobStateText,
+  modeLabel,
+  modelLabel,
+  roomColour,
+  runtimeLabel,
+  seatHolderLabel,
+  statusColor,
+  statusText,
+  waitingFor,
+  type OfficeActionKind,
+  type OfficeOutcome,
+} from './office'
+
+const when = (iso: string | null | undefined) => (iso ? `${absoluteTime(iso)} (${relativeTime(iso)})` : '—')
+
+function StatusChip({ status }: { status: StaffMember['status'] }) {
+  return (
+    <span data-testid="employee-status" className="inline-flex h-[20px] items-center gap-1.5 rounded-full border border-line-strong bg-white/5 px-2 text-[11px] font-medium whitespace-nowrap text-fg-2">
+      <span aria-hidden className={cn('size-1.5 rounded-full', status === 'working' && 'anim-pulse')} style={{ background: statusColor(status) }} />
+      {statusText(status)}
+    </span>
+  )
+}
+
+function OutcomeLine({ outcome }: { outcome: OfficeOutcome }) {
+  return (
+    <p
+      data-testid="office-outcome"
+      data-ok={String(outcome.ok)}
+      role={outcome.ok ? 'status' : 'alert'}
+      className={cn('mx-4 my-3 rounded-md border px-3 py-2 text-[12.5px] leading-relaxed', outcome.ok ? 'border-active/30 bg-active/10 text-active' : 'border-attention/40 bg-attention/10 text-attention')}
+    >
+      {outcome.text}
+    </p>
+  )
+}
+
+function ActionButton({ children, onClick, disabled, tone = 'normal', className }: { children: ReactNode; onClick?: () => void; disabled?: boolean; tone?: 'normal' | 'primary' | 'danger'; className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-45',
+        tone === 'primary' && 'border-accent/50 bg-accent-soft text-fg enabled:hover:border-accent enabled:hover:bg-accent/25',
+        tone === 'danger' && 'border-attention/50 text-attention enabled:hover:bg-attention/15',
+        tone === 'normal' && 'border-line-strong bg-white/5 text-fg-2 enabled:hover:border-accent/50 enabled:hover:text-fg',
+        className,
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+/** The prompt a blocked person waits on, with the Agents view's four answers when the Console can give one. */
+function ApprovalBlock({ staff, asked, onAnswered }: { staff: StaffMember; asked: StaffMember; onAnswered: () => void }) {
+  const a = staff.approval ?? asked.approval
+  const live = approvalAgent(staff)
+  const earlier = approvalAgent(asked)
+  // Kept mounted after the prompt went away, so the answer it got stays on screen.
+  const agent: HerdrAgent | null = live ?? (earlier ? { ...earlier, state: 'idle', blocked_kind: null } : null)
+  const stillWaiting = staff.status === 'blocked'
+  return (
+    <Section title="What they are waiting for">
+      <div className="space-y-2" data-testid="approval-details">
+        <p className="text-[13px] text-fg">{stillWaiting ? waitingFor(staff) : `${firstName(staff.name)} is not waiting for you any more.`}</p>
+        {a?.description && <p className="text-[12.5px] leading-relaxed text-fg-2">{a.description}</p>}
+        {!a && staff.activity && <p className="text-[12.5px] leading-relaxed text-fg-2">{staff.activity}</p>}
+        {a?.command && (
+          <div>
+            <p className="mb-1 text-[11.5px] text-fg-3">The command they want to run:</p>
+            <pre data-testid="approval-command" className="overflow-x-auto rounded-md border border-line bg-black/40 p-2.5 font-mono text-[12px] whitespace-pre-wrap break-words text-fg">
+              <code>{a.command}</code>
+            </pre>
+          </div>
+        )}
+        {(a?.kind === 'question' || a?.kind === 'auth') && stillWaiting && (
+          <p className="text-[12px] leading-relaxed text-fg-3">
+            The Console cannot answer this one for you. Answer it in their terminal: the Agents view lists it in the Herdr tab as {a.terminal}.
+          </p>
+        )}
+      </div>
+      {agent && (
+        <div className="-mx-3 mt-2">
+          <ApprovalControls agent={agent} onAnswered={onAnswered} />
+        </div>
+      )}
+    </Section>
+  )
+}
+
+/** The job's live terminal, through the Agents view's detail query. */
+function LiveScreen({ agentId }: { agentId: string }) {
+  const detail = useAgentDetail('herdr', agentId)
+  const lines = detail.data && 'last_output' in detail.data ? (detail.data.last_output ?? []) : []
+  return (
+    <div className="mt-3" data-testid="live-screen">
+      <p className="mb-1 text-[11.5px] text-fg-3">Their screen right now</p>
+      {detail.isLoading && <p className="text-[12px] text-fg-4">Reading their screen…</p>}
+      {detail.isError && <p className="text-[12px] text-fg-4">Their screen could not be read right now.</p>}
+      {detail.data &&
+        (lines.length ? (
+          <pre className="max-h-40 overflow-auto rounded-md border border-line bg-black/40 p-2.5 font-mono text-[11.5px] whitespace-pre-wrap text-fg-2">{lines.join('\n')}</pre>
+        ) : (
+          <p className="text-[12px] text-fg-4">Nothing on their screen yet.</p>
+        ))}
+    </div>
+  )
+}
+
+function ReviewActions({ staff, pending, onReview }: { staff: StaffMember; pending?: OfficeActionKind; onReview: (verdict: 'accept' | 'rework', note?: string) => Promise<OfficeOutcome> }) {
+  const [reworkOpen, setReworkOpen] = useState(false)
+  const [note, setNote] = useState('')
+  const noteId = useId()
+  const job = staff.job
+  if (!job || (job.state !== 'done' && job.state !== 'error')) return null
+  const busy = pending != null
+  const sendBack = async () => {
+    const outcome = await onReview('rework', note)
+    if (outcome.ok) {
+      setReworkOpen(false)
+      setNote('')
+    }
+  }
+  return (
+    <div role="group" aria-label="Your verdict on this job" className="mt-3 rounded-md border border-line bg-white/[0.02] p-3">
+      <p className="mb-2 text-[12px] text-fg-2">{job.state === 'done' ? 'Look at the result, then accept it or send it back.' : 'The job stopped with a problem. You can send it back to be done again.'}</p>
+      {reworkOpen ? (
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void sendBack()
+          }}
+        >
+          <label htmlFor={noteId} className="block text-[11.5px] text-fg-3">
+            What should they fix? (optional)
+          </label>
+          <textarea
+            id={noteId}
+            rows={2}
+            maxLength={500}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            className="w-full resize-y rounded-md border border-line-strong bg-black/30 px-2.5 py-1.5 text-[12.5px] text-fg placeholder:text-fg-4 focus:border-accent/60 focus:outline-none"
+            placeholder="For example: also cover the error case"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="submit" disabled={busy} className="rounded-md border border-unranked/50 bg-unranked/10 px-2.5 py-1 text-[12px] font-medium text-unranked transition-colors duration-150 enabled:hover:bg-unranked/20 disabled:cursor-not-allowed disabled:opacity-45">
+              Send back for rework
+            </button>
+            <ActionButton onClick={() => setReworkOpen(false)} disabled={busy}>
+              Cancel
+            </ActionButton>
+            {pending === 'rework' && <span className="text-[11.5px] text-fg-3">Sending…</span>}
+          </div>
+        </form>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {job.state === 'done' && (
+            <ActionButton tone="primary" disabled={busy} onClick={() => void onReview('accept')}>
+              Accept the result
+            </ActionButton>
+          )}
+          <ActionButton disabled={busy} onClick={() => setReworkOpen(true)}>
+            Send back for rework
+          </ActionButton>
+          {pending === 'accept' && <span className="text-[11.5px] text-fg-3">Saving…</span>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ScorecardView({ card }: { card: Scorecard }) {
+  const enough = card.jobs_finished >= card.judge_after
+  const share = card.judge_after > 0 ? Math.min(1, card.jobs_finished / card.judge_after) : 1
+  const rows: KeyValueRow[] = [
+    ['Accepted on the first try', card.first_pass_rate == null ? '—' : `${formatRate(card.first_pass_rate)} (${card.accepted_first_pass} of ${card.reviewed} reviewed)`],
+    ['Sent back for rework', String(card.rework)],
+    ['Got stuck and needed you', card.blocked_rate == null ? '—' : `${formatRate(card.blocked_rate)} (${card.blocked} of ${card.jobs_started} jobs)`],
+    ['Typical time per job', formatMinutes(card.median_cycle_minutes)],
+    ['Overruled by you', String(card.overrides)],
+    ['Tokens per accepted job', card.tokens_per_accepted == null ? 'not measured yet' : card.tokens_per_accepted.toLocaleString()],
+  ]
+  return (
+    <div data-testid="scorecard" className="space-y-2.5">
+      <div>
+        <p className="text-[13px] text-fg" data-testid="scorecard-progress">
+          {enough ? `${card.jobs_finished} finished jobs` : `${card.jobs_finished} of ${card.judge_after} finished jobs`}
+        </p>
+        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/[0.06]" aria-hidden>
+          <div className="h-full rounded-full bg-accent/70" style={{ width: `${Math.round(share * 100)}%` }} />
+        </div>
+      </div>
+      {!enough && <p className="text-[12px] text-unranked/90">Too early to judge: about {card.judge_after} finished jobs are needed.</p>}
+      <KeyValue rows={rows} />
+      <p className="text-[11.5px] text-fg-3">This informs your judgment; nothing happens automatically.</p>
+    </div>
+  )
+}
+
+export interface EmployeeCardProps {
+  staff: StaffMember
+  /** The person as they were when the card opened (keeps a raised hand's answer on screen once it is gone). */
+  asked: StaffMember
+  /** No longer on staff (fired since the card opened). */
+  gone: boolean
+  office: Office
+  outcome?: OfficeOutcome
+  pending?: OfficeActionKind
+  onClose: () => void
+  onPause: () => void
+  onResume: () => void
+  onFire: (req: FireRequest) => Promise<OfficeOutcome>
+  onReview: (verdict: 'accept' | 'rework', note?: string) => Promise<OfficeOutcome>
+  onApprovalAnswered: () => void
+}
+
+export function EmployeeCard({ staff, asked, gone, office, outcome, pending, onClose, onPause, onResume, onFire, onReview, onApprovalAnswered }: EmployeeCardProps) {
+  const [fireOpen, setFireOpen] = useState(false)
+  const [fireError, setFireError] = useState<string | null>(null)
+  const room = office.rooms.find((r) => r.id === staff.room)
+  const job = staff.job
+  const busy = pending != null
+  const first = firstName(staff.name)
+
+  const confirmFire = async (req: FireRequest) => {
+    setFireError(null)
+    const result = await onFire(req)
+    if (result.ok) setFireOpen(false)
+    else setFireError(result.text)
+  }
+
+  const about: KeyValueRow[] = [
+    ['Title', staff.title],
+    ['Level', TIER_LABEL[staff.tier] ?? staff.tier],
+    ['Department', room?.name ?? staff.room],
+    ['Reports to', staff.manager_label],
+    ['Persona file', staff.agent_kind === 'profile' ? `${staff.agent_file} (the orchestrator itself)` : staff.agent_file, { mono: staff.agent_kind !== 'profile' }],
+    ['Model', modelLabel(staff.model)],
+    ['Hired', formatDay(staff.hired_at)],
+  ]
+
+  return (
+    <SidePanel
+      open
+      onClose={onClose}
+      testId="employee-card"
+      width={500}
+      title={staff.name}
+      subtitle={`${staff.title} · ${room?.name ?? staff.room}`}
+      header={
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <StatusChip status={staff.status} />
+          <span className="inline-flex h-[20px] items-center rounded-full border px-2 text-[11px] font-medium text-fg-2" style={{ borderColor: `color-mix(in srgb, ${roomColour(staff.room)} 45%, transparent)` } as CSSProperties}>
+            {TIER_LABEL[staff.tier] ?? staff.tier}
+          </span>
+          {gone && <span className="inline-flex h-[20px] items-center rounded-full border border-attention/40 px-2 text-[11px] font-medium text-attention">No longer on staff</span>}
+        </div>
+      }
+    >
+      {outcome && <OutcomeLine outcome={outcome} />}
+      <div className="divide-y divide-line anim-fade-up">
+        <Section title="Right now">
+          <p className="text-[13px] text-fg" data-testid="employee-now">
+            {statusText(staff.status)}
+          </p>
+          <p className="mt-0.5 text-[12.5px] leading-relaxed text-fg-2">{staff.activity ?? 'Nothing to report.'}</p>
+        </Section>
+
+        {(staff.status === 'blocked' || asked.status === 'blocked') && !gone && <ApprovalBlock staff={staff} asked={asked} onAnswered={onApprovalAnswered} />}
+
+        {job && (
+          <Section title="Current job">
+            <KeyValue
+              rows={[
+                ['Task', job.task ?? '—'],
+                ['Project', job.project ?? '—'],
+                ['State', jobStateText(job.state)],
+                ['Runs on', runtimeLabel(job.runtime)],
+                ['Mode', modeLabel(job.mode)],
+                ['Started', when(job.started_at)],
+                ['Finished', job.finished_at ? when(job.finished_at) : 'Not yet'],
+              ]}
+            />
+            {!gone && <ReviewActions staff={staff} pending={pending} onReview={onReview} />}
+            {job.agent_id && <LiveScreen agentId={job.agent_id} />}
+          </Section>
+        )}
+
+        <Section title="Scorecard">
+          <ScorecardView card={staff.scorecard} />
+        </Section>
+
+        {!gone && (
+          <Section title="Your decisions">
+            <div className="flex flex-wrap items-center gap-2">
+              {staff.status === 'paused' ? (
+                <ActionButton tone="primary" disabled={busy} onClick={onResume}>
+                  <Play className="size-3.5" aria-hidden />
+                  Resume
+                </ActionButton>
+              ) : (
+                <ActionButton disabled={busy} onClick={onPause}>
+                  <Pause className="size-3.5" aria-hidden />
+                  Pause
+                </ActionButton>
+              )}
+              <ActionButton
+                tone="danger"
+                disabled={busy}
+                onClick={() => {
+                  setFireError(null)
+                  setFireOpen(true)
+                }}
+              >
+                <UserX className="size-3.5" aria-hidden />
+                Fire…
+              </ActionButton>
+              {(pending === 'pause' || pending === 'resume') && <span className="text-[11.5px] text-fg-3">Working…</span>}
+            </div>
+            <p className="mt-2 text-[11.5px] leading-relaxed text-fg-3">
+              {staff.status === 'paused'
+                ? `${first} takes no new work while paused. Resume puts them back at their desk.`
+                : `Pause sends ${first} to the breakroom: no new work until you resume them. A job they are running keeps going.`}
+            </p>
+          </Section>
+        )}
+
+        <Section title="About">
+          <KeyValue rows={about} />
+        </Section>
+      </div>
+      {fireOpen && <FireDialog staff={staff} pending={pending === 'fire'} error={fireError} onCancel={() => setFireOpen(false)} onConfirm={(req) => void confirmFire(req)} />}
+    </SidePanel>
+  )
+}
+
+const REASON_MAX = 500
+
+/** "Fire Kai Nakamura?": what will happen, a required reason, and a red confirm button. */
+export function FireDialog({ staff, pending, error, onCancel, onConfirm }: { staff: StaffMember; pending: boolean; error: string | null; onCancel: () => void; onConfirm: (req: FireRequest) => void }) {
+  const [reason, setReason] = useState('')
+  const [stopLive, setStopLive] = useState(false)
+  const titleId = useId()
+  const reasonId = useId()
+  const countId = useId()
+  const textRef = useRef<HTMLTextAreaElement>(null)
+  const trimmed = reason.trim()
+  const valid = trimmed.length >= 1 && trimmed.length <= REASON_MAX
+  const first = firstName(staff.name)
+
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null
+    textRef.current?.focus()
+    return () => before?.focus?.()
+  }, [])
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !pending) onCancel()
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        data-testid="fire-dialog"
+        className="office glass-strong w-full max-w-[480px] rounded-panel p-5 anim-fade-up"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            if (!pending) onCancel()
+            return
+          }
+          if (e.key !== 'Tab') return
+          // Keep the keyboard inside the dialog while it is open.
+          const focusable = [...e.currentTarget.querySelectorAll<HTMLElement>('button, textarea, input')].filter((el) => !el.hasAttribute('disabled'))
+          const first = focusable[0]
+          const last = focusable.at(-1)
+          if (!first || !last) return
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault()
+            last.focus()
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault()
+            first.focus()
+          }
+        }}
+      >
+        <h2 id={titleId} className="text-[16px] font-semibold tracking-[-0.01em] text-fg">
+          Fire {staff.name}?
+        </h2>
+        <p className="mt-2 text-[12.5px] text-fg-2">What will happen:</p>
+        <ul className="mt-1 list-disc space-y-1 pl-5 text-[12.5px] leading-relaxed text-fg-2">
+          <li>{first} stops taking new work.</li>
+          <li>A job they are running finishes, unless you tick “Stop their running job now”.</li>
+          <li>Their persona is retired to the former-staff folder, so they can be hired again.</li>
+          <li>Their seat shows as vacant.</li>
+        </ul>
+        {staff.agent_kind === 'profile' && (
+          <p data-testid="fire-orchestrator-note" className="mt-3 rounded-md border border-unranked/30 bg-unranked/10 px-3 py-2 text-[12px] leading-relaxed text-unranked">
+            {first} is the orchestrator: the chat keeps working, with {first}’s seat shown as vacant until you name a new {staff.title}.
+          </p>
+        )}
+        <label className="mt-4 flex items-center gap-2 text-[12.5px] text-fg-2">
+          <input type="checkbox" checked={stopLive} onChange={(e) => setStopLive(e.target.checked)} className="size-3.5 accent-[var(--color-attention)]" />
+          Stop their running job now
+        </label>
+        <label htmlFor={reasonId} className="mt-4 block text-[12.5px] font-medium text-fg">
+          Why are you letting {first} go? <span className="font-normal text-fg-3">(required)</span>
+        </label>
+        <textarea
+          id={reasonId}
+          ref={textRef}
+          rows={3}
+          required
+          aria-required="true"
+          aria-describedby={countId}
+          maxLength={REASON_MAX}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="For example: kept getting stuck on simple jobs"
+          className="mt-1 w-full resize-y rounded-md border border-line-strong bg-black/30 px-2.5 py-2 text-[12.5px] text-fg placeholder:text-fg-4 focus:border-attention/60 focus:outline-none"
+        />
+        <p id={countId} className="mt-0.5 text-right font-mono text-[10.5px] text-fg-4">
+          {trimmed.length} / {REASON_MAX}
+        </p>
+        {error && (
+          <p role="alert" className="mt-2 rounded-md border border-attention/40 bg-attention/10 px-3 py-2 text-[12px] text-attention">
+            {error}
+          </p>
+        )}
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+          <ActionButton onClick={onCancel} disabled={pending}>
+            Cancel
+          </ActionButton>
+          <button
+            type="button"
+            disabled={!valid || pending}
+            onClick={() => onConfirm({ reason: trimmed, stop_live: stopLive })}
+            className="rounded-md border border-attention bg-attention px-3 py-1.5 text-[12.5px] font-semibold text-white transition-colors duration-150 enabled:hover:bg-attention/85 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {pending ? 'Firing…' : `Fire ${staff.name}`}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+/** What a raised hand is about: the prompt, its command and the answers, without opening the whole card. */
+export function ApprovalPanel({ staff, asked, office, onClose, onOpenCard, onAnswered }: { staff: StaffMember; asked: StaffMember; office: Office; onClose: () => void; onOpenCard: () => void; onAnswered: () => void }) {
+  const room = office.rooms.find((r) => r.id === staff.room)
+  return (
+    <SidePanel open onClose={onClose} testId="approval-panel" width={460} title={`${staff.name} needs you`} subtitle={`${staff.title} · ${room?.name ?? staff.room}`}>
+      <div className="divide-y divide-line anim-fade-up">
+        <ApprovalBlock staff={staff} asked={asked} onAnswered={onAnswered} />
+        {staff.job && (
+          <Section title="Their job">
+            <KeyValue
+              rows={[
+                ['Task', staff.job.task ?? '—'],
+                ['Project', staff.job.project ?? '—'],
+                ['Started', when(staff.job.started_at)],
+              ]}
+            />
+          </Section>
+        )}
+        <div className="px-4 py-3">
+          <ActionButton onClick={onOpenCard}>Open {firstName(staff.name)}’s employee card</ActionButton>
+        </div>
+      </div>
+    </SidePanel>
+  )
+}
+
+/** An empty seat: who could fill it, and that hiring goes through the Chief of Staff. */
+export function VacancyPanel({ vacancy, office, onClose }: { vacancy: Vacancy; office: Office; onClose: () => void }) {
+  const room = office.rooms.find((r) => r.id === vacancy.room)
+  const chief = chiefOfStaff(office)
+  return (
+    <SidePanel open onClose={onClose} testId="vacancy-panel" width={460} title={`Vacant: ${vacancy.title}`} subtitle={room?.name ?? vacancy.room}>
+      <div className="divide-y divide-line anim-fade-up">
+        <Section title="The seat">
+          <KeyValue
+            rows={[
+              ['Department', room?.name ?? vacancy.room],
+              ['Level', TIER_LABEL[vacancy.tier] ?? vacancy.tier],
+              ['Reports to', seatHolderLabel(office, vacancy.reports_to_seat)],
+            ]}
+          />
+        </Section>
+        <Section title="Who could fill it">
+          {vacancy.candidates.length ? (
+            <>
+              <p className="mb-1.5 text-[12px] text-fg-3">Personas on the bench that fit this seat:</p>
+              <ul className="flex flex-wrap gap-1.5" data-testid="vacancy-candidates">
+                {vacancy.candidates.map((c) => (
+                  <li key={c} className="rounded-md border border-line-strong bg-white/5 px-2 py-0.5 font-mono text-[11.5px] text-fg-2">
+                    {c}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="text-[12.5px] text-fg-3">Nobody on the bench fits this seat yet.</p>
+          )}
+        </Section>
+        <Section title="How to hire">
+          <p className="text-[12.5px] leading-relaxed text-fg-2">
+            Hiring is done by asking {chief ? `${chief.name}, your ${chief.title},` : 'your Chief of Staff'} in Chat, for example: “Hire a {vacancy.title} for {room?.name ?? 'the team'} from the bench.”
+          </p>
+        </Section>
+      </div>
+    </SidePanel>
+  )
+}

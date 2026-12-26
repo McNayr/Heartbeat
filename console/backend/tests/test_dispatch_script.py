@@ -296,9 +296,8 @@ def claude_argv(mode: str = "ask", model: str | None = None) -> list[str]:
     return argv + (["--model", model] if model else [])
 
 
-def agy_settings(mode: str = "ask") -> list[str]:
-    settings = dispatch.agy_settings(mode)
-    return ["--settings", json.dumps(settings, separators=(",", ":"))] if settings else []
+def agy_mode(mode: str = "ask") -> list[str]:
+    return ["--mode", dispatch.agy_mode(mode)]
 
 
 # --------------------------------------------------------------------------- start: one-shot runs, end to end
@@ -341,13 +340,11 @@ def test_claude_ask_runs_claude_print_read_only_in_its_own_hc_terminal(world: Wo
 
 def test_the_read_only_sets_are_the_contracts():
     assert set(dispatch.CLAUDE_READ_ONLY_TOOLS) == READ_ONLY_CLAUDE_TOOLS
-    # agy 1.5.11 starts headless -p runs in Auto mode (measured: a command outside any allow-list ran);
-    # "agentMode": "" (session only) keeps ask runs in Default mode, where headless agy denies every command.
-    # Session-only allow-rules were never seen to let a command run in a real Default-mode run, so none are
-    # passed (the contract adds them only if they work in a real test). Edit runs pass --mode accept-edits.
-    assert dispatch.agy_settings("ask") == {"agentMode": ""}
-    assert dispatch.agy_settings("edit") is None
-    assert agy_settings() == ["--settings", '{"agentMode":""}'] and agy_settings("edit") == []
+    # agy starts headless -p runs in Auto mode (1.5.11: a command outside any allow-list ran). 1.6.4's Default
+    # mode ("agentMode": "") also denies read_file, so an ask run ended with no answer (2026-12-26); --mode plan
+    # read the file and answered. Ask runs pass --mode plan, edit runs --mode accept-edits.
+    assert dispatch.agy_mode("ask") == "plan" and dispatch.agy_mode("edit") == "accept-edits"
+    assert not hasattr(dispatch, "agy_settings")
 
 
 @pytest.mark.parametrize(
@@ -358,10 +355,10 @@ def test_the_read_only_sets_are_the_contracts():
         ("codex", [], "codex", lambda w, job, p: ["exec", "-s", "read-only", "-C", str(w.repo), "--skip-git-repo-check", "-o", str(job / "last.md"), "-"]),
         ("codex", ["--mode", "edit", "--model", "gpt-5.5"], "codex", lambda w, job, p: [
             "exec", "-s", "workspace-write", "-C", str(w.repo), "--skip-git-repo-check", "-o", str(job / "last.md"), "-m", "gpt-5.5", "-"]),
-        ("agy", [], "agy", lambda w, job, p: ["-p", p, "--print-timeout", "0", *agy_settings()]),
+        ("agy", [], "agy", lambda w, job, p: ["-p", p, "--print-timeout", "0", *agy_mode()]),
         ("antigravity", ["--mode", "edit", "--model", "gemini-3-pro"], "agy", lambda w, job, p: [
-            "-p", p, "--print-timeout", "0", *agy_settings("edit"), "--mode", "accept-edits", "--model", "gemini-3-pro"]),
-        ("gemini", [], "agy", lambda w, job, p: ["-p", p, "--print-timeout", "0", *agy_settings()]),
+            "-p", p, "--print-timeout", "0", *agy_mode("edit"), "--model", "gemini-3-pro"]),
+        ("gemini", [], "agy", lambda w, job, p: ["-p", p, "--print-timeout", "0", *agy_mode()]),
     ],
     ids=["claude-edit-model", "claude-code-alias", "codex-ask", "codex-edit-model", "agy-ask", "antigravity-edit-model", "gemini-alias"],
 )
@@ -1276,3 +1273,105 @@ def test_hc_bin_names_the_hc_binary(monkeypatch: pytest.MonkeyPatch):
 def test_the_job_dir_defaults_under_hermes_cache(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("HEARTBEAT_DISPATCH_DIR")
     assert dispatch.jobs_root() == Path.home() / ".hermes" / "cache" / "dispatch"
+
+
+# --------------------------------------------------------------------------- staff jobs (--as): the company's people
+
+STAFF_CATALOG = {"frontend-developer": "sonnet", "code-reviewer": "inherit", "devops-incident-responder": "sonnet"}
+
+
+def _staff_seat(seat: str, title: str, slug: str, name: str, agent: str, *, kind: str = "catalog", status: str = "active",
+                reports_to: str | None = None) -> dict:
+    return {"id": seat, "title": title, "tier": "employee", "room": "tech", "reports_to": reports_to,
+            "holder": {"slug": slug, "name": name, "kind": kind, "agent": agent,
+                       "model": STAFF_CATALOG.get(agent), "hired_at": "2026-12-26", "status": status}}
+
+
+@pytest.fixture
+def staff(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A scratch company (Test Industries) and agent catalog: never the operator's."""
+    cdir, cat = tmp_path / "company", tmp_path / "catalog"
+    cdir.mkdir()
+    cat.mkdir()
+    for agent, model in STAFF_CATALOG.items():
+        (cat / f"{agent}.md").write_text(
+            f"---\nname: {agent}\ndescription: \"Use for {agent} work.\"\ntools: Read\nmodel: {model}\n---\n\nYou are a senior {agent}.\n",
+            encoding="utf-8")
+    org = {
+        "schema": 1, "company": {"name": "Test Industries", "ceo": "You"}, "rules": {"judge_after": 10, "done_hours": 12},
+        "rooms": [{"id": "tech", "name": "Technology", "kind": "department", "head_seat": "software-lead", "projects": []}],
+        "seats": [
+            _staff_seat("software-lead", "Software Lead", "owen-mercer", "Owen Mercer", "code-reviewer"),
+            _staff_seat("frontend-developer", "Frontend Developer", "kai-nakamura", "Kai Nakamura", "frontend-developer", reports_to="software-lead"),
+            _staff_seat("incident-responder", "Incident Responder", "leo-fischer", "Leo Fischer", "devops-incident-responder", status="paused"),
+            _staff_seat("chief-of-staff", "Chief of Staff", "iris-calderon", "Iris Calderón", "orchestrator", kind="profile"),
+            {"id": "penetration-tester", "title": "Penetration Tester", "tier": "employee", "room": "tech", "reports_to": None, "holder": None},
+        ],
+        "alumni": [{"slug": "marcus-lee", "name": "Marcus Lee", "seat": "penetration-tester", "reason": "test"}],
+    }
+    (cdir / "org.json").write_text(json.dumps(org), encoding="utf-8")
+    monkeypatch.setenv("HEARTBEAT_COMPANY_DIR", str(cdir))
+    monkeypatch.setenv("HEARTBEAT_AGENT_CATALOG", str(cat))
+    return cdir
+
+
+def test_a_staff_job_puts_the_persona_before_the_task_and_records_who(world: World, staff: Path):
+    code, result = world.start("claude", "--as", "kai-nakamura", "--project", "console")
+    assert code == 0, result
+    assert result["employee"] == "kai-nakamura"
+    job = world.root / result["name"]
+    prompt = (job / "task.md").read_text(encoding="utf-8")
+    assert prompt.startswith("You are Kai Nakamura, Frontend Developer at Test Industries, in the Technology department.")
+    assert "You report to Owen Mercer, Software Lead." in prompt and "You are a senior frontend-developer." in prompt
+    assert "\n\n---\n\nYour job:\n\nHow many files are directly in scripts/?\n\n---\n" in prompt
+    meta = json.loads((job / "meta.json").read_text(encoding="utf-8"))
+    assert meta["employee"] == "kai-nakamura" and meta["task"] == "How many files are directly in scripts/?"
+    [call] = world.runtime_calls()
+    assert call["argv"] == claude_argv(model="sonnet")  # the persona's model, since none was given
+    assert call["stdin"] == prompt
+
+
+def test_an_explicit_model_beats_the_personas_and_inherit_passes_none(world: World, staff: Path):
+    assert world.start("claude", "--as", "kai-nakamura", "--model", "opus")[0] == 0
+    assert world.runtime_calls()[-1]["argv"] == claude_argv(model="opus")
+    assert world.start("claude", "--as", "owen-mercer")[0] == 0
+    assert world.runtime_calls()[-1]["argv"] == claude_argv()
+    assert world.start("codex", "--as", "kai-nakamura")[0] == 0  # a Claude model name means nothing to codex
+    assert "-m" not in world.runtime_calls()[-1]["argv"]
+
+
+@pytest.mark.parametrize("who, code, words", [
+    ("leo-fischer", dispatch.EXIT_REFUSED, "paused"),
+    ("marcus-lee", dispatch.EXIT_REFUSED, "left the company"),
+    ("nobody", dispatch.EXIT_USAGE, "nobody on staff"),
+    ("iris-calderon", dispatch.EXIT_REFUSED, "orchestrator"),
+    ("Bad Name!", dispatch.EXIT_USAGE, "staff name"),
+])
+def test_staff_jobs_are_refused_for_paused_departed_unknown_or_orchestrator_staff(world: World, staff: Path, who, code, words):
+    got, result = world.start("claude", "--as", who)
+    assert got == code and words in result["error"], result
+    assert world.hc_calls("run") == []
+    assert not world.root.exists() or list(world.root.iterdir()) == []
+
+
+def test_without_a_company_a_staff_job_is_an_error_and_plain_jobs_still_run(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("HEARTBEAT_COMPANY_DIR", str(tmp_path / "no-company"))
+    code, result = world.start("claude", "--as", "kai-nakamura")
+    assert code == dispatch.EXIT_ERROR and "no company" in result["error"]
+    code, result = world.start("claude")
+    assert code == 0 and "employee" not in result
+    meta = json.loads((world.root / result["name"] / "meta.json").read_text(encoding="utf-8"))
+    assert meta["employee"] is None and meta["task"] == "How many files are directly in scripts/?"
+
+
+def test_wait_and_ls_remember_that_a_job_was_blocked():
+    make_job("agy-c-0003", runtime="agy", address="t903")
+    make_job("agy-c-0004", runtime="agy", address="t904")
+    clock = Clock()
+    hc = FakeHc(term("t903", "agy-c-0003", status=BLOCKED), term("t904", "agy-c-0004", status=BLOCKED), clock=clock)
+    run_json(["wait", "agy-c-0003"], hc, clock)
+    root = Path(os.environ["HEARTBEAT_DISPATCH_DIR"])
+    assert json.loads((root / "agy-c-0003" / "meta.json").read_text(encoding="utf-8"))["blocked_seen"] is True
+    assert "blocked_seen" not in json.loads((root / "agy-c-0004" / "meta.json").read_text(encoding="utf-8"))
+    run_json(["ls"], hc, clock)
+    assert json.loads((root / "agy-c-0004" / "meta.json").read_text(encoding="utf-8"))["blocked_seen"] is True

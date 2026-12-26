@@ -69,7 +69,11 @@ frontend/
                                        UsageTable (model × provider × store), BreakdownList (source / profile), RateLimitGauges,
                                        format.ts (fmtTokens/fmtUsd/dayRange/buildColumns/modelOrder…), useUsage.ts (query hook)
       lanes/                           lanes.ts (useLanes, useLaneActions, laneSections, labels), LaneRow.tsx (one lane)
-    views/                             MapView, ProjectsView, AgentsView, BoardView, ChatView, UsageView, LanesView
+      office/                          office.ts (words, colours, planFloor, buildOrg, useOfficeActions), Figure.tsx (inline SVG
+                                       people and furniture), OfficeFloor.tsx (rooms, seats, lobby, legend, ticker),
+                                       EmployeeCard.tsx (card, Fire dialog, approval and vacancy panels), OrgChart.tsx
+                                       (org chart, former staff), office.css (floor plan, poses, motion)
+    views/                             MapView, ProjectsView, AgentsView, OfficeView, BoardView, ChatView, UsageView, LanesView, ActivityView
     test/                              setup.ts (jsdom shims for xyflow), utils.tsx (mockFetch, renderApp), *.test.*
 ```
 
@@ -182,8 +186,49 @@ frontend/
    `/api/lanes/{key}/resume` and returns the script's result object for every status; its
    `message` stays on the row (error styling when `ok` is false). In fixture mode resume answers
    a canned dry-run result.
+9. **Office** (`9`, `#/office`, added 2026-12-26; on the rail right after Agents, key 9 so the older keys keep their
+   meaning) — the operator's company, McNayr Industries, as an office floor seen from above. Data: `GET /api/office`
+   (`useOffice`, polled like the other live views and invalidated by the `agents` and `board` events, because the
+   office joins the live agents and the dispatch jobs). Drawn with DOM, `components/office/office.css` and inline SVG
+   (`Figure.tsx`): no canvas, no image files, no new dependency. Header: company name, plain counts (people on staff,
+   working, waiting for you, to review, with a problem, paused, empty seats), tabs **Floor | Org chart | Former staff**.
+   - **Floor** (`OfficeFloor.tsx`): the rooms in API order as walled areas on a tiled floor (`flex-wrap`, so the Tab
+     order follows the rooms): Boardroom (one long table), Office of the CEO (the "CEO (you)" desk and the Chief of
+     Staff), the departments, the Breakroom (coffee machine, sofa) and a **Lobby** strip for `visitors`. A room sign
+     shows the name, "Led by …" and, on hover or focus of its info button, `room.description` (`role="tooltip"`);
+     project chips fold after three. Every person is a `<button data-testid="office-character">` labelled with name,
+     title, status in words and activity ("Kai Nakamura, Frontend Developer: working. Editing …"). Poses by `status`:
+     working types (hands and screen move), blocked raises a hand under a bouncing amber "!" (a button of its own that
+     opens the approval panel), done leans back under a blue check, error gets a red flag, idle sits dimmed, paused
+     sits on the breakroom sofa while their desk shows a "Paused" plate. Vacancies are dashed desks ("Vacant: <title>";
+     click: the bench candidates and "hiring is done by asking the Chief of Staff", no hire button). A legend explains
+     the poses; a one-line ticker scrolls the newest `events` first (it stops on hover or focus). Animations move
+     transform/opacity only; one `prefers-reduced-motion` block in `office.css` stops all of them and turns the ticker
+     into a line you scroll. The global search dims the people who do not match.
+   - **Employee card** (`EmployeeCard.tsx`, a `SidePanel`): status and level chips; Right now; for a raised hand the
+     prompt (description, the command in a code block, and `ApprovalControls`, which posts
+     `POST /api/agents/{terminal}/approval` with the activity as `expect`; a question or a sign-in only says what they
+     wait for); Current job (task, project, state, runtime, mode, started, finished) with the verdict on a `done` job
+     ("Accept the result", "Send back for rework" with an optional note; an `error` job offers only the rework;
+     `POST /api/office/jobs/{name}/review`; no override button) and the job's live screen through
+     `useAgentDetail('herdr', agent_id)`; Scorecard ("X of N finished jobs", "Too early to judge: about N finished jobs
+     are needed." until `judge_after`, rates or "—", tokens "not measured yet", "This informs your judgment; nothing
+     happens automatically."); Your decisions (Pause or Resume, Fire…); About (title, level, department, reports to,
+     persona file, model, hired). **Fire…** opens a dialog: what will happen, "Stop their running job now"
+     (`stop_live`), a required reason of 1–500 characters (the red confirm stays disabled until then), and for the
+     orchestrator (`agent_kind: profile`) a note that the chat keeps working. Every action (`useOfficeActions` in
+     `office.ts`) shows the result's `message` (any status: 400/404/409/502/504 carry the same body; failures in the
+     attention colour) and refetches the office.
+   - **Org chart** (`OrgChart.tsx`): a nested `<ul>` under "CEO (you)": the Chief of Staff and the division heads,
+     then everyone by `reports_to_seat`, vacancies in their place; the Board apart as "Board of Directors (advises the
+     CEO)". Each person has a status dot and opens the same card.
+   - **Former staff**: alumni newest first with title, date left, reason and persona file; "Nobody has been let go."
+     when there are none.
+   - `configured: false` → "No company yet" with the `setup_hint` (its `commands` shown as code). In fixture mode
+     `GET /api/office` answers `fixtures/office.json` and the fire / pause / resume / review POSTs answer canned
+     "Fixture mode: nothing was changed." results (or the usual 400 / 404 / 409).
 
-Shell: left rail nav (`aria-label="Primary"`, keys 1–7), top status strip with
+Shell: left rail nav (`aria-label="Primary"`, keys 1–9), top status strip with
 one health dot per source from `/api/health` (`data-state` ok/down/pending/offline),
 mode chip, live/poll/fixtures indicator, search (`/` focuses, Esc clears).
 Esc also closes open panels. Drawer widths 480/520 px, clamped on small screens;
@@ -205,11 +250,12 @@ layout holds down to ~900 px (source labels collapse to dots below `lg`).
   `docs/reference/fixtures/` and are cross-checked by
   `src/api/contract-fixtures.test.tsx` (counts are not hard-coded).
 - **Live updates**: `LiveProvider` opens `EventSource('/api/events')` and on
-  `agents|board|portfolio` events invalidates the matching query key. While the
+  `agents|board|portfolio` events invalidates the matching query key (`agents` and `board` also invalidate
+  `['office']`). While the
   stream is open polling relaxes to 30 s; otherwise every query polls at 5 s
   (`portfolio` at 15 s). No EventSource in fixture mode.
 - Query keys: `['health']`, `['portfolio']`, `['project', slug]`,
-  `['project', slug, 'context']`, `['agents']`, `['agents', source, id]`, `['board']`,
+  `['project', slug, 'context']`, `['agents']`, `['agents', source, id]`, `['board']`, `['office']`,
   `['usage', days]` (`useUsage` in `components/usage/useUsage.ts`; 30 s stale time and a
   ≥ 30 s refetch, matching the backend's 30 s cache; not SSE-invalidated).
 
@@ -235,7 +281,7 @@ disabled under `prefers-reduced-motion`. Focus: 2 px accent `:focus-visible` rin
 
 ## Tests
 
-`npm test -- --run` → 9 files / 49 tests (jsdom):
+`npm run test:run` → 18 files / 241 tests (jsdom, 2026-12-26; the list below names the main files):
 
 - `api/client.test.ts` — portfolio parse + sort, 503 `ApiError`, fixture mode bypasses fetch, `VITE_API_BASE` prefix, agents/board normalisers, transcript parse, stable sort.
 - `api/usage-client.test.ts` — `api.usage(days)` hits `/api/usage?days=N` (default 7) and parses the fixture; `normalizeUsage` fills missing lists, derives `tokens_total`, keeps unknown costs `null`.
@@ -245,6 +291,7 @@ disabled under `prefers-reduced-motion`. Focus: 2 px accent `:focus-visible` rin
 - `views/AgentsBoardChat.test.tsx` — tab switching + rows per source, Herdr unavailable state (both backends down, `hc server status` hint, no backend chip), Herdr live rows (state chips per row, `agent`/`pane` role chips, `data-backend`/`data-lifecycle`, `hc` backend chip in the tab, finished terminal dimmed, hc facts in the detail panel incl. "no status reported" and children), plain-pane detail, detail panel transcript roles + close, board column grouping/extra columns/attention, board unavailable, chat gated by `health.sources.orchestrator` (false → banner + disabled composer before any send; true → enabled), chat 503 banner + disabled composer, chat success path.
 - `components/shell/Shell.test.tsx` — health dots per source, hotkeys 1–5, `/` focus, typing does not switch views, Esc clears.
 - `views/Usage.test.tsx` — KPI cards + model table from `fixtures/usage.json` (Codex cost `n/a`), source/profile breakdowns, chart has one column per window day + legend, window selector refetches `?days=30` and marks the active radio, "No usage stores found" / "No usage in the last 7 days" states, rate-limit gauges (`data-pct`, reset text, `stale`, `data-band`), unavailable rate limits name the hermes-bag command, rail key `6` reaches `#/usage`.
+- `views/Office.test.tsx` — the eight rooms, 29 people, the empty seat, the CEO desk and the lobby from `fixtures/office.json`; the button label per status (working, waiting, finished, problem, paused, idle, vacant, the raised hand) and Leo's sofa seat plus "Paused" desk; Tab order by room, the room tooltip, the project fold; legend and ticker order; the card (job, live screen, scorecard with "Too early to judge" and dashes; Esc closes it and the focus goes back to the person); Fire (confirm disabled until a reason, then `{reason, stop_live: false}` to `/api/office/staff/kai-nakamura/fire`; `stop_live: true` and the orchestrator note for Iris; a 502 stays in the dialog); Pause / Resume POSTs; a 409 as an alert; Accept on Owen Mercer's done job (`{verdict: 'accept'}` to `/api/office/jobs/owen-bag-review-77d1/review`, no override button) and rework-only with a note on June's error job; the raised hand's command and four answers (posted with the activity) and a question without answers; the vacancy panel; the org chart nesting (Kai under Owen under Daniel under the CEO, the vacancy under Nadia, the Board apart); former staff and its empty state; `configured: false`; rail key `9`. `api/contract-fixtures.test.tsx` checks the office fixture's shapes and fixture routes too, and any `docs/reference/fixtures/office*.json` the backend captures.
 - `views/Lanes.test.tsx` — rail key `7` reaches `#/lanes`; sections and their order, header counts (exact text), quiet collapse/expand, spaces with no lane (ambiguous ones name their candidates), row chips and counts, the next-step clamp (`clamp-2` without `block`) and its expansion, Resume / New session bodies and result messages (409/503 as errors, unreachable backend), disabled Resume for a null action, empty / error / Herdr-window-down states.
 - `test/debug.test.ts` — guards the jsdom shims xyflow needs (`ResizeObserver`, `DOMMatrixReadOnly`, `UIEvent.view`).
 

@@ -42,9 +42,10 @@ function describe(answer: Answer): { ok: boolean; text: string } {
 /**
  * Under a Herdr row: the approval prompt the terminal waits on (its activity) with Hermes' four
  * answers, then what became of the answer. Posts POST /api/agents/{id}/approval with the prompt it
- * showed as `expect`, so a prompt that changed meanwhile is never answered; refreshes the agents.
+ * showed as `expect`, so a prompt that changed meanwhile is never answered; refreshes the agents
+ * (and calls `onAnswered`, so a view built on other data, like the Office, refreshes too).
  */
-export function ApprovalControls({ agent }: { agent: HerdrAgent }) {
+export function ApprovalControls({ agent, onAnswered }: { agent: HerdrAgent; onAnswered?: () => void }) {
   const qc = useQueryClient()
   const [answer, setAnswer] = useState<Answer | null>(null)
   const activity = agent.activity ?? null
@@ -52,7 +53,10 @@ export function ApprovalControls({ agent }: { agent: HerdrAgent }) {
     mutationFn: (choice: ApprovalChoice) => postAgentApproval(agent.id, { choice, expect: activity ?? undefined }),
     onSuccess: (outcome, choice) => setAnswer({ choice, activity, outcome }),
     onError: (err, choice) => setAnswer({ choice, activity, error: err instanceof Error ? err.message : String(err) }),
-    onSettled: () => qc.invalidateQueries({ queryKey: qk.agents }),
+    onSettled: () => {
+      onAnswered?.()
+      return qc.invalidateQueries({ queryKey: qk.agents })
+    },
   })
 
   const waiting = waitsForApproval(agent)

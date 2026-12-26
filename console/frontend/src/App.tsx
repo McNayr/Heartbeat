@@ -11,6 +11,7 @@ import { BoardView } from './views/BoardView'
 import { ChatView } from './views/ChatView'
 import { LanesView } from './views/LanesView'
 import { MapView } from './views/MapView'
+import { OfficeView } from './views/OfficeView'
 import { ProjectsView } from './views/ProjectsView'
 import { UsageView } from './views/UsageView'
 
@@ -48,6 +49,7 @@ export function AppRoutes() {
         <Route path="/map" element={<MapView />} />
         <Route path="/projects" element={<ProjectsView />} />
         <Route path="/agents" element={<AgentsView />} />
+        <Route path="/office" element={<OfficeView />} />
         <Route path="/board" element={<BoardView />} />
         <Route path="/chat" element={<ChatView />} />
         <Route path="/usage" element={<UsageView />} />

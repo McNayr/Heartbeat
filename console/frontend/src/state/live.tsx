@@ -6,6 +6,10 @@ import { usingFixtures } from '../api/client'
 export const POLL_INTERVAL_MS = 5_000
 export const POLL_INTERVAL_LIVE_MS = 30_000
 
+/** The Office (GET /api/office) joins the live agents and the dispatch jobs, so these events refresh it too. */
+const OFFICE_EVENTS = new Set(['agents', 'board'])
+const OFFICE_KEY = ['office'] as const
+
 export interface LiveState {
   /** SSE stream currently open. */
   connected: boolean
@@ -38,6 +42,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       (name) => {
         setLastEventAt(Date.now())
         void qc.invalidateQueries({ queryKey: [name] })
+        if (OFFICE_EVENTS.has(name)) void qc.invalidateQueries({ queryKey: OFFICE_KEY })
       },
       (ok) => setConnected(ok),
     )

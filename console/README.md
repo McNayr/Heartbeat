@@ -34,6 +34,21 @@ out. Without it, the chat is unavailable and the rest of the Console still
 works. Setup: [docs/ORCHESTRATOR.md](docs/ORCHESTRATOR.md), with the profile
 templates in [docs/reference/profiles/](docs/reference/profiles/).
 
+## The Office
+
+Your agents can work as a company: named staff in an org chart, with you as
+the CEO and the orchestrator as your Chief of Staff. To start one, ask the
+orchestrator, or run `python3 scripts/company.py init --name "Your Company"`
+here. It copies the example company (30 named staff, no projects yet) into
+`company/` in your Heartbeat folder.
+
+The Office page (key 9) shows every room and desk: who is working, who is
+waiting for you, who has finished and who is stuck. Click a person to see
+their job, their screen and their record, and to pause, resume or let them
+go. Letting someone go never deletes anything, so you can hire them back.
+Staff take jobs through `scripts/dispatch.py start claude --as <name> ...`.
+Details: [docs/API_CONTRACT.md](docs/API_CONTRACT.md) (`/api/office`).
+
 ## Tests
 
 - Backend: `uv run --project backend pytest -q backend/tests`

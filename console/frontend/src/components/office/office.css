@@ -1,0 +1,892 @@
+/*
+ * The Office floor plan. Plain CSS on the design tokens of src/index.css (Tailwind emits them as custom properties).
+ * Rooms are walled areas on a tiled floor; people are inline SVG (Figure.tsx). Every animation moves transform or
+ * opacity only, and the one reduced-motion block at the end stops all of them.
+ */
+
+/* ------------------------------------------------------------------ floor */
+
+.office-rooms {
+  --corridor: #101318;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 14px;
+  background-color: var(--corridor);
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    conic-gradient(rgba(255, 255, 255, 0.014) 25%, transparent 0 50%, rgba(255, 255, 255, 0.014) 0 75%, transparent 0);
+  background-size: 28px 28px, 28px 28px, 56px 56px;
+  border: 1px solid var(--color-line);
+}
+
+/* ------------------------------------------------------------------ rooms */
+
+.office-room {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: min(100%, 236px);
+  border: 4px solid #262b33;
+  border-radius: 7px;
+  background-color: color-mix(in srgb, var(--room) 6%, #0c0e12);
+  background-image: radial-gradient(color-mix(in srgb, var(--room) 9%, transparent) 0.8px, transparent 1.2px);
+  background-size: 7px 7px;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.035),
+    0 10px 30px -18px rgba(0, 0, 0, 0.9);
+}
+
+/* The doorway: a gap in the bottom wall and the door's swing on the carpet. */
+.office-room::after {
+  content: '';
+  position: absolute;
+  bottom: -4px;
+  right: 30px;
+  width: 42px;
+  height: 4px;
+  background: var(--corridor, #101318);
+}
+.office-room::before {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  right: 30px;
+  width: 38px;
+  height: 38px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.07);
+  border-left: 1px dashed rgba(255, 255, 255, 0.07);
+  border-top-left-radius: 38px;
+  pointer-events: none;
+}
+
+.office-sign {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px 4px;
+}
+.office-sign-bar {
+  flex: none;
+  width: 4px;
+  height: 30px;
+  margin-top: 1px;
+  border-radius: 2px;
+  background: var(--room);
+}
+.office-room-name {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--color-fg);
+  line-height: 1.3;
+}
+.office-room-head {
+  margin-top: 1px;
+  font-size: 11.5px;
+  color: var(--color-fg-3);
+  line-height: 1.35;
+}
+.office-info {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  color: var(--color-fg-3);
+  transition: color 150ms, background-color 150ms;
+}
+.office-info:hover,
+.office-info[aria-expanded='true'] {
+  color: var(--color-fg);
+  background: rgba(255, 255, 255, 0.07);
+}
+.office-tip {
+  position: absolute;
+  top: calc(100% - 2px);
+  left: 12px;
+  right: 12px;
+  z-index: 30;
+  max-width: 360px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  background: var(--color-elevated);
+  box-shadow: 0 14px 34px -16px rgba(0, 0, 0, 0.95);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-fg-2);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-3px);
+  transition: opacity 140ms, transform 140ms, visibility 140ms;
+  pointer-events: none;
+}
+.office-sign:hover .office-tip,
+.office-sign:focus-within .office-tip,
+.office-tip[data-open='true'] {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.office-room-body {
+  flex: 1;
+  padding: 8px 12px 12px;
+}
+
+.office-room-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 0 12px 10px;
+  padding-right: 80px; /* clear of the doorway */
+}
+.office-serves {
+  font-size: 11px;
+  color: var(--color-fg-3);
+}
+.office-projects {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.office-project {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.035);
+  font-size: 10.5px;
+  line-height: 18px;
+  color: var(--color-fg-3);
+}
+.office-projects-toggle {
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 18px;
+  color: var(--color-accent-strong);
+}
+.office-projects-toggle:hover {
+  background: var(--color-accent-soft);
+}
+
+.office-quiet {
+  font-size: 12px;
+  color: var(--color-fg-3);
+}
+
+/* ------------------------------------------------------------------ desks */
+
+.office-desks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 12px 6px;
+  align-items: start;
+  justify-items: center;
+}
+
+.office-seat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 156px;
+}
+.office-seat:hover,
+.office-seat:focus-within {
+  z-index: 10;
+}
+.office-seat-wide {
+  grid-column: span 2;
+  max-width: 220px;
+}
+.office-seat-wide .office-scene {
+  max-width: 176px;
+}
+
+.office-seat-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding: 4px 4px 3px;
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  text-align: center;
+  transition: background-color 150ms;
+}
+.office-seat-btn:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.office-scene {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 116px;
+  margin: 0 auto;
+}
+.office-figure {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.office-seat[data-status='idle'] .office-scene {
+  opacity: 0.6;
+}
+.office-seat[data-dim='true'] {
+  opacity: 0.25;
+}
+.office-seat.is-away .office-scene,
+.office-seat.is-vacant .office-scene {
+  opacity: 0.55;
+}
+.office-seat.is-away,
+.office-seat.is-vacant,
+.office-seat-wide {
+  padding: 4px 4px 3px;
+}
+.office-seat.is-vacant {
+  padding: 0;
+}
+.office-seat.is-vacant .office-seat-btn {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--room) 40%, rgba(255, 255, 255, 0.16));
+}
+
+/* A soft light under the busy desks: the monitor's glow. */
+.office-glow {
+  position: absolute;
+  inset: 12% 8% 4%;
+  z-index: 0;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--glow, transparent) 26%, transparent), transparent);
+  opacity: 0;
+}
+.office-seat[data-status='working'] .office-glow {
+  --glow: var(--color-active);
+  opacity: 1;
+}
+.office-seat[data-status='blocked'] .office-glow {
+  --glow: var(--color-unranked);
+  opacity: 1;
+}
+.office-seat[data-status='error'] .office-glow {
+  --glow: var(--color-attention);
+  opacity: 0.8;
+}
+.office-seat[data-status='done'] .office-glow {
+  --glow: var(--color-ready);
+  opacity: 0.8;
+}
+
+/* name plate */
+.office-plate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+  min-height: 34px;
+  margin-top: 1px;
+  padding: 2px 7px 3px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.34);
+}
+.office-plate-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.3;
+  color: var(--color-fg);
+}
+.office-plate-text,
+.office-plate-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.office-plate-sub {
+  display: -webkit-box;
+  max-width: 100%;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--color-fg-3);
+}
+.office-plate-paused .office-plate-name {
+  color: var(--color-fg-3);
+}
+.office-plate-paused .office-plate-sub {
+  font-weight: 600;
+  color: var(--color-fg-2);
+}
+.office-plate-ceo {
+  border-color: rgba(227, 197, 143, 0.28);
+  background: rgba(227, 197, 143, 0.07);
+}
+.office-plate-ceo .office-plate-name {
+  color: #ecd5a8;
+}
+.office-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+.office-head-star {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  color: #e3c58f;
+  fill: currentColor;
+}
+
+/* thought bubble on hover / keyboard focus */
+.office-caption {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% - 10px);
+  z-index: 20;
+  width: max-content;
+  max-width: 210px;
+  padding: 5px 9px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 10px;
+  background: var(--color-hover);
+  box-shadow: 0 12px 28px -14px rgba(0, 0, 0, 0.95);
+  font-size: 11.5px;
+  font-weight: 450;
+  line-height: 1.38;
+  color: var(--color-fg-2);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  transform: translate(-50%, 4px);
+  transition: opacity 130ms, transform 130ms;
+  pointer-events: none;
+}
+.office-caption::after {
+  content: '';
+  position: absolute;
+  left: calc(50% - 4px);
+  bottom: -9px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 999px;
+  background: var(--color-hover);
+}
+.office-seat-btn:hover .office-caption,
+.office-seat-btn:focus-visible .office-caption {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* status bubbles */
+.office-bubble {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  box-shadow: 0 3px 10px -2px rgba(0, 0, 0, 0.7);
+}
+.office-bubble-done {
+  top: 2%;
+  right: 14%;
+  width: 19px;
+  height: 19px;
+  background: var(--color-ready);
+  color: #03131d;
+}
+.office-bubble-paused {
+  top: 2%;
+  right: 16%;
+  width: 17px;
+  height: 17px;
+  background: #8090a6;
+  color: #0c0f14;
+}
+.office-bubble-blocked {
+  top: -4px;
+  right: 2px;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #3a2a05;
+  background: var(--color-unranked);
+  color: #2a1d00;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  animation: office-bounce 1.1s ease-in-out infinite;
+}
+.office-bubble-blocked::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  bottom: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  background: var(--color-unranked);
+  transform: rotate(45deg);
+  z-index: -1;
+}
+.office-bubble-blocked:hover {
+  background: #fcd34d;
+}
+
+/* ------------------------------------------------------------------ poses (Figure.tsx) */
+
+.office-hand-l,
+.office-hand-r,
+.office-code,
+.office-flag,
+.office-steam {
+  transform-box: fill-box;
+}
+.pose-working .office-hand-l {
+  transform-origin: center;
+  animation: office-type 0.34s ease-in-out infinite alternate;
+}
+.pose-working .office-hand-r {
+  transform-origin: center;
+  animation: office-type 0.34s ease-in-out 0.17s infinite alternate;
+}
+.pose-working .office-code {
+  transform-origin: left center;
+  animation: office-code 1.8s steps(6, end) infinite;
+}
+.pose-blocked .office-raised {
+  animation: office-wave 1.15s ease-in-out infinite;
+}
+.pose-done .office-lean {
+  transform: rotate(-3deg);
+  transform-origin: 48px 64px;
+}
+.office-flag {
+  transform-origin: left center;
+  animation: office-flag 1.5s ease-in-out infinite;
+}
+.office-steam {
+  transform-origin: center bottom;
+  opacity: 0;
+  animation: office-steam 2.6s ease-out infinite;
+}
+.office-steam-late {
+  animation-delay: 1.3s;
+}
+
+/* ------------------------------------------------------------------ boardroom table and breakroom sofa */
+
+.office-bench {
+  position: relative;
+  margin: 0 auto;
+  width: max-content;
+  max-width: 100%;
+}
+.office-bench-seats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.office-bench .office-seat {
+  flex: 0 0 140px;
+  width: 140px;
+}
+
+/* One long table across the members' laps. */
+.office-bench-table .office-scene::after {
+  content: '';
+  position: absolute;
+  left: -12px; /* past the scene, so the table runs on between the people */
+  right: -12px;
+  bottom: 0;
+  z-index: 2;
+  height: 30%;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(#5d4838, #46362a);
+  pointer-events: none;
+}
+.office-bench-table .office-seat:first-child .office-scene::after {
+  left: 2px;
+  border-radius: 9px 0 0 9px;
+}
+.office-bench-table .office-seat:last-child .office-scene::after {
+  right: 2px;
+  border-radius: 0 9px 9px 0;
+}
+
+/* The sofa: a back behind the people and a cushion over their laps. */
+.office-bench-sofa .office-scene::before,
+.office-bench-sofa .office-scene::after {
+  content: '';
+  position: absolute;
+  left: -12px;
+  right: -12px;
+  pointer-events: none;
+}
+.office-bench-sofa .office-scene::before {
+  top: 30%;
+  bottom: 0;
+  z-index: 0;
+  background: #39465c;
+}
+.office-bench-sofa .office-scene::after {
+  bottom: 0;
+  z-index: 2;
+  height: 30%;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  background: #2e394b;
+}
+.office-bench-sofa .office-seat:first-child .office-scene::before {
+  left: 2px;
+  border-top-left-radius: 14px;
+}
+.office-bench-sofa .office-seat:first-child .office-scene::after {
+  left: 2px;
+  border-bottom-left-radius: 8px;
+}
+.office-bench-sofa .office-seat:last-child .office-scene::before {
+  right: 2px;
+  border-top-right-radius: 14px;
+}
+.office-bench-sofa .office-seat:last-child .office-scene::after {
+  right: 2px;
+  border-bottom-right-radius: 8px;
+}
+.office-spot {
+  padding: 4px 4px 3px;
+}
+.office-spot .office-plate {
+  visibility: hidden;
+}
+
+.office-breakroom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 12px;
+}
+.office-breakroom-sofa {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.office-prop {
+  flex: none;
+  width: 44px;
+  height: auto;
+  margin-bottom: 40px;
+}
+.office-prop-small {
+  width: 28px;
+  margin-bottom: 0;
+}
+
+/* ------------------------------------------------------------------ lobby */
+
+.office-lobby {
+  flex: 1 1 100%;
+  border-color: #23272e;
+  background-color: #0f1115;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.018) 25%, transparent 25% 75%, rgba(255, 255, 255, 0.018) 75%),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.018) 25%, transparent 25% 75%, rgba(255, 255, 255, 0.018) 75%);
+  background-size: 36px 36px;
+  background-position: 0 0, 18px 18px;
+}
+.office-lobby-floor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  padding: 6px 12px 14px;
+}
+.office-reception {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.office-reception-desk {
+  padding: 5px 12px;
+  border: 1px solid rgba(227, 197, 143, 0.22);
+  border-radius: 14px 14px 4px 4px;
+  background: #3d3128;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #d9c39a;
+}
+.office-visitors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.office-visitor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 300px;
+  padding: 4px 10px 4px 4px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.office-visitor-figure {
+  flex: none;
+  width: 28px;
+  height: auto;
+}
+.office-visitor-label,
+.office-visitor-state,
+.office-visitor-activity {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.office-visitor-label {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--color-fg);
+}
+.office-visitor-state {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--color-fg-3);
+}
+.office-visitor-activity {
+  font-size: 11px;
+  color: var(--color-fg-2);
+}
+
+/* ------------------------------------------------------------------ legend and ticker */
+
+.office-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  font-size: 11.5px;
+  color: var(--color-fg-3);
+}
+.office-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.office-legend-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+}
+.office-legend-mark.is-blocked {
+  background: var(--color-unranked);
+  color: #2a1d00;
+}
+.office-legend-mark.is-done {
+  background: var(--color-ready);
+  color: #03131d;
+}
+.office-legend-mark.is-paused {
+  background: #8090a6;
+  color: #0c0f14;
+}
+.office-legend-vacant {
+  display: inline-block;
+  width: 16px;
+  height: 11px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.3);
+  border-radius: 3px;
+}
+
+.office-ticker-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+  padding: 0 20px;
+  border-top: 1px solid var(--color-line);
+  background: rgba(14, 16, 19, 0.9);
+}
+.office-ticker-label {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-fg-2);
+}
+.office-ticker {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 20px, #000 calc(100% - 28px), transparent);
+}
+.office-ticker:focus-visible {
+  outline-offset: -2px;
+}
+.office-ticker-track {
+  display: flex;
+  width: max-content;
+  animation: office-ticker var(--ticker-duration, 45s) linear infinite;
+}
+.office-ticker:hover .office-ticker-track,
+.office-ticker:focus-within .office-ticker-track {
+  animation-play-state: paused;
+}
+.office-ticker-copy {
+  display: flex;
+  flex: none;
+  gap: 32px;
+  padding-right: 32px;
+}
+.office-ticker-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--color-fg-2);
+}
+.office-ticker-item time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-fg-3);
+}
+
+/* ------------------------------------------------------------------ org chart */
+
+.office-org ul {
+  margin-left: 14px;
+  padding-left: 14px;
+  border-left: 1px solid var(--color-line-strong);
+}
+.office-org li {
+  position: relative;
+}
+.office-org ul > li::before {
+  content: '';
+  position: absolute;
+  top: 17px;
+  left: -14px;
+  width: 12px;
+  border-top: 1px solid var(--color-line-strong);
+}
+
+/* ------------------------------------------------------------------ motion */
+
+@keyframes office-type {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-1.8px);
+  }
+}
+@keyframes office-code {
+  from {
+    transform: scaleX(0.12);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes office-wave {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(9deg);
+  }
+}
+@keyframes office-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-5px);
+  }
+}
+@keyframes office-flag {
+  0%,
+  100% {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(0.8);
+  }
+}
+@keyframes office-steam {
+  0% {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  35% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes office-ticker {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* Reduced motion: everything in the office stands still, and the news line scrolls by hand instead. */
+@media (prefers-reduced-motion: reduce) {
+  .office *,
+  .office *::before,
+  .office *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .office .office-steam {
+    opacity: 0.6;
+  }
+  .office .office-ticker {
+    overflow-x: auto;
+  }
+  .office .office-ticker-copy[aria-hidden='true'] {
+    display: none;
+  }
+}

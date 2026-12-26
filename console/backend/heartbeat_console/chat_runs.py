@@ -555,6 +555,11 @@ class RunHub:
             run = self._runs.get(run_id)
             return describe(run.state) if run else None
 
+    def any_active(self) -> bool:
+        """True while any chat turn runs: the Office view shows the Chief of Staff at work."""
+        with self._lock:
+            return any(run.state.active for run in self._runs.values())
+
     def active_run_for(self, session_id: str) -> str | None:
         """The chat's active run, else ``None``."""
         with self._lock:

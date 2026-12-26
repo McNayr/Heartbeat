@@ -310,6 +310,89 @@ up to 6 s for the prompt to go. Every body is `{ok, terminal, choice, key, state
 the script. Verified live 2026-11-13 on a throwaway Hermes session: Deny from the Agents view (pressed 4, the command
 did not run), then the orchestrator approved the next prompt once (pressed 1, the command ran).
 
+## GET /api/office
+
+The company behind the Office view (added 2026-12-26, McNayr Industries part 3): its rooms, its staff and what
+each person is doing. Read-only. It joins four things the backend only reads:
+- the roster, `company/org.json` in the Heartbeat workspace (`HEARTBEAT_CONSOLE_COMPANY_DIR` overrides the folder),
+  written only by `scripts/company.py`;
+- the company ledger, `company/ledger.jsonl` (hires, firings, pauses, reviews), appended only by `company.py`;
+- dispatch job folders (`~/.hermes/cache/dispatch/*/meta.json`) whose `employee` names a staff member, written by
+  `scripts/dispatch.py start <runtime> --as <slug> ...`;
+- the live agents snapshot (`/api/agents`): a job's hc terminal is the herdr row whose `name` is the job name.
+
+Body (fixture: `frontend/src/fixtures/office.json`):
+
+```
+{ configured, generated_at, setup_hint?, company: {name, ceo, motto} | null, rules: {judge_after, done_hours},
+  rooms:     [{id, name, kind: "office"|"boardroom"|"department"|"breakroom", description, head, head_seat,
+               projects: [slug], serves_all}],
+  staff:     [{slug, name, title, tier: "board"|"management"|"middle"|"employee", room, seat, reports_to_seat,
+               reports_to, manager_label, agent_kind: "catalog"|"profile", agent_file, model, hired_at,
+               status: "working"|"blocked"|"done"|"error"|"idle"|"paused", activity, job, approval, scorecard}],
+  vacancies: [{seat, title, tier, room, reports_to_seat, candidates: [agent file]}],
+  alumni:    [{slug, name, title, seat, agent_file, left_at, reason, rehired_at}],
+  visitors:  [{id, source, label, state, activity, blocked_kind, terminal}],
+  events:    [{at, text, slug}] }
+```
+
+- `head` and `reports_to` are staff slugs, or `null` when the seat is vacant (`reports_to_seat: null` means the
+  person reports to the CEO; board members advise the CEO). `manager_label` is display text: `"CEO"`,
+  `"Owen Mercer, Software Lead"` or `"Software Lead (vacant)"`.
+- `job` is the person's newest open job: `{name, runtime, mode, project, lane, task, started_at, finished_at, state,
+  agent_id, terminal}`. `task` is the first line of the task, 200 characters at most. `state` is `working`, `blocked`,
+  `done` (finished with exit code 0), `error` (another exit code, or the terminal vanished) or `idle`. A job stays
+  open until it is closed, reviewed, or finished more than `rules.done_hours` ago. `agent_id` and `terminal` name
+  its live herdr row, when there is one.
+- `status`: `paused` while the CEO has them paused; otherwise the open job's state, with `done` meaning finished
+  and waiting for his review; otherwise `idle`. The Chief of Staff (`agent_kind: "profile"`) is the orchestrator
+  profile itself, so her status is `working` while an orchestrator chat run is going.
+- `approval` (blocked jobs only) is `{terminal, kind, description, command}`. Answer it with
+  `POST /api/agents/{terminal}/approval`, the same as the Agents view.
+- `scorecard` (D6) is `{jobs_started, jobs_finished, judge_after, reviewed, accepted_first_pass, first_pass_rate,
+  rework, blocked, blocked_rate, median_cycle_minutes, tokens_per_accepted, overrides}`. A rate is `null` until there
+  is something to divide. `tokens_per_accepted` stays `null` because per-job tokens are not measured yet. The
+  scorecard informs the CEO, and nothing acts on it (D4); he judges after `judge_after` finished jobs.
+- `visitors` are live herdr agent terminals (role `agent`, not finished) that no staff job explains, such as the
+  operator's own Hermes panes. Claude Code, Codex and Hermes sessions outside Herdr stay on the Agents view.
+- `events` are the newest 20, newest first: ledger events (fired, hired, paused, resumed, reviewed) and staff jobs
+  starting and finishing, as plain sentences ("Kai Nakamura started a job on console").
+- `alumni[].rehired_at` is set when a former employee was hired again.
+- No `org.json`: `configured: false`, empty lists and `setup_hint` saying how to start a company
+  (`company.py init --name "..."` copies `docs/reference/company/org.example.json`: the 30 seats and names, no
+  projects).
+
+## POST /api/office/staff/{slug}/fire, /pause, /resume
+
+The Office view's Fire, Pause and Resume buttons (added 2026-12-26). Only the CEO fires (D4). The backend changes
+nothing itself: it runs `scripts/company.py fire <slug> --reason <text> [--stop-live] --json`,
+`company.py pause <slug> [--note <text>] --json` or `company.py resume <slug> --json`, in a worker thread with a
+30 s timeout, the way approvals run `approve.py`.
+
+Requests: fire `{"reason": string (1 to 500 characters), "stop_live"?: boolean}`; pause `{"note"?: string}`;
+resume `{}`. Every body is `{ok, slug, action, message, error, reason}`:
+- **200** done; `message` says what happened, for example how many jobs were left to finish.
+- **400** `reason: usage`: a slug outside `[a-z0-9-]{1,48}`, or an empty or too-long reason; nothing runs.
+- **404** `reason: unknown`: no staff member has that slug.
+- **409** `reason: conflict`: already paused, not paused, or already gone.
+- **502** `reason: script_error`; **504** `reason: timeout`.
+- Any other action word is **404** `reason: unknown`, and nothing runs.
+
+Firing follows the plan's protocol: pause; close the person's live jobs through `dispatch.py close` when
+`stop_live` is set, otherwise let them finish (their reports stay in the job folders); move the persona file to
+`company/alumni/`; leave the seat vacant with candidates from the bench; record the reason in the ledger. Nothing is
+deleted, so the person can be hired again.
+
+## POST /api/office/jobs/{name}/review
+
+The CEO's verdict on a finished staff job, which feeds the scorecard (added 2026-12-26). It runs
+`scripts/company.py review <name> <verdict> [--note <text>] --json` the same way as the staff actions. Request:
+`{"verdict": "accept" | "rework" | "override", "note"?: string}`. `accept` means the result is good, `rework` sends it
+back, and `override` records that he overruled the employee. The body is the same `{ok, slug, action: "review",
+message, error, reason}`, where `slug` is the employee whose job it was. Statuses: **200**; **400** `usage` (a bad
+job name or verdict); **404** `unknown` (no such job, or not a staff job); **409** `conflict` (the job already has
+that verdict); **502** and **504** as above. A reviewed job is no longer open, so the person goes back to `idle`.
+
 ## GET /api/usage?days=N
 Tokens, estimated cost and rate limits over the last `N` **local calendar days** (default 7, clamped to 1–90; a
 non-integer is a 422). Read-only over `~/.hermes/state.db` (`session_model_usage` ⋈ `sessions`), the Claude Code
