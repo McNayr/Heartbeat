@@ -37,6 +37,8 @@ Related skills:
 - **A restart levels the player up.** A prestige reset keeps something he can see and opens something new, such as a chapter or a perk path, so it never reads as starting over.
 - **Depth without typed code.** Player-made builds come from combining what they unlocked, such as perks or rule cards snapped together, never from writing code.
 - **Opt-in, never in the way.** Abilities, bonus rewards, ads and story text are all opt-in, and none stops play.
+- **Respect the player's time.** Play fits whatever time a day gives, long or short, and nothing needs the player constantly: time away pays, and a run that can go no further says so, with what a reset pays then, instead of leaving him trying.
+- **Built for the long term.** He wants a game played for months: always a next goal, upgrade paths in every system, the prestige currency spent on more than power (some cosmetics only it unlocks), and a further prestige layer once the first runs thin. Stage these like any big idea.
 - **IP: borrow mechanics, never names.**
   - A work named for tone sets the tone only: take no names, characters, terms or plot from it.
   - Also check the game's own terms against the games whose mechanics it borrows. A lore word that matches another game's page name breaks the same rule.
@@ -69,3 +71,9 @@ Related skills:
   - Amend the larger task's plan to build on it.
   - When he names a control to copy ("like the bots"), reuse that control's states, labels and code, so the two screens stay one pattern.
 - A reward sized from one income source strands when a retune moves earnings elsewhere. Size it from the header's passive income (`game-economy-balancing`, step 6).
+- Say what an idea builds on from the shipped build's code, not the design's release table. A system the table places in an earlier release (rule cards, an archive page) may not be built yet, and a note that leans on it promises what isn't there.
+- A display that grows with an upgrade (one lane row per level) can outgrow the phone's view late in a run and bury the page's controls under it. Test such a display at its late-game size against the view's height. A growing display goes below a page's controls, never above them.
+- Never make a large display that only shows something into a Button. On a phone, a swipe that starts on a Button can read as a tap, even when an emulated-touch test says the swipe scrolls. Make it a plain Control that passes touches on to the page.
+- Feedback effects (pulses, rings, shakes) must cover automated actions too, such as auto-strike's or a bot's breaks. If they filter out auto events, the game goes quiet exactly when the player automates, and he reports that the effect never happens. When he asks for feedback on an action, first check the existing effect's event filters (an `if e.auto: continue`) and its strength, before you design a new one.
+- When he reports a screen that looks broken, read his save and a screenshot before changing code. A display that grew with his progress looks like a bug and needs a layout fix, not a revert. Offer the layout choices in one single-select question.
+- A design amendment written mid-build goes stale wherever a task in flight moves a number. Before naming a value, diff each in-flight task branch against the base (`git diff <base> task-<id> -- <sim dir>`) and read the pending drafts; write a number they move as its rule and constant name, so the landing does not falsify the design.

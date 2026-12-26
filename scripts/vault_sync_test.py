@@ -83,6 +83,23 @@ class VaultSyncTest(unittest.TestCase):
         self.assertEqual(runner.errors, [])
         return runner
 
+    def test_project_suffixes_extend_one_project_only(self):
+        env = self.env
+        env.settings["project_suffixes"] = {"alpha": [".PNG", ".base"]}
+        env.write_config()
+        put(env.repo("pic.png"), "png bytes\n")
+        put(env.repo("views/Sources.base"), "filters: {}\n")
+        put(env.repo("note.md"), "n\n")
+        put(env.repo("pic.png", project="Heartbeat"), "png\n")
+        self.assertEqual(env.run().errors, [])
+        self.assertTrue(env.vlt("pic.png").is_file())
+        self.assertTrue(env.vlt("views/Sources.base").is_file())
+        self.assertTrue(env.vlt("note.md").is_file())
+        self.assertFalse(env.vlt("pic.png", project="Heartbeat").exists())
+        put(env.vlt("views/Sources.base"), "filters: {and: []}\n", age=5)
+        self.assertEqual(env.run().errors, [])
+        self.assertEqual(env.repo("views/Sources.base").read_text(encoding="utf-8"), "filters: {and: []}\n")
+
     def test_initial_copy_filters_and_idempotence(self):
         env = self.env
         put(env.repo("a.md"), "a\n")

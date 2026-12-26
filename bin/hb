@@ -5,29 +5,56 @@
 #   hb resume <project>     your agent opens resuming that project
 #   hb console              start the Heartbeat Console if needed and open it in the browser
 #   hb doctor               check every part of the setup (read-only)
+#   hb update               get the latest Heartbeat now (hb also checks by itself, every 12 hours)
 set -euo pipefail
 KIT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 HB="${HEARTBEAT_HOME:-$KIT}"
 agent="${HEARTBEAT_AGENT:-}"
 prompt="Open Heartbeat"
+
+open_url() {
+  if [ "$(uname -s)" = Darwin ]; then
+    open "$1"
+  elif grep -qi microsoft /proc/version 2>/dev/null; then # Windows, inside WSL
+    if command -v wslview >/dev/null 2>&1; then wslview "$1"
+    elif command -v explorer.exe >/dev/null 2>&1; then explorer.exe "$1" || true # exits 1 even when it worked
+    else echo "Open $1 in your Windows browser."; fi
+  elif command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$1" >/dev/null 2>&1 &
+  else
+    echo "Open $1 in your browser."
+  fi
+}
+
 case "${1:-}" in
-  -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+  -h | --help) sed -n '2,8p' "$0"; exit 0 ;;
   doctor) shift; exec "$HB/scripts/doctor.sh" "$@" ;;
+  update) shift; exec "$HB/scripts/update_check.sh" "$@" ;;
   console)
     "$HB/scripts/console_up.sh"
-    url="http://127.0.0.1:${HEARTBEAT_CONSOLE_PORT:-8787}"
-    if [ "$(uname -s)" = Darwin ]; then open "$url"
-    elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 &
-    else echo "Open $url in your browser."; fi
+    open_url "http://127.0.0.1:${HEARTBEAT_CONSOLE_PORT:-8787}"
     exit 0 ;;
-  resume)
-    [ -n "${2:-}" ] || { echo "usage: hb resume <project> [codex|claude|hermes]" >&2; exit 2; }
-    prompt="resume $2"; shift 2 ;;
-  codex|claude|hermes) ;;
-  "") ;;
+  resume) [ -n "${2:-}" ] || { echo "usage: hb resume <project> [codex|claude|hermes]" >&2; exit 2; } ;;
+  codex | claude | hermes | "") ;;
   *) echo "hb: unknown command '$1' (see hb --help)" >&2; exit 2 ;;
 esac
-case "${1:-}" in codex|claude|hermes) agent="$1" ;; esac
+
+# Updates first (scripts/update_check.sh: a real check at most every 12 hours,
+# HEARTBEAT_AUTO_UPDATE=off turns it off). When it brought a new version, hb
+# starts again from it; the agent's preflight then only repeats the result.
+if [ -z "${HEARTBEAT_UPDATE_DONE:-}" ] && [ -x "$HB/scripts/update_check.sh" ]; then
+  before="$(git -C "$HB" rev-parse -q --verify HEAD 2>/dev/null || true)"
+  "$HB/scripts/update_check.sh" --startup || true
+  HEARTBEAT_UPDATE_DONE="$(date +%s)"
+  export HEARTBEAT_UPDATE_DONE
+  after="$(git -C "$HB" rev-parse -q --verify HEAD 2>/dev/null || true)"
+  if [ -n "$before" ] && [ "$before" != "$after" ] && [ -x "$HB/bin/hb" ]; then
+    exec "$HB/bin/hb" "$@"
+  fi
+fi
+
+if [ "${1:-}" = resume ]; then prompt="resume $2"; shift 2; fi
+case "${1:-}" in codex | claude | hermes) agent="$1" ;; esac
 if [ -z "$agent" ]; then
   for a in codex claude hermes; do
     if command -v "$a" >/dev/null 2>&1; then agent="$a"; break; fi
@@ -38,5 +65,5 @@ case "$agent" in
   codex) exec codex "$prompt" ;;
   claude) exec claude "$prompt" ;;
   hermes) exec hermes chat --skills heartbeat -q "$prompt" ;;
-  *) echo "hb: no agent found: install Codex, Claude Code or Hermes (SETUP.md)" >&2; exit 1 ;;
+  *) echo "hb: no agent found: install Codex, Claude Code or Hermes (README: Get started)" >&2; exit 1 ;;
 esac

@@ -23,7 +23,8 @@ reply; do not just acknowledge.
 
 Reply in this shape and nothing more: `Heartbeat is open; preflight <result>;
 Console <up|started> at http://127.0.0.1:8787.` (report a `Console:` warning or
-"not set up" line as it is), one line for the mode, the projects as numbered
+"not set up" line as it is, and an `Updates:` line too, unless it only says
+"up to date"), one line for the mode, the projects as numbered
 candidates (name, state, next move), and the one you recommend. Make no other
 call until the user picks. With no projects yet, offer to register the first
 one (`PROJECTS.md`).

@@ -70,6 +70,14 @@ Reference implementation + fixtures live there; reuse them instead of re-derivin
   (session id from `$HERMES_SESSION_ID`). Print about 150 characters around each hit, never whole rows,
   because tool output can hold personal data. The full output of a finished `terminal(background=true)`
   command is still available from `process_manage` action `log`.
+- A past `delegate_task` call's full text, to reuse its goal and context as the next dispatch's template or to
+  check what a child was told: the live log `~/.hermes/cache/delegation/live/<id>/task-0.log` cuts the
+  context short (`…(+N chars)`), and neither that folder's `manifest.json` nor `state.db`'s
+  `async_delegations.task_json` holds the context (goal only). Read the dispatching assistant row's
+  `tool_calls` instead: `select id, tool_calls from messages where tool_calls like '%delegate_task%' and
+  tool_calls like '%<a phrase from its goal or a path it named>%' order by id limit 1`, `json.loads` it, and
+  parse each call's `function.arguments`, itself a JSON string, whose `tasks[i]` holds `goal` and `context`.
+  Print only those fields.
 - Turn latency: within a turn (one `user` row to the next) a gap ending in an `assistant` row is model time
   and one ending in a `tool` row is tool time; join agent.log calls by time window for tokens, latency and
   cache %. Calls under the session id outside every turn window are background work such as review forks

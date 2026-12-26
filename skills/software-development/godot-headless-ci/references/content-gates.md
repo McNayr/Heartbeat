@@ -24,6 +24,7 @@ Read this when a Godot project gates its shipped text (an IP rule's banned names
 
   A sidecar is never an asset itself.
 - Store text kept outside `res://` (`<repo>/store/`): read every file except hidden files and images (`png jpg jpeg webp gif`). Release notes then count in any format.
+- A whole-suite run on a scratch copy must carry what the gates read outside `res://` (`store/`, the licence record under `docs/`). A copy of `game/` and `tools/` alone fails them, and no line says a file is missing: the record reads as empty (`docs/assets/LICENSES.md: no table`, `Expected [PACKED_STRING_ARRAY([])] to contain value`, `store/name.txt holds one line`), so it looks like a real gap. Copy every top-level entry but `.git`, or `git archive` the whole commit. One such copy gave 6 false failures in a 1,718-test suite (4 asset-record tests, 1 banned-terms file list, 1 export-presets test); the same files passed in the worktree.
 - Every file a scan reads must be UTF-8 text with no NUL byte; a leading BOM is allowed. Anything else fails the test, naming the file.
   - A `.docx` or `.pdf` draft hides its text in a binary container, and UTF-16 puts a NUL between letters.
   - Godot's `Unicode parsing error` lines fail nothing (SKILL.md, Pitfalls), so check validity explicitly.

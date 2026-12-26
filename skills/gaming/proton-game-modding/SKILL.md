@@ -203,6 +203,10 @@ is the user-facing runbook.
 - `scripts/steam-app-config.py`: with Steam closed, set one game's launch
   options or force its Proton (`show`, `launch-options`, `compat-tool`;
   backup, one-value edit, re-parse; `--self-test`). Dry run by default.
+- `scripts/nexus-changelog.py`: changelogs of the Nexus files newer than
+  the installed version (public v2 GraphQL, no key), read-only.
+- `scripts/vortex-conflicts.py`: files two staged mods both provide, which
+  copy is deployed, and mods that deploy nothing, read-only.
 - `scripts/red4ext-hash-check.py`: after a Cyberpunk patch, which RED4ext
   plugins still ask for address hashes the game no longer has (a hint,
   read-only).

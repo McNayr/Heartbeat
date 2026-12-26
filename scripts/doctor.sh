@@ -16,12 +16,30 @@ quiet() { "$@" >/dev/null 2>&1; }
 
 printf 'Heartbeat doctor: %s\n\n' "$KIT"
 
+# This computer
+case "$(uname -s)" in
+  Darwin) line ok system "macOS $(sw_vers -productVersion 2>/dev/null)" ;;
+  Linux)
+    name="$( (. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-Linux}") || printf 'Linux')"
+    case "$(uname -r)" in
+      *[Mm]icrosoft-standard* | *WSL2*)
+        line ok system "Windows (WSL 2): $name"
+        case "$KIT" in
+          /mnt/*) line todo windows-files "the kit is on the Windows drive: move it into your Linux home, e.g. ~/Projects/Heartbeat (much faster, and file permissions work there)" ;;
+        esac ;;
+      *[Mm]icrosoft*) line todo system "Windows (WSL 1): Heartbeat needs WSL 2; in PowerShell: wsl --set-version <distro> 2" ;;
+      *) line ok system "$name" ;;
+    esac ;;
+  MINGW* | MSYS* | CYGWIN*) line fail system "Windows without WSL: Heartbeat runs inside WSL's Ubuntu (README: Get started)" ;;
+  *) line ok system "$(uname -s)" ;;
+esac
+
 # The kit itself
 missing=""
 for t in bash git python3 rg curl; do have "$t" || missing="$missing $t"; done
 if [ -n "$missing" ]; then line fail tools "missing:$missing (SETUP.md step 1)"; else line ok tools "bash, git, python3, rg, curl"; fi
 if have python3 && ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
-  line fail python "$(python3 --version 2>&1) is too old: 3.11 or newer (macOS: Homebrew's python3 first in PATH)"
+  line fail python "$(python3 --version 2>&1) is too old: 3.11 or newer (macOS: Homebrew's python3 first in PATH; Ubuntu: 24.04 or newer)"
 fi
 if [ -z "${HEARTBEAT_HOME:-}" ]; then
   line todo HEARTBEAT_HOME "not set: add export HEARTBEAT_HOME=\"$KIT\" to ~/.zshrc or ~/.bashrc (SETUP.md step 2)"
@@ -36,6 +54,27 @@ case ":$PATH:" in
   *) line todo PATH "add export PATH=\"\$HOME/.local/bin:\$PATH\" to ~/.zshrc or ~/.bashrc" ;;
 esac
 if have hb; then line ok hb "$(command -v hb)"; else line todo hb "ln -sf \"$KIT/bin/hb\" ~/.local/bin/hb (SETUP.md step 3)"; fi
+# Updates (scripts/update_check.sh; read-only here: the last result, no download)
+if [ -x "$KIT/scripts/update_check.sh" ]; then
+  if ! git -C "$KIT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    line todo updates "this copy is not a git clone, so it cannot update itself (README: Updates)"
+  else
+    case "${HEARTBEAT_AUTO_UPDATE:-on}" in
+      on | ON | On | 1 | yes | true | auto) pol="automatic at startup" ;;
+      off | OFF | Off | 0 | no | false | never) pol="startup check off" ;;
+      *) pol="startup only reports" ;;
+    esac
+    st="${XDG_STATE_HOME:-$HOME/.local/state}/heartbeat-kit/update-check"
+    last=""
+    if [ "$(sed -n 's/^kit=//p' "$st" 2>/dev/null)" = "$(cd "$KIT" && pwd -P)" ]; then
+      last="$(sed -n 's/^result=//p' "$st" 2>/dev/null | cut -c1-110)"
+    fi
+    case "$last" in
+      *"could not"* | *"same lines"* | *"in the way"* | *"unsaved edits"* | WARN*) line todo updates "$pol; last check: $last" ;;
+      *) line ok updates "$pol; ${last:+last check: $last; }hb update checks now" ;;
+    esac
+  fi
+fi
 n="$(grep -Eo '\./projects/[A-Za-z0-9._-]+\.md' "$KIT/PROJECTS.md" 2>/dev/null | sort -u | wc -l | tr -d ' ')"
 if [ "$n" -gt 0 ]; then line ok projects "$n registered"; else line todo projects "none yet: PROJECTS.md shows how to add one"; fi
 
@@ -82,6 +121,9 @@ fi
 url="http://127.0.0.1:${HEARTBEAT_CONSOLE_PORT:-8787}"
 if [ ! -f "$KIT/console/frontend/dist/index.html" ]; then
   line skip console "not built (optional: SETUP.md step 6)"
+elif [ -n "$(find "$KIT/console/frontend/src" "$KIT/console/frontend/index.html" "$KIT/console/frontend/package.json" \
+  "$KIT/console/frontend/package-lock.json" -type f -newer "$KIT/console/frontend/dist/index.html" 2>/dev/null | head -n 1)" ]; then
+  line todo console "built, but older than its code (an update changed it): (cd console/frontend && npm ci && npm run build), then scripts/console_up.sh --restart"
 elif answers "$url/api/health"; then
   line ok console "up at $url"
 else

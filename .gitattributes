@@ -1,0 +1,3 @@
+# Unix line endings for every text file, even in a clone made by Git for
+# Windows: bash cannot run a script saved with Windows (CRLF) line endings.
+* text=auto eol=lf

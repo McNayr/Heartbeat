@@ -28,6 +28,7 @@ Part of `game-economy-balancing`. Use when building a game's store model, its sh
 
 - No offer in the first session.
   - The first session is the first launch, until the app closes.
+  - On a phone the process can live in the background for days, so that rule alone can hold offers, and any reward gated on them, back for many sittings. End it also at a long break, judged on the time away the resume's catch-up pays, and pin both edges through the resume path. A load ends it at any length, so below the break a background stay and a kill-and-relaunch still differ. Seen: a design amended to a 30-minute break after its playtester called the offer-gated chips "such a rarity" (`task-22.9a-review.md`, check 3).
   - A launch that loads a save, or imports one from an export code, is past it: the player has played before.
   - A prestige does not restart it.
   - The shop entry is a place, not an offer, so it can show from the start.

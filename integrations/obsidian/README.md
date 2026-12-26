@@ -11,11 +11,15 @@ backup), and edits made in Obsidian come back to the repos.
   Heartbeat and every `- Home:` line in [`PROJECTS.md`](../../PROJECTS.md). A
   project added to the registry joins on the next pass; one removed stops
   syncing, and its vault copy stays.
-- Only `*.md`. Skipped: dot-folders (`.git`, `.venv`, `.obsidian`), the folder
-  names in `skip_dir_names` (`node_modules`, `__pycache__`, build trees),
-  nested git checkouts, symlinks, and files over 5 MB (the Sync Standard
-  limit). Anything else made in the vault (canvases, images, PDFs, notes
-  outside a project folder) stays in the vault.
+- Only `*.md`, plus the extra suffixes a project gets in `project_suffixes`
+  (McNayr Knowledge: `.base` views, canvases, images and PDFs, so its
+  originals open in Obsidian). Skipped: dot-folders (`.git`, `.venv`,
+  `.obsidian`), the folder names in `skip_dir_names` (`node_modules`,
+  `__pycache__`, build trees), a project's `skip_paths` (McNayr Knowledge:
+  `50 Imports`, the paid vault copies, and `60 Projects`, the collected
+  copies), nested git checkouts, symlinks, and files over 5 MB (the Sync
+  Standard limit). Anything else made in the vault (notes outside a project
+  folder, and file types a project does not list) stays in the vault.
 - Nothing moves: every tool keeps using `~/Projects/...`, and git
   stays the history.
 

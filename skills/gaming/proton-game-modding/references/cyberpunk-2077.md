@@ -45,6 +45,78 @@ Codeware), then content mods.
   `CrashInfo.json` (next to `UserSettings.json`) adds the quest and
   position. ChoomLink writes `red4ext/logs/coopnet-crash.log` (stall
   start, game-thread stack) next to its `coopnet-<date>.log`.
+- The game "hangs" about a minute in, as the save loads, until it is
+  killed: look for a new folder in `pfx/.../AppData/Local/REDEngine/ReportQueue/`.
+  - The name is `Cyberpunk2077-<date>-<time>-<pid>-<tid>`. Under Wine the
+    RED4ext log's main thread id is pid + 4, and the tid is the `[tid]`
+    of the mod log line written in that same second: the plugin that was
+    running when the engine gave up.
+  - Its dump had no exception record and no usable stack (2026-12-20),
+    so take the culprit from the logs.
+  - The engine then sits on its crash handler, so the user sees a hang,
+    not a crash.
+- After a run of Vortex updates, diff the `(version:` lines of the last
+  good and the first bad RED4ext log, and read `vortex-log-timeline.py
+  --since` for the time between them.
+- For a suspect update, read `repos/<owner>/<repo>/compare/<old>...<new>`,
+  not only the release notes.
+  - ArchiveXL 1.29.2's notes named only garment and world-node fixes, but
+    the compare showed a new async localization load hook.
+  - With that hook, every save load ran a second translation merge
+    (`Initializing texts` twice in the ArchiveXL log) and crashed in it.
+    1.29.1 was fine.
+- Roll back through Vortex: the older archive usually stays in its
+  downloads (`vortex_list_downloads` with `search`).
+  - `vortex_install_download` of it replaced the newer version in place,
+    without a dialog (2026-12-20).
+  - Verify by hashing the deployed DLL against the zip's copy and checking
+    link count 2.
+
+## Checking updates before the user updates
+
+Asked "can I safely update everything": give a verdict per mod, with
+evidence, before he clicks (2026-12-26: 10 offers, 9 taken, 1 removed).
+
+1. Baseline, read-only: the sessions since the last change (versions,
+   `plugin(s) unloaded`, crash reports), and whether Steam has a game patch
+   pending (`appmanifest_1091500.acf`: `StateFlags` 4 and `TargetBuildID`
+   equal to `buildid` mean none). A pending patch changes the whole plan.
+2. `vortex_check_updates`, then `vortex_list_mods`. Only mods with a Nexus
+   id get offers (here every mod but the collection entry).
+3. `scripts/vortex-conflicts.py`. Vortex offers updates for an entry whose
+   files all lose to a duplicate of the same mod (a second RED4ext entry,
+   2026-12-26). Updating it changes nothing: remove it (his yes,
+   `confirm=true`), which also clears Vortex's "unresolved file conflicts"
+   and "redundant mods" notices.
+4. Changelogs: `scripts/nexus-changelog.py MODID:INSTALLED ...`. For
+   GitHub-hosted frameworks also read the releases, the compare and the
+   issues opened since the installed release; mod pages hold version
+   minimums ("needs AudioXL 0.12.1").
+5. Grep the RED4ext log for `is incompatible with the current patch`: that
+   plugin is skipped silently, and its update can be the fix. ARP 1.10.0
+   asked for runtime 3.0.88.46235 on 2.51 (the log's `File version`:
+   3.0.88.65183), so AMM had no ARP.
+6. For a past crash, read the compare's patch to the function the crash log
+   ended in, then the SDK semantics it relies on. ArchiveXL 1.29.3 changed
+   `token->IsFinished()` to `IsLoaded()`; in RED4ext.SDK `IsFinished()` is
+   `IsLoaded() || IsFailed()`, so 1.29.2 had read failed loads.
+7. Weigh what the installed version already breaks: Codeware 1.22.3's
+   DynamicEntitySystem deadlock (psiberx/cp2077-codeware#80, a freeze soon
+   after a save loads) argued for updating to a day-old 1.23.0.
+
+Then apply it:
+
+- Back up the saves: `backups/compatdata-1091500-saves-<stamp>.tar.gz`,
+  relative to `drive_c/users/steamuser`; compare entry counts.
+- Run `vortex_update_mods`. On a free account he clicks Mod Manager
+  Download, then Slow download, on each page Vortex opens.
+- Follow with `vortex-log-timeline.py --follow 280`, and list the staged
+  layout of each `fallback` install.
+- Verify DLL versions from `VS_VERSION_INFO`. Find the UTF-16 key first:
+  the bare 0xFEEF04BD signature also appears in psiberx's code. Rust-built
+  plugins carry no version block, so wait for the RED4ext log.
+- Vortex keeps old downloads for rollback, but not always the one that was
+  installed (ARP 1.10.0 was missing). Check before promising a rollback.
 
 ## Waiting for loader support after a patch
 

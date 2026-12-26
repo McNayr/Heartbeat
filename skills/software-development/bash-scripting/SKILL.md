@@ -76,15 +76,19 @@ and can run them twice, or concurrently, without harm.
   `find "$LOCK" -maxdepth 0 -mmin +2`, set `trap 'rmdir "$LOCK"' EXIT` only
   after acquiring, then re-check the condition. Cache once-per-boot results
   under `$XDG_RUNTIME_DIR` (cleared at boot), writing `<file>.tmp` then `mv`.
-- Liveness: a health endpoint, the unit state, or a pid file plus start time,
-  never `pgrep -f`, which also matches the agent's wrapper shell
+- Liveness: a health endpoint, the unit state, or a pid file plus start time.
+  For a run the agent started in the background with the terminal tool, ask
+  its process handle (`process_manage` poll) or read what the run leaves (its
+  output file's last line, the ref it moves). Never `pgrep -f` or
+  `ps ax | grep`, which also match the agent's wrapper shell
   (`local-system-resources`, "Find what actually runs"). A check that nothing
-  is left running, if it must use `pgrep -f`, brackets one letter of the
-  pattern (`pgrep -fa '[G]radleDaemon'`). The tool's `bash -c` wrapper carries
+  is left running, if it must match command lines, brackets one letter of the
+  pattern (`pgrep -fa '[G]radleDaemon'`, `ps ax | grep '[l]and\.sh'`). The tool's `bash -c` wrapper carries
   the pattern in its own command line, and the bracketed form no longer
   matches that line. Keep the bare word out of the rest of that command too:
   an `echo "GradleDaemon:"` label in the same call makes the wrapper match
-  again. Count only processes of the expected binary (`/proc/<pid>/comm`).
+  again. So does a path argument naming what you count, such as a
+  `git -C <dir>` beside a check for processes that read `<dir>`. Count only processes of the expected binary (`/proc/<pid>/comm`, or `pgrep -c -x <name>`): a `timeout`, `nice` or `env` wrapper carries its child's command line, so a command-line count reads each wrapped engine twice.
 - A long-running process a script starts runs as a transient user unit, not
   `&`/`nohup`: `local-system-resources` `references/background-services.md`.
   Where there is no systemd (macOS), branch on `uname -s` and run it as its
@@ -115,6 +119,17 @@ and can run them twice, or concurrently, without harm.
   `set`/`shopt` in it, and end each command substitution with `|| true`.
   `X="${X:-$(cmd | awk ...)}"` returns the substitution's status, so a
   failing `cmd` silently ends a `set -euo pipefail` caller.
+- `grep -c` exits 1 when it counts 0, though it prints `0`. So
+  `n=$(ps -eo comm --no-headers | grep -c -x godot)` ends a `set -euo pipefail`
+  caller exactly when nothing runs, with no message: write
+  `n=$(... | grep -c pat || true)`. Seen: a snapshot script sourced an
+  engine-count helper and died right after writing its marker file whenever
+  0 engines ran, so its import never ran (nebula-idle
+  `task-22.8c-evidence/`: `grep-c-repro-run1.txt` shows rc=1 and nothing
+  past the count; `snapshots-run1.txt` shows five snapshots with no import
+  log; `sets/play_sets-5389571-run1.out` shows their lines blank after the
+  colon; the fix and its note are in `scripts/engine_wait.sh` and
+  `scripts/make_snap.sh`).
 - A local override file that an env file sources must let the caller's
   environment win: write `X="${X:-value}"` there, and make the header state
   the real order. A plain `X=value` silently beats a one-off `X=other cmd`
@@ -164,6 +179,13 @@ and can run them twice, or concurrently, without harm.
   (the runner's own included), require its summary to show at least one test
   ran, and reject list separators in an argument meant to be one path. GUT
   9.7.1 exits 0 in all of these; Godot specifics are in `godot-headless-ci`.
+- A test case that checks only that nothing changed (HEAD, a file, a
+  process count) also passes when the command under test never ran: a
+  harness typo, a wrong path, or `env "$@" cmd`, which runs an option such as
+  `--startup` as the command and fails before `cmd` starts. Pair each
+  nothing-changed check with a positive check on the same run (the line it
+  must print, its exit code), and have the harness's run helper split
+  `VAR=value` words from options itself.
 - A script that builds and then checks an artifact a later step uses must
   publish it only by a rename: write it under a temporary name in the same
   directory, `mv` it (and any sidecar, such as an APK's `.idsig`; sidecar
@@ -209,10 +231,24 @@ and can run them twice, or concurrently, without harm.
   `wait` hides bash's own `Killed` notice, which it prints to stderr when the
   grace KILL ends the job. Exit codes: 124 means the limit hit; 137 means the
   child ignored TERM and got the KILL (or something else SIGKILLed it).
+- Take a value that follows a fixed phrase from the end of the match, never by
+  counting words: `grep -o 'check end [0-9:]*' log | awk '{print $NF}'`, or
+  `${m##* }` on a captured match. `cut -d' ' -f<N>` with a miscounted N, or
+  after the phrase gains a word, prints an empty field and exits 0. Guard any
+  value that feeds a write: `[ -n "$v" ] || exit 1`.
 - Write numeric gates to fail closed:
   `if ! [ "$n" -gt 0 ] 2>/dev/null; then fail; fi`. `[ "$n" -eq 0 ]`
   errors (status 2) on an empty or non-numeric value, the `if` takes the
   other branch, and a count that failed to parse reads as success.
+- Check a numeric env knob with a regex before any arithmetic, and fall
+  back to its default: `POLLS=${APP_POLLS:-60}; [[ $POLLS =~ ^[1-9][0-9]*$ ]] || POLLS=60`
+  (a sleep interval: `^[0-9]+([.][0-9]+)?$`). Bash arithmetic (`(( ))`,
+  `$(( ))`, `[[ $a -lt $b ]]`) evaluates a variable's text as an expression:
+  under `set -u` a word such as `abc` aborts the script as an unbound
+  variable, and a value like `a[$(cmd)]` runs `cmd`. A junk `sleep` interval
+  fails at once, so a poll loop spins. A script that must always exit 0 (a
+  watcher, a cosmetic hook) otherwise dies on a typo in its unit's
+  environment. Test junk values (`abc`, `0`, `-1`, empty) and expect rc 0.
 - Never edit a script file while bash is running it. Bash reads a script as it goes, and parses a whole loop before running it. So a running job finishes that loop from the old text, then resumes reading at its old byte offset in the new file and runs whatever fragment sits there. Write the new version under a new name and `mv` it into place (the running bash keeps the old inode), or wait until the run ends.
 - Time steps with `s=$EPOCHREALTIME; ...;
   awk -v s="$s" -v e="$EPOCHREALTIME" 'BEGIN{printf "%.1f", e-s}'`.

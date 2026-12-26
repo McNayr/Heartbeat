@@ -67,7 +67,7 @@ cd $HEARTBEAT_HOME/hermes-bag && python -m hermes_bag.cli checkpoint --lane <lan
 
 `--lane` writes the full handoff to `$HEARTBEAT_HOME/hermes-bag/checkpoints/<lane>.md` and regenerates `SESSION_CONTEXT_CHECKPOINT.md` as a newest-first lane index, so sessions running side by side in Herdr cannot overwrite each other's handoff. Once any lane file exists, a lane-less `checkpoint` lands in `checkpoints/default.md` instead of replacing the index — an unnamed write is a smell (readers look for the project slug), not a loss. Lane files are git-ignored runtime state, never committed project truth. A project repo used as `--target` needs `checkpoints/` and `SESSION_CONTEXT_CHECKPOINT.md` in its `.gitignore` too. Otherwise they show up as uncommitted work in every `git status` and every commit check.
 
-For rich checkpoints with several modified files or verification lines, write a temporary JSON payload under `$TMPDIR/hermes-verify-*` (the Hermes scratch dir `~/.hermes/cache/scratch`, never `/tmp`), run `python -m hermes_bag.cli checkpoint --json <payload> --lane <lane>`, remove the payload, then read back `checkpoints/<lane>.md` and glance at the index. Payload keys are plural internal names: `active_task`, `next_step`, `completed`, `modified_files`, `verification`, `blockers`, `next_files` (optional `lane`); `checkpoint` does not accept `--format`.
+For rich checkpoints with several modified files or verification lines, write a temporary JSON payload under `$TMPDIR/hermes-verify-*` (the Hermes scratch dir `~/.hermes/cache/scratch`, never `/tmp`), run `python -m hermes_bag.cli checkpoint --json <payload> --lane <lane>`, remove the payload, then read back `checkpoints/<lane>.md` and glance at the index. Payload keys are plural internal names: `active_task`, `next_step`, `completed`, `modified_files`, `verification`, `blockers`, `next_files` (optional `lane`); `checkpoint` does not accept `--format`. One `execute_code` call can do the whole closeout: `json.dump` the payload, run the checkpoint with `terminal()`, count a few strings the payload must have put in `checkpoints/<lane>.md`, and `os.remove` the payload only when the command exited 0 and every count is non-zero. A turn started by a background or delegation result has no `execute_code`; use `write_file` and `terminal` there.
 
 Three more Hermes bag commands keep the handoff generated instead of hand-written:
 
@@ -128,6 +128,7 @@ A message that starts `LUMEN GAME MODE` or `LUMEN SHUTDOWN PREP` is a priority s
    - "Pause Save": no commits, and the same session continues later;
    - "Shutdown Save": a closeout with commits of your own paths, and the session ends at the restart.
 2. Do it in one `execute_code` call:
+   - a read-only re-check of each live fact the save repeats (pitfall 4);
    - an insert-only `SESSION_SAVE.md` section, checked with asserts;
    - the lane checkpoint, read back;
    - the ack command, run only when both writes landed.
@@ -201,7 +202,7 @@ Durable artifacts (SSH keys, provisioned files, a running container's config) su
 1. Compacting after a phase is already complete instead of writing a checkpoint and recommending `/new`.
 2. Treating `session_search` as source truth for project state when local docs are available.
 3. Broad-rereading root Heartbeat docs before status/checkpoint/packet/project brief.
-4. Leaving a checkpoint with `None`, stale blockers, or readback still pending after doing meaningful work.
+4. Leaving a checkpoint or save with `None`, stale blockers, or readback still pending after doing meaningful work. Before writing one, re-check each live fact it carries forward (a mount, a unit, an operator step still pending) with one read-only command: a block copied from the previous save can report a blocker that cleared while the lane sat idle, and the next session acts on it.
 5. Recommending `/new` while a required verification or cleanup step is still unfinished.
 6. Omitting non-actions that matter for safety, such as no cron resume or no default-profile context-engine activation.
 7. Writing a lane-less checkpoint from a multi-lane session: it lands in `default` and the next session looking for the project slug will not find it.
@@ -210,6 +211,7 @@ Durable artifacts (SSH keys, provisioned files, a running container's config) su
 10. Pausing with delegated children still running (the operator packs up the laptop). Steer each live child to write its output file within 2–3 tool calls, marking gaps `[TODO: not yet verified]`. Put the output paths and live transcript paths in the checkpoint, then end the turn. On resume, `delegate_task list` may show nothing live, and no completion message may have arrived in the chat. Don't wait for one: read the output files and the transcript tails (each child's `final` line lists its own gaps), then verify the files yourself before publishing them. If the children have only just started, finishing early yields near-empty drafts: ask them instead to write a skeleton file now, rewrite it after each finding, and finish (file saved) if the network drops.
 11. Replacing a `SESSION_SAVE.md` section from code, when a missing end marker falls back to the end of the file: the edit deletes every later section. Require both markers, or insert a new section before the first `## ` heading. Before writing, compare the section count and the file size against the original.
 12. Leaving every save to closeout in one long turn (a new repo, or two requests in one message). The per-turn tool-iteration cap can end the turn mid-build: the forced final reply then lists work that is unrecorded and uncommitted, and the next session inherits only a compaction summary. At each verified milestone (tests green, end-to-end green, a job scheduled), write the lane checkpoint and a `CHRONOLOGY.md` line, as Autonomous Slice Cadence does for AFK work.
+13. Holding for an exhausted usage reading without dating the week. Hold as the operator's rule says and write the checkpoint, but put the reading and its reset time in the hold line (`hermes usage --provider <p>` prints the next reset; the week began 7 days earlier). When the week began only hours ago, say the reading looks stale, so he can lift the hold in one word. His explicit word that the meter is wrong lifts the hold; a limit error from the provider brings it back.
 
 ## Verification Checklist
 

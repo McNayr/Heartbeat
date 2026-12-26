@@ -13,6 +13,20 @@ Run it yourself, never through a subagent: a child cannot ask him anything (`cla
 5. A measurement that runs alongside, such as our pid's CPU, runs as a bounded background loop with a fixed sample count that writes into the evidence folder. Keep the samples from before the phase under test: they are its baseline. Over Wi-Fi, capture our app's log (the frame log) with `scripts/uid_logcat_poll.sh` (SKILL.md rule 12), started before he opens the app.
 6. Keep his own list short. Build the session's checklist from the plan's device-test items (a closing review's prep compiles them: `subagent-driven-development`, `references/final-review.md`), and sort each item by who can see it. What a screenshot or a save read shows (the boot screen, a fit, a colour per theme, a figure on screen) you check yourself at the install. What needs his hands or his feel (a fling, a tap with drift) is his list. What needs only his eyes or ears and has no step to run (a sound, a motion) goes last, as a short optional block. Every figure a line tells him to expect comes from a probe on his own save, never from plan prose: plan texts written at different times can name figures several times apart for the same thing.
 
+## Dev saves for device checks
+
+Some checks need a state his game cannot reach during the session: a late-game screen, the longest offline cap, figures past 1e15. Make dev saves for them before the session (a child can), and put them in place at the install, after step 2's backup and before any reset.
+
+1. In the brief, map each checklist row the saves serve to the fields that make its check possible. A row that needs a live control (an enabled BUY, a toggle that still buys) needs a state where that control is live, not only a screen that shows it. A row the brief only names ("read R2-9") goes unserved.
+2. Write each save with the game's own state and save code at the build's HEAD, played into being through its rules, never as hand-typed JSON. Check each one headless, one engine run per check, in fresh XDG folders:
+   - it loads through the game's own load path, and the rows' fields read back;
+   - a re-save writes the same bytes. Write the made save as the decode of its encode (`godot-headless-ci`, engine semantics, "JSON: long decimals lose digits in the parse");
+   - the main scene at the phone's resolution shows each row's text, and the check output prints it. State any geometry the checklist gives as the measured distance between the two controls' global rects, never as a spacer constant: the container's separation adds to it (a 24 px spacer sat 32 px from its neighbour);
+   - its first launch. Stamp the save in the past, so that this launch pays the whole offline cap. It is then the longest catch-up, so time it there and read the frame log of that launch.
+3. Give the runner the HEAD as an argument, and have it refuse a worktree at another commit. You can then re-make and re-check the saves at the build's final HEAD, and compare their sha256 with the first run's. Keep the scripts and outputs in the plan workspace, not in scratch.
+4. Put each save in place as the save file alone, with no backup beside it. A game that falls back to its backup on a failed decode would load his real game instead, and its first save would set the dev save aside.
+5. Write into the install step any action that spoils a save for the rest of the session, such as a prestige on a save held at a value's bound.
+
 ## Each stage
 
 1. Note the stage's start time from a visible `date`, so the logs can be split by stage afterwards. Then take a screenshot of the screen he is on, and look at it before you ask.

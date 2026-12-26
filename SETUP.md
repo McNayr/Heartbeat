@@ -5,6 +5,10 @@ follow it too. Tell your agent (Claude Code, Codex, Hermes or any agent with
 a terminal): "Set up Heartbeat from https://github.com/McNayr/Heartbeat by
 following its SETUP.md."
 
+It works on macOS, Linux and Windows. On Windows it runs inside WSL
+(Windows Subsystem for Linux), the Linux that comes with Windows: step 1 sets
+that up first.
+
 ## Rules while you set up
 
 - Ask the user before you install software, run anything with `sudo`, add a
@@ -17,6 +21,10 @@ following its SETUP.md."
   output.
 - Commands run from the kit folder, `$HEARTBEAT_HOME`, unless a step says
   otherwise.
+- Explain each step in plain words before you run it: many people who use
+  Heartbeat have never used a terminal.
+- Windows: everything below runs inside WSL's Ubuntu, never in PowerShell or
+  CMD (step 1).
 - Codex: your sandbox keeps you off the network and inside the folder you
   started in. Cloning, downloads, installs, and writes to `~/.codex`,
   `~/.hermes`, `~/.local/bin` or `~/.zshrc` need the user's approval each
@@ -37,22 +45,70 @@ skip the others.
 | Orchestrator | a Hermes profile that plans work and hands it to other agents; chat with it in the Console | Hermes and the Console |
 | Vault brain | agents search their Obsidian vault, file tasks and questions there, and log their day | Obsidian |
 
-## 1. Tools
+On Windows, Herdr and the vault brain are untested: offer them as
+experiments, or skip them.
+
+## 1. Your system and its tools
+
+Find the system first: `uname -s` prints `Darwin` on a Mac and `Linux` on
+Linux and in WSL. Inside WSL, `uname -r` contains `microsoft`. On native
+Windows `uname` is missing (PowerShell, CMD) or prints `MINGW`, `MSYS` or
+`CYGWIN` (Git Bash).
+
+### Windows: WSL first
+
+When you run natively on Windows, the setup continues inside WSL, with an
+agent installed there:
+
+1. Check, in PowerShell: `wsl --list --verbose`. An Ubuntu with `VERSION 2`
+   means WSL is ready: go to 4.
+2. Ask, then have the user open an administrator terminal (right-click
+   Start, then "Terminal (Admin)" or "Windows PowerShell (Admin)") and run
+   `wsl --install`. It needs Windows 10 version 2004 (build 19041) or newer,
+   or Windows 11, and a restart.
+3. After the restart Ubuntu opens and asks for a new Linux username and
+   password. Both are theirs; the password stays invisible while they type.
+4. In Ubuntu they install an agent (README, "Get started", step 2), log in,
+   and paste the setup prompt again there.
+
+You cannot carry the setup across that restart: give the user these steps in
+plain words, then stop.
+
+Inside WSL, check before you go on:
+
+- `uname -r` contains `microsoft-standard` (WSL 2). WSL 1 is too limited: in
+  PowerShell, `wsl --set-version Ubuntu 2`.
+- Keep Heartbeat and projects in the Linux home (`~/Projects/...`), not on
+  the Windows drive under `/mnt/c`: that is much slower, and file permissions
+  break there.
+- Optional, for background services: `ps -p 1 -o comm=` prints `systemd` on
+  current Ubuntu. If it does not and they want it, ask, then add
+  `[boot]` and `systemd=true` on two lines to `/etc/wsl.conf` (with `sudo`),
+  run `wsl --shutdown` in PowerShell and reopen Ubuntu. Heartbeat works
+  without it.
+
+### Tools
 
 Check: `bash --version`, `git --version`, `python3 --version` (3.11 or
-newer), `rg --version`. For the Console also `uv --version` and
-`node --version`.
+newer), `rg --version`, `curl --version`. For the Console also
+`uv --version` and `node --version` (22 or newer).
 
 Missing ones, by system (ask first):
 
-- Arch: `sudo pacman -S --needed git python ripgrep uv nodejs npm`
-- Debian or Ubuntu: `sudo apt install git python3 ripgrep`, then uv from
-  https://docs.astral.sh/uv/ and Node.js 22+ from https://nodejs.org (the
-  distro's Node.js is often older)
 - macOS: Homebrew from https://brew.sh, then
   `brew install git python ripgrep uv node`. Open a new terminal afterwards:
   `python3 --version` must show Homebrew's Python, not the 3.9 that comes
   with macOS.
+- Arch: `sudo pacman -S --needed git python ripgrep curl uv nodejs npm`
+- Debian, Ubuntu, and Ubuntu in WSL:
+  `sudo apt update && sudo apt install -y git python3 ripgrep curl`.
+  Ubuntu 22.04 has Python 3.10, too old: use 24.04 or newer.
+- Fedora: `sudo dnf install -y git python3 ripgrep curl`
+- uv, on Debian, Ubuntu, WSL and Fedora:
+  `curl -LsSf https://astral.sh/uv/install.sh | sh` (https://docs.astral.sh/uv/)
+- Node.js 22 or newer, on the same systems (their own Node.js is often
+  older): nvm from https://github.com/nvm-sh/nvm, then in a new terminal
+  `nvm install 22`
 
 ## 2. The kit
 
@@ -64,8 +120,10 @@ export HEARTBEAT_HOME="$HOME/Projects/Heartbeat"
 cd "$HEARTBEAT_HOME"
 ```
 
-Ask, then add that `export` line to `~/.bashrc` (or `~/.zshrc`) so new
-terminals have it.
+Ask, then add that `export` line to their shell startup file so new
+terminals have it: `~/.zshrc` on a Mac, `~/.bashrc` on Linux and in WSL.
+
+Keep it a git clone: that is how Heartbeat updates itself (step 10).
 
 ## 3. Heartbeat for every agent
 
@@ -93,8 +151,8 @@ changed unless they agree to `--force`, which backs theirs up first.
 Check: `hermes --version`.
 
 1. Install (ask first):
-   `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`.
-   Docs: https://hermes-agent.nousresearch.com/docs
+   `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`
+   (macOS, Linux and WSL). Docs: https://hermes-agent.nousresearch.com/docs
 2. The user picks a model and logs in with `hermes setup` (`hermes model`
    changes it later). That step is theirs.
 3. Add Heartbeat to Hermes:
@@ -114,8 +172,11 @@ Check: `hermes --version`.
 
 Check: `command -v hc herdr-app`.
 
-1. Install (ask first): `curl -fsSL https://herdr.dev/install.sh | sh`
-   (https://herdr.dev).
+1. Install (ask first), on macOS and Linux:
+   `curl -fsSL https://releases.herdr.dev/app/install.sh | sh`
+   (https://herdr.dev). It installs the Herdr app and `hc`, its command
+   line. Herdr has a Windows app too, but Heartbeat with Herdr on Windows is
+   untested.
 2. `integrations/herdr/install_herdr_templates.sh` adds the Heartbeat roles;
    check with `hc templates`.
 3. How to work in it: one Herdr space per project, with `hermes-hb` in a
@@ -132,10 +193,13 @@ Check: `curl -fsS http://127.0.0.1:8787/api/health`.
 scripts/console_up.sh     # then open http://127.0.0.1:8787
 ```
 
-`console/scripts/dev.sh` runs it in the foreground instead
-([console/README.md](./console/README.md)). On macOS use `dev.sh`, in a
-terminal of its own: `console_up.sh` needs Linux's systemd. Some live-agent
-details come from Linux's `/proc` and stay empty on a Mac.
+`console_up.sh` keeps it running in the background on every system: as a
+systemd user service on Linux, as a detached process where there is no
+systemd, and with a pid file on macOS. `console/scripts/dev.sh` runs it in
+the foreground instead ([console/README.md](./console/README.md)). On
+Windows, open the address in the Windows browser: WSL passes `127.0.0.1`
+through. Some live-agent details come from Linux's `/proc` and stay empty on
+a Mac.
 
 ## 7. Orchestrator
 
@@ -171,11 +235,10 @@ Needs steps 4 and 6. Check: `console/scripts/orchestrator-gateway.sh status`.
    python3 -c 'import secrets; print("API_SERVER_KEY=" + secrets.token_urlsafe(32))' >> "$E"
    ```
 
-5. Start it with `console/scripts/orchestrator-gateway.sh run` in a terminal
-   of its own (a Herdr pane works), then restart the Console:
-   `scripts/console_up.sh --restart`, or on macOS stop `dev.sh` (Ctrl+C) and
-   start it again.
-   The Console finds it on 127.0.0.1:8643 and opens its chat.
+5. Restart the Console with `scripts/console_up.sh --restart`: it starts the
+   orchestrator's gateway too, and the Console finds it on 127.0.0.1:8643
+   and opens its chat. (By hand: `console/scripts/orchestrator-gateway.sh run`
+   in a terminal of its own.)
 
 Worker profiles for kanban cards, models and approvals:
 [console/docs/ORCHESTRATOR.md](./console/docs/ORCHESTRATOR.md).
@@ -202,6 +265,10 @@ project docs into the vault runs as a user service on Linux (ask first); on
 macOS run `python3 scripts/vault_sync.py --watch 20` in a terminal of its own
 instead: [integrations/obsidian/README.md](./integrations/obsidian/README.md).
 
+Windows: Obsidian runs on Windows, but the check looks for it on the Linux
+side, and its plugin's address is not reachable from WSL by default. This is
+untested: skip it unless the user wants to experiment.
+
 ## 9. First project
 
 [PROJECTS.md](./PROJECTS.md) shows how to register one. Then the user starts
@@ -215,9 +282,16 @@ Run `scripts/doctor.sh` (or `hb doctor`). Every part they chose should read
 Then tell the user in plain words what is set up and checked, what was
 skipped, and what is left for them (logins, Obsidian plugin clicks).
 
+Also tell them how updates work: `hb` and the startup check GitHub for a
+newer Heartbeat at most every 12 hours and take it when that is safe, which
+means it never overwrites their own changes. `hb update` checks right away.
+`export HEARTBEAT_AUTO_UPDATE=check` in their shell startup file makes the
+startup only report updates; `off` turns the check off.
+
 ## Every day
 
 Tell the user: type `hb` in a terminal and their agent opens in the Heartbeat
-folder and runs the startup (their projects, the checks, and the Console at
-http://127.0.0.1:8787). `hb resume <project>` goes straight to one project,
-`hb console` opens the Console, and `hb doctor` checks the setup.
+folder and runs the startup (updates, their projects, the checks, and the
+Console at http://127.0.0.1:8787). `hb resume <project>` goes straight to one
+project, `hb console` opens the Console, `hb doctor` checks the setup, and
+`hb update` gets the latest Heartbeat.

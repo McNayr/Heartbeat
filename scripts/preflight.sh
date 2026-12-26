@@ -7,6 +7,19 @@ if [ "${1:-}" = "--check" ] || [ "${1:-}" = "--check-only" ]; then
   CHECK_ONLY=1
 fi
 
+# Updates, before anything else reads the kit: a copy of the public kit checks
+# its GitHub repository at most every 12 hours and takes safe updates
+# (scripts/update_check.sh, which only the public kit ships: a workspace
+# without it skips this). A changed preflight then runs again from the new
+# copy. Check modes never download.
+if [ "$CHECK_ONLY" != "1" ] && [ -x "$BASE/scripts/update_check.sh" ] && [ -z "${HEARTBEAT_PREFLIGHT_RERUN:-}" ]; then
+  hb_head="$(git -C "$BASE" rev-parse -q --verify HEAD 2>/dev/null || true)"
+  "$BASE/scripts/update_check.sh" --startup || printf 'Updates: WARN update_check.sh failed\n'
+  if [ -n "$hb_head" ] && [ "$hb_head" != "$(git -C "$BASE" rev-parse -q --verify HEAD 2>/dev/null || true)" ]; then
+    HEARTBEAT_PREFLIGHT_RERUN=1 HEARTBEAT_UPDATE_DONE="$(date +%s)" exec "$BASE/scripts/preflight.sh" "$@"
+  fi
+fi
+
 printf '\nHeartbeat Preflight\n'
 printf '=========================\n\n'
 

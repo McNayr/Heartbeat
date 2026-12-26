@@ -92,6 +92,7 @@ class Config:
     state_dir: Path
     trash_days: int
     allow_held: frozenset
+    project_suffixes: dict  # project -> extra suffixes beyond `suffixes` (images, PDFs, .base) for that project only
 
     @property
     def vault_root(self) -> Path:
@@ -128,6 +129,7 @@ def load_config(path: Path) -> Config:
         state_dir=p(raw.get("state_dir", "~/.local/state/heartbeat-vault-sync")),
         trash_days=int(raw.get("trash_days", 30)),
         allow_held=frozenset(raw.get("allow_held", [])),
+        project_suffixes={k: tuple(s.lower() for s in v) for k, v in raw.get("project_suffixes", {}).items()},
     )
 
 
@@ -154,6 +156,7 @@ def scan(root: Path, cfg: Config, project: str):
     """Return ({rel: (size, mtime_ns)}, {rel: size of files over the limit})."""
     files, big = {}, {}
     skip_paths = set(cfg.skip_paths.get(project, []))
+    suffixes = cfg.suffixes + cfg.project_suffixes.get(project, ())
     stack = [""]
     while stack:
         rel_dir = stack.pop()
@@ -178,7 +181,7 @@ def scan(root: Path, cfg: Config, project: str):
                     if cfg.skip_nested_repos and os.path.lexists(os.path.join(entry.path, ".git")):
                         continue
                     stack.append(rel)
-                elif entry.is_file(follow_symlinks=False) and name.lower().endswith(cfg.suffixes):
+                elif entry.is_file(follow_symlinks=False) and name.lower().endswith(suffixes):
                     st = entry.stat(follow_symlinks=False)
                     if st.st_size > cfg.max_file_bytes:
                         big[rel] = st.st_size
