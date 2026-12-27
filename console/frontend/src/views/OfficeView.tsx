@@ -1,10 +1,12 @@
 /**
  * Office view (#/office): the operator's company as an office floor seen from above. Every
  * person sits at a desk posed by what they are doing; click someone for their employee card (scorecard, Pause /
- * Resume, Fire…, the verdict on a finished job), the raised hand for what they wait on, an empty desk for who could
- * fill it. Tabs: the floor, the org chart, and the former staff. Data: GET /api/office (refetched on the live
- * `agents` / `board` events and every poll); actions: POST /api/office/staff/{slug}/fire|pause|resume and
- * POST /api/office/jobs/{name}/review.
+ * Resume, Fire…, the verdict on a finished job, the Chief of Staff's conversations), the raised hand for what they
+ * wait on, an empty desk for who could fill it. Tabs: the floor, the org chart, and the former staff. With no company
+ * yet it asks for the business's name ("Start my company"); the header shows the name with Rename. Data:
+ * GET /api/office (refetched on the live `agents` / `board` events and every poll); actions:
+ * POST /api/office/staff/{slug}/fire|pause|resume, POST /api/office/jobs/{name}/review, POST /api/office/show/{terminal},
+ * POST /api/office/company and POST /api/office/company/rename.
  */
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -12,6 +14,7 @@ import { Building2 } from 'lucide-react'
 import { api } from '../api/client'
 import { qk, useOffice } from '../api/queries'
 import type { Office, StaffMember, Vacancy } from '../api/types'
+import { CompanyName, StartCompanyForm } from '../components/office/CompanyName'
 import { ApprovalPanel, EmployeeCard, VacancyPanel } from '../components/office/EmployeeCard'
 import { OfficeFloor, OfficeLegend, OfficeTicker } from '../components/office/OfficeFloor'
 import { FormerStaff, OrgChart } from '../components/office/OrgChart'
@@ -58,7 +61,7 @@ function Header({ office, tabs }: { office?: Office; tabs?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-5 py-2.5">
       <h1 className="text-[14px] font-semibold tracking-[-0.01em] text-fg">Office</h1>
-      {office?.company?.name && <span className="text-[12.5px] font-medium text-fg-2">{office.company.name}</span>}
+      {office?.configured && office.company?.name && <CompanyName name={office.company.name} />}
       {c && (
         <span className="text-[12px] text-fg-3" data-testid="office-counts">
           {plural(c.staff, 'person', 'people')} on staff
@@ -141,7 +144,11 @@ export function OfficeView() {
       <section aria-label="Office view" className="office flex size-full flex-col">
         <Header office={data} />
         <div className="p-6">
-          <EmptyState icon={Building2} title="No company yet" detail={<HintText text={data.setup_hint || 'The company has not been set up yet.'} />} />
+          {data.can_start !== false ? (
+            <StartCompanyForm />
+          ) : (
+            <EmptyState icon={Building2} title="No company yet" detail={<HintText text={data.setup_hint || 'The company has not been set up yet.'} />} />
+          )}
         </div>
       </section>
     )

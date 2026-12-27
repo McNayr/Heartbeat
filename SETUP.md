@@ -48,6 +48,12 @@ skip the others.
 On Windows, Herdr and the vault brain are untested: offer them as
 experiments, or skip them.
 
+Ask one more thing, once, in this first conversation:
+"What's your business called? It goes on your Office." The Office is the
+Console page that shows their agents as a company, and step 6 opens it under
+that name. Keep the answer. If they would rather not say yet, that is fine:
+Heartbeat asks again later, and they can rename it any time.
+
 ## 1. Your system and its tools
 
 Find the system first: `uname -s` prints `Darwin` on a Mac and `Linux` on
@@ -201,6 +207,19 @@ Windows, open the address in the Windows browser: WSL passes `127.0.0.1`
 through. Some live-agent details come from Linux's `/proc` and stay empty on
 a Mac.
 
+Then open their Office with the business name from step 0. Check:
+`test -f company/org.json && echo ok`.
+
+```bash
+python3 console/scripts/company.py init --name "<name>"
+```
+
+It starts their company from the example: 30 named staff in eight rooms,
+working under that name. The Office page has a Rename button for later. If
+they skipped the question, run `python3 console/scripts/company.py later`
+instead: the startup stops asking, and the Office page keeps offering a
+"Start my company" button. Their company is theirs: updates never change it.
+
 ## 7. Orchestrator
 
 Needs steps 4 and 6. Check: `console/scripts/orchestrator-gateway.sh status`.
@@ -287,6 +306,11 @@ newer Heartbeat at most every 12 hours and take it when that is safe, which
 means it never overwrites their own changes. `hb update` checks right away.
 `export HEARTBEAT_AUTO_UPDATE=check` in their shell startup file makes the
 startup only report updates; `off` turns the check off.
+
+Until the business has a name, the startup prints one line that begins
+`Office: no company yet`. Ask the user once what their business is called and
+run the `company.py init --name "<name>"` command the line names. If they say
+not now, run its `company.py later` command, and the startup stops asking.
 
 ## Every day
 

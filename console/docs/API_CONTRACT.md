@@ -393,6 +393,67 @@ message, error, reason}`, where `slug` is the employee whose job it was. Statuse
 job name or verdict); **404** `unknown` (no such job, or not a staff job); **409** `conflict` (the job already has
 that verdict); **502** and **504** as above. A reviewed job is no longer open, so the person goes back to `idle`.
 
+## Office additions (2026-12-26 evening)
+
+`GET /api/office` adds, all additive (design `docs/specs/2026-12-26-every-door-name-voice-design.md`):
+
+- `chief_of_staff`: the Chief of Staff's slug (the seat whose role is chief-of-staff), or null.
+- `can_start` (with `configured: false`): true when there is no `company/org.json` at all, so the page offers
+  "Start my company"; false when the roster exists but cannot be read. The client treats a missing value as
+  `!configured`.
+- `staff[].conversations[]`: `{kind: "herdr"|"chat", label, state, activity, blocked_kind, terminal, run_id,
+  session_id, project, room, space, tab}`. Only the Chief of Staff's list is filled: every Hermes pane in Herdr, plus
+  the Console chat while a run is active. Her `status` follows them (working, or needs-you when one waits on him).
+- `visitors[]` add `app`, `started_by` (`you` | `chief_of_staff` | `agent`), `project`, `room`, `space`, `tab` and
+  `conversation_of` (her slug when the pane is one of her conversations; the page shows those only on her card).
+  A pane's project comes from the Lanes join (pins, then space names); its room is the one whose `projects` list
+  holds that project. Agent panes he started with a known room are drawn in that room as "Started by you".
+
+## POST /api/office/show/{terminal}
+
+"Show in Herdr". Runs `scripts/lanes.py focus <terminal> --json`, which checks `herdr-app ls` and then runs
+`herdr-app do agent.focus --terminal <t>`. It is the only Console call that moves Herdr's focus, and the page calls it
+only on his click. 200 `{ok, action: "shown", message, space_id, tab_id, terminal, error, reason}`; 400 a malformed
+terminal; 404 not shown (unknown terminal); 503 no Herdr window; 504 timeout; 502 the helper broke.
+
+## POST /api/office/company, POST /api/office/company/rename
+
+Body `{name}`: 1–60 characters after trimming, spaces squeezed, no control characters (the same rule in
+`company.py`, the backend and the form). `company` runs `company.py init --name` (409 when a company exists);
+`rename` runs `company.py rename --name` (the default motto follows the name, a custom motto stays, the persona files
+are rewritten, the ledger records `renamed` with `old_name` and `new_name`). Both answer `{ok, action:
+"start"|"rename", message, name, old_name?, error, reason}`; script exit 2→400, 3→404, 4→409, other→502, timeout→504.
+`company.py later` (the startup's "not now": marker `company/.name-later`, which `init` removes) has no route; only
+the kit's startup line (`scripts/office_name_check.sh` in Heartbeat) reads the marker.
+
+## Voice: /api/voice/* (2026-12-26 evening)
+
+Free parts only: faster-whisper listens on this computer; edge-tts (Microsoft's free Edge voice, needs the internet)
+speaks. Settings come read-only from the orchestrator profile's Hermes config
+(`$HERMES_HOME/profiles/<ORCHESTRATOR_PROFILE|orchestrator>/config.yaml`, then `$HERMES_HOME/config.yaml`):
+`stt.local.model` (default `base`), `stt.local.language` (empty means auto) and `tts.edge.voice` (default
+`en-US-AriaNeural`). When Hermes names another provider, the Console still uses the free ones and says so in `notes`.
+
+- `GET /api/voice/status` → `{ready, reason (one sentence when not ready), listen: {installed, engine:
+  "faster-whisper", model, language, state: idle|loading|ready|error, downloaded, download_mb, error}, speak:
+  {installed, engine: "edge-tts", voice, needs_internet: true}, notes: [str], limits: {max_upload_bytes: 10485760,
+  max_seconds: 120, max_speak_chars: 2000}}`.
+- `POST /api/voice/prepare` → the same body; loads the listening model in the background (the first use downloads
+  it once, about 145 MB for `base`).
+- `POST /api/voice/transcribe`: the raw recording as the body (webm, ogg, mp4, wav or mp3) → `{text, language,
+  duration_s, dropped}`. `text` is empty when nothing real was heard; `dropped` is true when a Whisper silence
+  phantom was removed. One transcription at a time, off the event loop.
+- `POST /api/voice/speak` `{text}` → `audio/mpeg` with `Cache-Control: no-store`.
+- Refusals are `{error: "<one plain sentence>", reason}`. Transcribe: 400 `empty` | `bad_audio`; 413 `too_big` (over
+  10 MiB, counted while reading) | `too_long` (over 120 s); 503 `not_installed` | `not_ready`. Speak: 400 `empty`;
+  413 `too_long` (over 2000 characters); 503 `not_installed`; 504 `timeout` (30 s); 502 `offline`.
+- Add-ons: `faster-whisper>=1.2.1` and `av>=11,<19` carry platform markers (Linux x86_64/aarch64, macOS arm64 on
+  macOS 14+, Windows AMD64/ARM64: where Python 3.14 wheels exist); `edge-tts>=7.0` and `pyyaml>=6.0` install
+  everywhere. `av` stays below 19 because faster-whisper 1.2.1 passes `metadata_errors`, which PyAV 19 removed.
+  Elsewhere the Console still starts and the status says listening isn't available.
+- Verified 2026-12-26 20:31 on the live Console: speak returned 28,944 bytes of MP3, and transcribe gave the sentence
+  back word for word in 1.1 s (model warm).
+
 ## GET /api/usage?days=N
 Tokens, estimated cost and rate limits over the last `N` **local calendar days** (default 7, clamped to 1–90; a
 non-integer is a 422). Read-only over `~/.hermes/state.db` (`session_model_usage` ⋈ `sessions`), the Claude Code

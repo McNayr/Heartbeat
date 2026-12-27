@@ -41,6 +41,16 @@ goes before the task, the job folder records `employee`, and the Console's Offic
 claude ask or edit run uses the persona's model unless --model says otherwise. Paused or departed staff, the
 orchestrator herself and unknown names are refused before anything starts.
 
+A staff ask or edit run opens on screen, as a new tab named "<first name> · <short job>" (40 characters at most)
+without taking focus: herdr-app do tab.new --space <id> --name <tab> --folder <cwd> --argv <cmd> --focus false in
+its project's Herdr space (the Console's GET /api/lanes/<lane or project>: pins first, then names), else in a space
+called "Office" (space.new the first time, then reused). The tab's terminal gets the job's labels (by=orchestrator,
+runtime, mode, project, lane, job=<name>) and is the job's terminal from then on; the result says where it opened
+(placement: project_space | office_space | background, tab). When the Herdr window is not running, or herdr-app
+refuses the tab, the job runs as a background terminal as below. Session jobs and --report-to-parent jobs always
+do (a tab has no parent to notify). herdr-app is $HERDR_APP_BIN, else on PATH, else ~/.local/bin/herdr-app; the
+Console is $HEARTBEAT_CONSOLE_URL, else http://127.0.0.1:8787 (scripts/lanes.py's rules).
+
 Caps on live jobs: codex 3, agy 3, worker-a 1, worker-b 1, claude none.
 Names: --name, else <runtime>-<project or cwd folder>-<4 hex>, sanitised to [a-z0-9_-]{1,32}.
 
@@ -54,6 +64,7 @@ HC_BIN names the hc binary (default: hc on PATH, else ~/.local/bin/hc). Stdlib o
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import importlib.util
 import json
@@ -131,6 +142,8 @@ HC_TIMEOUT = 20.0
 HC_RUN_TIMEOUT = 120.0  # a template start waits up to 60 s for the agent before it sends the task
 HC_KILL_TIMEOUT = 60.0
 NAME_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+TAB_NAME_MAX = 40  # a staff job's Herdr tab: "<first name> · <short job>"
+OFFICE_SPACE = "Office"  # the Herdr space for staff jobs without a project space: made once, then reused
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@\[\]=+-]{0,127}$")
 
@@ -196,7 +209,7 @@ class Hc:
         self._run = run
         self.timeout = timeout
 
-    def _call(self, args: list[str], timeout: float | None = None, keep_answer: bool = False) -> Any:
+    def _call(self, args: list[str], timeout: float | None = None, keep_answer: bool = False, allow_empty: bool = False) -> Any:
         what = f"hc {args[0]}"
         limit = timeout or self.timeout
         try:
@@ -214,6 +227,8 @@ class Hc:
                 if isinstance(answer, dict) and "reason" in answer:
                     return answer
             raise _hc_error(what, done.returncode, done.stderr or "")
+        if allow_empty and not (done.stdout or "").strip():
+            return {}
         try:
             return json.loads(done.stdout)
         except ValueError as exc:
@@ -239,6 +254,9 @@ class Hc:
 
     def rm(self, terminal: str) -> Any:
         return self._call(["rm", terminal, "--json"])
+
+    def label(self, terminal: str, labels: dict[str, str]) -> Any:
+        return self._call(["label", terminal, *(f"{k}={v}" for k, v in labels.items()), "--json"], allow_empty=True)
 
 
 # --------------------------------------------------------------------------- the job store
@@ -353,9 +371,12 @@ class State:
 
 
 def is_ours(meta: dict[str, Any], facts: dict[str, Any]) -> bool:
-    """The terminal still is this job's: hc labels carry by=orchestrator and the name matches."""
+    """The terminal still is this job's: hc labels carry by=orchestrator, and its name is the job's (a background
+    terminal) or its job label is (a staff job's Herdr tab, whose terminal herdr-app named)."""
     labels = facts.get("labels")
-    return isinstance(labels, dict) and labels.get("by") == "orchestrator" and facts.get("name") == meta.get("name")
+    if not isinstance(labels, dict) or labels.get("by") != "orchestrator":
+        return False
+    return facts.get("name") == meta.get("name") or labels.get("job") == meta.get("name")
 
 
 def _status(facts: dict[str, Any]) -> tuple[Any, Any, Any]:
@@ -559,8 +580,8 @@ def load_company() -> Any:
     return module
 
 
-def staff_persona(slug: str) -> tuple[str, str | None]:
-    """(persona text, persona model or None) for a staff job, or a refusal that says why."""
+def staff_persona(slug: str) -> tuple[str, str | None, str]:
+    """(persona text, persona model or None, their name) for a staff job, or a refusal that says why."""
     company = load_company()
     if not company.SLUG_RE.match(slug):
         raise Usage(f"--as takes a staff name such as kai-nakamura (company.py roster lists them): {slug!r}")
@@ -585,7 +606,7 @@ def staff_persona(slug: str) -> tuple[str, str | None]:
     except company.Problem as exc:
         raise Failure(EXIT_ERROR, exc.message) from exc
     model = holder.get("model")
-    return text, (model if isinstance(model, str) and model and model != "inherit" else None)
+    return text, (model if isinstance(model, str) and model and model != "inherit" else None), str(holder.get("name") or slug)
 
 
 def remember_blocked(job: Path, meta: dict[str, Any]) -> None:
@@ -596,6 +617,104 @@ def remember_blocked(job: Path, meta: dict[str, Any]) -> None:
             write_meta(job, meta)
         except OSError:
             pass
+
+
+# --------------------------------------------------------------------------- staff jobs on screen: Herdr tabs
+
+_lanes_module: Any = None
+
+
+def load_lanes() -> Any:
+    """scripts/lanes.py as a module: its herdr-app client and its Console client (stdlib only, like this script)."""
+    global _lanes_module
+    if _lanes_module is None:
+        path = Path(__file__).resolve().with_name("lanes.py")
+        spec = importlib.util.spec_from_file_location("heartbeat_lanes", path)
+        if spec is None or spec.loader is None:
+            raise Failure(EXIT_ERROR, f"cannot load {path}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _lanes_module = module
+    return _lanes_module
+
+
+def default_herdr() -> Any:
+    return load_lanes().HerdrApp()
+
+
+def default_console() -> Any:
+    lanes = load_lanes()
+    return lanes.Console(lanes.console_base(None))
+
+
+def tab_name(person: str, task: str) -> str:
+    """A staff job's tab: "<first name> · <short job>", cut to TAB_NAME_MAX characters with an ellipsis."""
+    first = (person.split() or ["Staff"])[0]
+    job = " ".join(task.split())
+    name = f"{first} · {job}" if job else first
+    return name if len(name) <= TAB_NAME_MAX else name[: TAB_NAME_MAX - 1].rstrip() + "…"
+
+
+def _why(exc: BaseException) -> str:
+    return str(getattr(exc, "message", None) or exc) or type(exc).__name__
+
+
+def open_staff_tab(ctx: "Context", name: str, cwd: Path, program: list[str], project: str | None, lane: str | None) -> tuple[dict[str, Any] | None, str | None]:
+    """Open a staff job as a new Herdr tab, without taking focus: in its project's space (the Console's lane row for
+    `lane`, else `project`), else in the Office space (made once with space.new, then reused).
+
+    Returns ({terminal, space_id, space_name, tab_id, name, placement}, None), or (None, why) when the job should run
+    as a background terminal instead: the Herdr window is not running, or herdr-app refused the tab. A herdr-app
+    call that timed out is a Failure: the tab may have opened, so nothing else may start the job a second time."""
+    try:
+        herdr = ctx.herdr()
+        listing = herdr.ls()
+    except Exception as exc:  # noqa: BLE001 - any failure here means "no window": the job runs as before
+        return None, f"the Herdr window is not running ({_why(exc)}), so the job runs in a background terminal"
+    spaces = [s for s in (listing.get("spaces") if isinstance(listing, dict) else None) or [] if isinstance(s, dict) and s.get("id")]
+    space, placement = None, "office_space"
+    key = lane or project
+    if key:
+        try:
+            row = ctx.console().lane(key)
+        except Exception:  # noqa: BLE001 - not a lane, or the Console is down: the Office space
+            row = None
+        found = row.get("space") if isinstance(row, dict) else None
+        if isinstance(found, dict) and found.get("id"):
+            space = next((s for s in spaces if s["id"] == found["id"]), None)
+            if space is not None:
+                placement = "project_space"
+    if space is None:
+        space = next((s for s in spaces if s.get("name") == OFFICE_SPACE), None)
+    tail = ["--argv", json.dumps(program, ensure_ascii=False, separators=(",", ":")), "--focus", "false"]  # never --task
+    if space is not None:
+        command = ["tab.new", "--space", str(space["id"]), "--name", name, "--folder", str(cwd), *tail]
+    else:
+        command = ["space.new", "--name", OFFICE_SPACE, "--folder", str(cwd), "--tab", name, *tail]
+    try:
+        answer = herdr.do(command)
+    except Exception as exc:  # noqa: BLE001
+        if isinstance(exc.__cause__, subprocess.TimeoutExpired):
+            raise Failure(EXIT_ERROR, f"herdr-app did not answer about the new tab {name!r} in time; look in Herdr before starting the job again") from exc
+        return None, f"Herdr did not open a tab ({_why(exc)}), so the job runs in a background terminal"
+    terminal = answer.get("terminal") if isinstance(answer, dict) else None
+    if not isinstance(terminal, str) or not terminal:
+        raise Failure(EXIT_ERROR, f"herdr-app opened the tab {name!r} but named no terminal ({str(answer)[:200]}); look in Herdr before starting the job again")
+    space_id = answer.get("space") or (space["id"] if space is not None else None)
+    space_name = space.get("name") if space is not None else OFFICE_SPACE
+    return {"terminal": terminal, "space_id": space_id, "space_name": space_name, "tab_id": answer.get("tab"), "name": name,
+            "placement": placement}, None
+
+
+def job_labels(name: str, runtime: str, mode: str, project: str | None, lane: str | None) -> dict[str, str]:
+    """The labels a staff job's tab terminal gets: a background terminal's, plus job=<name> (herdr-app named it)."""
+    labels = {"by": "orchestrator", "runtime": runtime, "mode": mode}
+    if project:
+        labels["project"] = project
+    if lane:
+        labels["lane"] = lane
+    labels["job"] = name
+    return labels
 
 
 def cmd_start(args: argparse.Namespace, ctx: "Context", result: dict[str, Any]) -> tuple[int, list[str]]:
@@ -618,8 +737,9 @@ def cmd_start(args: argparse.Namespace, ctx: "Context", result: dict[str, Any]) 
     if model is not None and not MODEL_RE.match(model):
         raise Usage(f"--model does not look like a model name: {model!r}")
     employee = args.employee.strip() if args.employee is not None else None
+    person = None
     if employee is not None:
-        persona, persona_model = staff_persona(employee)
+        persona, persona_model, person = staff_persona(employee)
         task = f"{persona}\n\n---\n\nYour job:\n\n{task}"
         if model is None and runtime == "claude" and mode != "session":
             model = persona_model
@@ -693,17 +813,43 @@ def cmd_start(args: argparse.Namespace, ctx: "Context", result: dict[str, Any]) 
     }
     write_meta(job, meta)
 
-    try:
-        started = ctx.hc.run(hc_run_args(name, cwd, runtime, mode, project, lane, args.report_to_parent) + program)
-        address = started.get("address") if isinstance(started, dict) else None
-        if not isinstance(address, str) or not address:
-            raise HcError("bad_output", f"hc run printed no terminal address: {str(started)[:200]}")
-    except HcError as exc:
-        meta.update(error=exc.message, closed_at=iso(ctx.now()))
-        write_meta(job, meta)
-        if exc.kind == "name_taken":
-            raise Failure(EXIT_REFUSED, f"hc says the name {name} is taken: {exc.message}") from exc
-        raise
+    opened = None
+    if employee is not None:  # a staff job opens on screen as a Herdr tab, unless it cannot
+        result.update(placement="background", tab=None)
+        if not session and not args.report_to_parent:
+            try:
+                opened, why = open_staff_tab(ctx, tab_name(person or employee, task_title), cwd, program, project, lane)
+            except Failure as exc:
+                meta.update(error=exc.message, closed_at=iso(ctx.now()))
+                write_meta(job, meta)
+                raise
+            if why:
+                result["note"] = why
+    if opened is not None:
+        address = opened.pop("terminal")
+        try:
+            ctx.hc.label(address, job_labels(name, runtime, mode, project, lane))
+        except HcError as exc:
+            if read_exit(job) is None:  # still running, unlabelled: stop it, so no job runs that dispatch.py cannot track
+                with contextlib.suppress(HcError):
+                    ctx.hc.kill(address)
+                meta.update(address=address, tab=opened, error=f"could not label the tab's terminal {address}: {exc.message}", closed_at=iso(ctx.now()))
+                write_meta(job, meta)
+                raise Failure(EXIT_ERROR, f"{meta['error']}; it was stopped, start the job again") from exc
+        meta["tab"] = opened
+        result.update(placement=opened["placement"], tab=opened)
+    else:
+        try:
+            started = ctx.hc.run(hc_run_args(name, cwd, runtime, mode, project, lane, args.report_to_parent) + program)
+            address = started.get("address") if isinstance(started, dict) else None
+            if not isinstance(address, str) or not address:
+                raise HcError("bad_output", f"hc run printed no terminal address: {str(started)[:200]}")
+        except HcError as exc:
+            meta.update(error=exc.message, closed_at=iso(ctx.now()))
+            write_meta(job, meta)
+            if exc.kind == "name_taken":
+                raise Failure(EXIT_REFUSED, f"hc says the name {name} is taken: {exc.message}") from exc
+            raise
     meta["address"] = result["address"] = address
     if session:  # the turn the task went in at: the task is answered once hc's turn moves past it
         first_turn = started.get("turn") if isinstance(started.get("turn"), int) else 0
@@ -730,6 +876,8 @@ def cmd_start(args: argparse.Namespace, ctx: "Context", result: dict[str, Any]) 
         f"job dir: {job}",
         f"next: dispatch.py wait {name} · dispatch.py result {name} · dispatch.py close {name}",
     ]
+    if opened is not None:
+        lines.insert(1, f"on screen: Herdr tab {opened['name']!r} in the {opened['space_name']} space (focus unchanged)")
     if session:
         lines.insert(1, f"watch or steer it in herdr-app (hc attach {address}); permission prompts are the operator's")
     if result.get("note"):
@@ -975,11 +1123,14 @@ def cmd_close(args: argparse.Namespace, ctx: "Context", result: dict[str, Any]) 
 
 
 class Context:
-    def __init__(self, hc: Any, sleep: Callable[[float], None], clock: Callable[[], float], now: Callable[[], float]) -> None:
+    def __init__(self, hc: Any, sleep: Callable[[float], None], clock: Callable[[], float], now: Callable[[], float],
+                 herdr: Callable[[], Any] | None = None, console: Callable[[], Any] | None = None) -> None:
         self.hc = hc
         self.sleep = sleep
         self.clock = clock
         self.now = now
+        self.herdr = herdr or default_herdr  # herdr-app (a staff job's tab); tests hand in fakes
+        self.console = console or default_console  # the Console's lane rows (the project's Herdr space)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -1053,6 +1204,8 @@ def main(
     now: Callable[[], float] = time.time,
     out: TextIO = sys.stdout,
     err: TextIO = sys.stderr,
+    herdr: Callable[[], Any] | None = None,
+    console: Callable[[], Any] | None = None,
 ) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     as_json = "--json" in raw
@@ -1065,7 +1218,7 @@ def main(
         result.update(copy.deepcopy(BLANK[args.command]))
         if "name" in result and getattr(args, "name", None) and args.command != "start":
             result["name"] = args.name
-        code, lines = COMMANDS[args.command](args, Context(hc or Hc(), sleep, clock, now), result)
+        code, lines = COMMANDS[args.command](args, Context(hc or Hc(), sleep, clock, now, herdr, console), result)
     except Usage as exc:
         code, error = EXIT_USAGE, str(exc)
     except Failure as exc:

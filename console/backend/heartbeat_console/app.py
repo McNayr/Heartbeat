@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from . import __version__, approvals, chat_sessions, lane_actions, lanes, office, util
+from . import __version__, approvals, chat_sessions, lane_actions, lanes, office, util, voice
 from .cache import TTLCache
 from .chat_runs import ChatBusy, RunFinished, RunHub, RunsUnsupported
 from .config import Settings
@@ -182,9 +182,16 @@ def create_app(
 
     @app.get("/api/office")
     def office_view() -> dict[str, Any]:
-        """The company's office: the roster joined with staff jobs and live agents (office.py)."""
+        """The company's office: the roster joined with staff jobs, live agents, the Console's chat runs and where
+        each Herdr pane belongs (the cached lanes join), in office.py."""
         snapshot = cached("agents:200", lambda: _agents_payload(200))
-        return office.build_office(settings.company_dir, settings.dispatch_dir, snapshot, orchestrator_busy=chat_runs.any_active())
+        try:
+            places = office.pane_places(_lanes(False))
+        except Exception:  # noqa: BLE001 - without the join, panes are simply not placed
+            logger.exception("office: the lanes join failed")
+            places = {}
+        return office.build_office(settings.company_dir, settings.dispatch_dir, snapshot, orchestrator_busy=chat_runs.any_active(),
+                                   chat_runs=chat_runs.list(active_only=True), places=places)
 
     @app.get("/api/agents/{source}/{agent_id:path}")
     def agent_detail(source: str, agent_id: str):
@@ -451,6 +458,8 @@ def create_app(
     # terminal via scripts/approve.py (the script the orchestrator runs too); see approvals.py.
     app.include_router(approvals.router)
     app.include_router(office.router)
+    # /api/voice/*: talk with the Chief of Staff (listen with Whisper here, answer with a free voice); see voice.py.
+    app.include_router(voice.router)
 
     # ------------------------------------------------------------------ root / static (mounted last)
     dist = Path(settings.frontend_dist)

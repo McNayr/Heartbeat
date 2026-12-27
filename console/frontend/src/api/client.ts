@@ -347,6 +347,8 @@ export function normalizeOffice(raw: Partial<Office> | null | undefined): Office
     configured: r.configured ?? false,
     generated_at: r.generated_at ?? '',
     setup_hint: r.setup_hint ?? null,
+    can_start: r.can_start ?? !(r.configured ?? false),
+    chief_of_staff: r.chief_of_staff ?? null,
     company: r.company ?? null,
     rules: { judge_after: judgeAfter, done_hours: num(r.rules?.done_hours) || 12 },
     rooms: (r.rooms ?? []).map((room: Partial<OfficeRoom>) => ({

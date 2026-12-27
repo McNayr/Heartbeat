@@ -39,8 +39,10 @@ READ_ONLY_CLAUDE_TOOLS = {
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """No hc, no runtime and no job dir of the operator's is reachable from any test."""
+    """No hc, no runtime, no job dir, no Herdr window and no Console of the operator's is reachable from any test."""
     monkeypatch.setenv("HC_BIN", str(tmp_path / "no-hc-here"))
+    monkeypatch.setenv("HERDR_APP_BIN", str(tmp_path / "no-herdr-app-here"))  # a staff job's tab: Herdr "down"
+    monkeypatch.setenv("HEARTBEAT_CONSOLE_URL", "http://127.0.0.1:9")  # nothing listens on the discard port
     monkeypatch.setenv("HEARTBEAT_DISPATCH_DIR", str(tmp_path / "jobs"))
     monkeypatch.setenv("PATH", str(tmp_path / "no-bin-here"))
     monkeypatch.delenv("HC_TERMINAL_ID", raising=False)
@@ -1304,7 +1306,7 @@ def staff(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             _staff_seat("software-lead", "Software Lead", "owen-mercer", "Owen Mercer", "code-reviewer"),
             _staff_seat("frontend-developer", "Frontend Developer", "kai-nakamura", "Kai Nakamura", "frontend-developer", reports_to="software-lead"),
             _staff_seat("incident-responder", "Incident Responder", "leo-fischer", "Leo Fischer", "devops-incident-responder", status="paused"),
-            _staff_seat("chief-of-staff", "Chief of Staff", "iris-calderon", "Iris Calderón", "orchestrator", kind="profile"),
+            _staff_seat("chief-of-staff", "Chief of Staff", "avery-fenwick", "Avery Fenwick", "orchestrator", kind="profile"),
             {"id": "penetration-tester", "title": "Penetration Tester", "tier": "employee", "room": "tech", "reports_to": None, "holder": None},
         ],
         "alumni": [{"slug": "marcus-lee", "name": "Marcus Lee", "seat": "penetration-tester", "reason": "test"}],
@@ -1344,7 +1346,7 @@ def test_an_explicit_model_beats_the_personas_and_inherit_passes_none(world: Wor
     ("leo-fischer", dispatch.EXIT_REFUSED, "paused"),
     ("marcus-lee", dispatch.EXIT_REFUSED, "left the company"),
     ("nobody", dispatch.EXIT_USAGE, "nobody on staff"),
-    ("iris-calderon", dispatch.EXIT_REFUSED, "orchestrator"),
+    ("avery-fenwick", dispatch.EXIT_REFUSED, "orchestrator"),
     ("Bad Name!", dispatch.EXIT_USAGE, "staff name"),
 ])
 def test_staff_jobs_are_refused_for_paused_departed_unknown_or_orchestrator_staff(world: World, staff: Path, who, code, words):
@@ -1375,3 +1377,215 @@ def test_wait_and_ls_remember_that_a_job_was_blocked():
     assert "blocked_seen" not in json.loads((root / "agy-c-0004" / "meta.json").read_text(encoding="utf-8"))
     run_json(["ls"], hc, clock)
     assert json.loads((root / "agy-c-0004" / "meta.json").read_text(encoding="utf-8"))["blocked_seen"] is True
+
+
+
+# --------------------------------------------------------------------------- staff jobs open as Herdr tabs
+
+
+class FakeHerdr:
+    """In-process herdr-app: `ls` answers the listing (or fails while the window is down); `do` records the command
+    and answers it. A space.new it answers is listed from then on, the way the real window lists a new space."""
+
+    def __init__(self, *spaces: dict, down: bool = False, answers: dict | None = None, fail: str | None = None) -> None:
+        self.listing = {"spaces": [dict(s, tabs=list(s.get("tabs", []))) for s in spaces]}
+        self.down, self.answers, self.fail = down, dict(answers or {}), fail
+        self.calls: list[list[str]] = []
+        self.binary = "herdr-app"
+
+    def ls(self) -> dict:
+        self.calls.append(["ls"])
+        if self.down:
+            raise RuntimeError("herdr-app ls exited 1: herdr-app: no window is running")
+        return json.loads(json.dumps(self.listing))
+
+    def do(self, command: list[str], need_answer: bool = True) -> dict:
+        self.calls.append(["do", *command])
+        if self.fail:
+            raise RuntimeError(self.fail)
+        answer = dict(self.answers[command[0]])
+        if command[0] == "space.new":
+            self.listing["spaces"].append({"id": answer["space"], "name": command[command.index("--name") + 1], "tabs": []})
+        return answer
+
+
+class FakeLanesConsole:
+    """The Console's GET /api/lanes/<key> for dispatch.py: canned lane rows; any other key is not a lane."""
+
+    def __init__(self, rows: dict | None = None) -> None:
+        self.rows = rows or {}
+        self.calls: list[str] = []
+
+    def lane(self, key: str, fresh: bool = False) -> dict:
+        self.calls.append(key)
+        if key not in self.rows:
+            raise LookupError(f"no lane matches {key!r}")
+        return self.rows[key]
+
+
+class TabHc(FakeHc):
+    """FakeHc that also starts background terminals (`run`) and labels terminals (`label`)."""
+
+    def __init__(self, *terminals: dict, label_error: Exception | None = None) -> None:
+        super().__init__(*terminals)
+        self.runs: list[list[str]] = []
+        self.labels: list[tuple[str, dict]] = []
+        self.label_error = label_error
+
+    def run(self, args: list[str]) -> dict:
+        self.runs.append(args)
+        address = f"t{960 + len(self.runs)}"
+        self.terminals[address] = term(address, args[args.index("--name") + 1], status=IDLE)
+        return {"address": address, "turn": 0}
+
+    def label(self, terminal: str, labels: dict) -> dict:
+        self.calls.append(("label", terminal))
+        if self.label_error is not None:
+            raise self.label_error
+        self.labels.append((terminal, dict(labels)))
+        return {"terminal": terminal, "labels": labels}
+
+
+TAB_TASK = "Fix the price list on the front page of the booking site"
+TAB_NAME = "Robin · Fix the price list on the front…"  # "<first name> · <short job>", 40 characters at most
+
+
+@pytest.fixture
+def acme(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A scratch company (Acme Repairs) with one mechanic, Robin Vale, a scratch catalog, and a `claude` on PATH."""
+    cdir, cat, bin_dir, repo = tmp_path / "company", tmp_path / "catalog", tmp_path / "tab-bin", tmp_path / "shop"
+    for d in (cdir, cat, bin_dir, repo):
+        d.mkdir()
+    (cat / "mechanic.md").write_text("---\nname: mechanic\ndescription: \"Fixes bikes.\"\nmodel: sonnet\n---\n\nYou fix bikes.\n", encoding="utf-8")
+    org = {
+        "schema": 1, "company": {"name": "Acme Repairs", "ceo": "You"}, "rules": {"judge_after": 10, "done_hours": 12},
+        "rooms": [{"id": "workshop", "name": "Workshop", "kind": "department", "head_seat": None, "projects": ["bike-shop"]}],
+        "seats": [
+            _staff_seat("mechanic", "Mechanic", "robin-vale", "Robin Vale", "mechanic"),
+            _staff_seat("chief-of-staff", "Chief of Staff", "avery-fenwick", "Avery Fenwick", "orchestrator", kind="profile"),
+        ],
+        "alumni": [],
+    }
+    (cdir / "org.json").write_text(json.dumps(org), encoding="utf-8")
+    _executable(bin_dir / "claude", "print('claude')\n")
+    monkeypatch.setenv("HEARTBEAT_COMPANY_DIR", str(cdir))
+    monkeypatch.setenv("HEARTBEAT_AGENT_CATALOG", str(cat))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    return repo.resolve()
+
+
+def start_staff(repo: Path, hc: TabHc, herdr: FakeHerdr, console: FakeLanesConsole, *args: str, task: str = TAB_TASK) -> tuple[int, dict]:
+    out, err = io.StringIO(), io.StringIO()
+    argv = ["start", "claude", "--cwd", str(repo), "--task", task, *args, "--json"]
+    code = dispatch.main(argv, hc=hc, herdr=lambda: herdr, console=lambda: console, sleep=lambda _s: None, now=lambda: NOW, out=out, err=err)
+    return code, json.loads(out.getvalue())
+
+
+def argv_json(job: Path) -> str:
+    return json.dumps(["bash", str(job / "run.sh")], separators=(",", ":"))
+
+
+def test_a_staff_job_opens_as_a_tab_in_its_projects_herdr_space_without_taking_focus(acme: Path):
+    herdr = FakeHerdr({"id": "sp-shop", "name": "Bike Shop"}, answers={"tab.new": {"space": "sp-shop", "tab": "tb-new", "terminal": "t950"}})
+    console = FakeLanesConsole({"bike-shop": {"lane": "bike-shop", "project": "bike-shop", "space": {"id": "sp-shop", "name": "Bike Shop", "match": "exact"}}})
+    hc = TabHc()
+    code, result = start_staff(acme, hc, herdr, console, "--as", "robin-vale", "--project", "bike-shop")
+    assert code == 0, result
+    name = result["name"]
+    job = Path(os.environ["HEARTBEAT_DISPATCH_DIR"]) / name
+    assert len(TAB_NAME) <= 40
+    assert herdr.calls == [["ls"], ["do", "tab.new", "--space", "sp-shop", "--name", TAB_NAME, "--folder", str(acme), "--argv", argv_json(job), "--focus", "false"]]
+    assert console.calls == ["bike-shop"]
+    assert hc.runs == []  # no background terminal: the tab's terminal is the job's
+    assert hc.labels == [("t950", {"by": "orchestrator", "runtime": "claude", "mode": "ask", "project": "bike-shop", "job": name})]
+    meta = json.loads((job / "meta.json").read_text(encoding="utf-8"))
+    assert meta["address"] == "t950" and meta["employee"] == "robin-vale"
+    tab = {"space_id": "sp-shop", "space_name": "Bike Shop", "tab_id": "tb-new", "name": TAB_NAME, "placement": "project_space"}
+    assert meta["tab"] == tab
+    assert result["address"] == "t950" and result["placement"] == "project_space" and result["tab"] == tab
+
+
+def test_a_staff_job_with_no_project_space_opens_in_the_office_space_made_once_and_reused(acme: Path):
+    herdr = FakeHerdr({"id": "sp-misc", "name": "Scratch"}, answers={
+        "space.new": {"space": "sp-office", "tab": "tb-1", "terminal": "t951"},
+        "tab.new": {"space": "sp-office", "tab": "tb-2", "terminal": "t952"},
+    })
+    console = FakeLanesConsole({"front-desk": {"lane": "front-desk", "project": "front-desk", "space": None}})
+    hc = TabHc()
+    code, first = start_staff(acme, hc, herdr, console, "--as", "robin-vale")  # no project at all
+    assert code == 0, first
+    code, second = start_staff(acme, hc, herdr, console, "--as", "robin-vale", "--project", "front-desk")  # a project without a space
+    assert code == 0, second
+    code, third = start_staff(acme, hc, herdr, console, "--as", "robin-vale", "--project", "not-a-lane")  # unknown to the Console
+    assert code == 0, third
+    dos = [c for c in herdr.calls if c[0] == "do"]
+    assert [c[1] for c in dos] == ["space.new", "tab.new", "tab.new"]
+    made = dos[0]
+    assert made[made.index("--name") + 1] == "Office" and made[made.index("--tab") + 1] == TAB_NAME and made[-2:] == ["--focus", "false"]
+    assert all(c[c.index("--space") + 1] == "sp-office" and c[-2:] == ["--focus", "false"] for c in dos[1:])
+    assert console.calls == ["front-desk", "not-a-lane"]
+    assert [r["placement"] for r in (first, second, third)] == ["office_space"] * 3
+    assert first["tab"]["space_id"] == "sp-office" and first["tab"]["space_name"] == "Office"
+    assert hc.runs == [] and [t for t, _labels in hc.labels] == ["t951", "t952", "t952"]
+
+
+def test_a_staff_job_runs_as_todays_background_terminal_when_the_herdr_window_is_down(acme: Path):
+    herdr, console, hc = FakeHerdr(down=True), FakeLanesConsole(), TabHc()
+    code, result = start_staff(acme, hc, herdr, console, "--as", "robin-vale", "--project", "bike-shop")
+    assert code == 0, result
+    assert herdr.calls == [["ls"]] and console.calls == []
+    [run] = hc.runs
+    assert run[:4] == ["--bg", "--json", "--name", result["name"]] and labels_of(run) == {"by": "orchestrator", "runtime": "claude", "mode": "ask", "project": "bike-shop"}
+    assert result["placement"] == "background" and result["tab"] is None and result["address"] == "t961"
+    assert "Herdr window is not running" in result["note"]
+    meta = json.loads((Path(os.environ["HEARTBEAT_DISPATCH_DIR"]) / result["name"] / "meta.json").read_text(encoding="utf-8"))
+    assert meta["address"] == "t961" and meta.get("tab") is None
+
+
+def test_a_tab_herdr_refuses_falls_back_to_the_background_terminal(acme: Path):
+    herdr = FakeHerdr({"id": "sp-shop", "name": "Bike Shop"}, fail="herdr-app do tab.new failed: no such space")
+    console = FakeLanesConsole({"bike-shop": {"lane": "bike-shop", "project": "bike-shop", "space": {"id": "sp-shop", "name": "Bike Shop"}}})
+    hc = TabHc()
+    code, result = start_staff(acme, hc, herdr, console, "--as", "robin-vale", "--project", "bike-shop")
+    assert code == 0, result
+    assert len(hc.runs) == 1 and result["placement"] == "background" and "no such space" in result["note"]
+
+
+def test_plain_jobs_session_jobs_and_report_to_parent_jobs_keep_their_background_terminal(acme: Path):
+    herdr, console, hc = FakeHerdr({"id": "sp-shop", "name": "Bike Shop"}), FakeLanesConsole(), TabHc()
+    code, plain = start_staff(acme, hc, herdr, console, "--project", "bike-shop")
+    assert code == 0, plain
+    assert "placement" not in plain and "tab" not in plain  # a plain job's answer is the same as before
+    code, parent = start_staff(acme, hc, herdr, console, "--as", "robin-vale", "--report-to-parent")
+    assert code == 0, parent
+    assert parent["placement"] == "background"
+    assert herdr.calls == [] and len(hc.runs) == 2
+
+
+def test_a_tab_whose_terminal_cannot_be_labelled_is_closed_and_the_start_fails(acme: Path):
+    herdr = FakeHerdr({"id": "sp-office", "name": "Office"}, answers={"tab.new": {"space": "sp-office", "tab": "tb-9", "terminal": "t953"}})
+    hc = TabHc(term("t953", None, status=WORKING, by=None), label_error=dispatch.HcError("error", "labels are read-only"))
+    code, result = start_staff(acme, hc, herdr, FakeLanesConsole(), "--as", "robin-vale")
+    assert code == dispatch.EXIT_ERROR and "labels are read-only" in result["error"]
+    assert ("kill", "t953") in hc.calls and hc.runs == []
+    meta = json.loads((Path(os.environ["HEARTBEAT_DISPATCH_DIR"]) / result["name"] / "meta.json").read_text(encoding="utf-8"))
+    assert meta["closed_at"] and "labels are read-only" in meta["error"]
+
+
+def test_the_tab_name_is_the_first_name_and_a_short_job_of_at_most_40_characters():
+    assert dispatch.tab_name("Robin Vale", TAB_TASK) == TAB_NAME
+    assert dispatch.tab_name("Robin Vale", "Oil the chain") == "Robin · Oil the chain"
+    assert dispatch.tab_name("Robin", "  Tabs\tand   spaces  ") == "Robin · Tabs and spaces"
+    assert len(dispatch.tab_name("Maximiliana-Bartholomew Vale", "x" * 100)) == 40
+
+
+def test_close_knows_a_tab_terminal_by_its_job_label_and_refuses_another_jobs():
+    make_job("robin-tab-0001", address="t950")
+    tab_terminal = {**term("t950", None, status=WORKING), "labels": {"by": "orchestrator", "job": "robin-tab-0001", "herdr.space": "sp-office"}}
+    hc = FakeHc(tab_terminal)
+    code, result = run_json(["close", "robin-tab-0001"], hc)
+    assert code == 0 and result["killed"] is True and result["removed"] is True
+    make_job("robin-tab-0002", address="t951")
+    other = {**term("t951", None, status=WORKING), "labels": {"by": "orchestrator", "job": "somebody-else"}}
+    code, result = run_json(["close", "robin-tab-0002"], FakeHc(other))
+    assert code == dispatch.EXIT_REFUSED

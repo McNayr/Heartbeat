@@ -7,6 +7,8 @@ the way approvals go through approve.py. Only the CEO fires: the Office view's F
 the orchestrator runs it only on his word.
 
   company.py init [--name NAME] [--from FILE] [--json]    start a company from the example roster
+  company.py rename --name NAME [--json]                  give the company a new name
+  company.py later [--json]                               no company yet, and do not ask at startup again
   company.py roster [--json]                              rooms, staff, vacancies and former staff
   company.py check [--json]                               validate org.json against the agent catalog
   company.py build [--json]                               (re)write staff/<slug>.md for everyone on staff
@@ -23,13 +25,20 @@ job folders) unless --stop-live closes them through dispatch.py; their persona f
 they can be hired again; the seat stays, vacant, with candidates from the bench; the ledger records why.
 Nothing is deleted.
 
+Naming: a company's name is 1 to 60 characters (spaces squeezed), without control characters. `init` refuses
+when a company already exists. `rename` writes the new name (the default motto "Loyal to <name> and its CEO."
+follows it), rewrites everyone's persona file, and records `renamed` with the old and new names. `later` leaves
+a small marker (company/.name-later) so the startup check (Heartbeat's preflight.sh) stops asking; the Console's
+Office keeps offering the form, and `init` removes the marker. "Configured" still means company/org.json exists.
+
 Files, in the company folder ($HEARTBEAT_COMPANY_DIR, else $HEARTBEAT_WORKSPACE/company, else the
 Heartbeat workspace's company/):
   org.json          rooms, seats and who holds each seat; alumni (former staff, with the reason)
   staff/<slug>.md   persona files: a preamble naming the person, title, manager and loyalty, then the
                     catalog agent file's body (the catalog file itself never changes)
   alumni/<slug>.md  retired persona files
-  ledger.jsonl      append-only events: hired, fired, paused, resumed, reviewed
+  ledger.jsonl      append-only events: hired, fired, paused, resumed, reviewed, renamed
+  .name-later       `later` was said: the startup check does not ask for a name (no company yet)
 Personas come from the agent catalog ($HEARTBEAT_AGENT_CATALOG, else ~/.claude/agents). Staff jobs are
 dispatch.py jobs started with --as <slug> ($HEARTBEAT_DISPATCH_DIR, else ~/.hermes/cache/dispatch).
 
@@ -63,8 +72,12 @@ VERDICTS = ("accept", "rework", "override")
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$")
 JOB_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 MAX_REASON = 500
+MAX_NAME = 60
+LATER_MARKER = ".name-later"  # in the company folder: "not now" to naming the business (no org.json yet)
 # the 30-seat starter company `init` copies: names and seats, no one's projects (docs/reference/company)
 EXAMPLE = Path(__file__).resolve().parents[1] / "docs" / "reference" / "company" / "org.example.json"
+# the kit ships the agent catalog beside console/: <kit>/agents/claude-code (absent in a plain Console checkout)
+BUNDLED_CATALOG = Path(__file__).resolve().parents[2] / "agents" / "claude-code"
 # words too common in catalog file names to say two personas do the same job
 GENERIC_WORDS = {"engineer", "developer", "expert", "specialist", "pro", "manager", "lead", "analyst", "agent",
                  "architect", "auditor", "reviewer", "tester", "writer", "designer", "orchestrator"}
@@ -89,6 +102,14 @@ def company_dir() -> Path:
 
 def catalog_dir() -> Path:
     return Path(os.environ.get("HEARTBEAT_AGENT_CATALOG") or Path.home() / ".claude" / "agents").expanduser()
+
+
+def catalog_dirs() -> list[Path]:
+    """Where a persona file is looked up: $HEARTBEAT_AGENT_CATALOG alone when set; else ~/.claude/agents, then the
+    catalog the kit ships beside console/ (agents/claude-code), so the Office starts before the catalogs are installed."""
+    if os.environ.get("HEARTBEAT_AGENT_CATALOG"):
+        return [catalog_dir()]
+    return [catalog_dir(), *([BUNDLED_CATALOG] if BUNDLED_CATALOG.is_dir() else [])]
 
 
 def dispatch_dir() -> Path:
@@ -193,16 +214,33 @@ def company_name(org: dict[str, Any]) -> str:
     return str((org.get("company") or {}).get("name") or "the company")
 
 
+def business_name(raw: str | None) -> str:
+    """A company's name as given: spaces squeezed, 1 to MAX_NAME characters, no control characters; else usage."""
+    text = raw or ""
+    name = " ".join(text.split())
+    if not name or len(name) > MAX_NAME or any(unicodedata.category(ch) == "Cc" for ch in text):
+        raise Problem(EXIT_USAGE, f"a business name is 1 to {MAX_NAME} characters, without line breaks or control characters")
+    return name
+
+
+def default_motto(name: str) -> str:
+    return f"Loyal to {name} and its CEO."
+
+
 # --------------------------------------------------------------------------- personas
 
 def read_catalog(agent: str) -> tuple[dict[str, str], str] | None:
     """(frontmatter, body) of a catalog agent file, or None when the catalog lacks it."""
     if not agent or "/" in agent or agent.startswith("."):
         return None
-    path = catalog_dir() / f"{agent}.md"
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
+    text = None
+    for folder in catalog_dirs():
+        try:
+            text = (folder / f"{agent}.md").read_text(encoding="utf-8")
+            break
+        except OSError:
+            continue
+    if text is None:
         return None
     meta: dict[str, str] = {}
     body = text
@@ -470,9 +508,9 @@ def cmd_init(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
         raise Problem(EXIT_ERROR, f"cannot read the example roster {source}: {exc}") from exc
     if not isinstance(org, dict) or not isinstance(org.get("seats"), list) or not isinstance(org.get("rooms"), list):
         raise Problem(EXIT_ERROR, f"{source} is not a roster (it needs rooms and seats)")
-    name = " ".join((args.name or "").split())
+    name = business_name(args.name) if args.name is not None else ""
     if name:
-        org["company"] = {**(org.get("company") or {}), "name": name, "motto": f"Loyal to {name} and its CEO."}
+        org["company"] = {**(org.get("company") or {}), "name": name, "motto": default_motto(name)}
     org.setdefault("alumni", [])
     org.setdefault("rules", {"judge_after": 10, "done_hours": 12})
     cdir.mkdir(parents=True, exist_ok=True)
@@ -488,10 +526,50 @@ def cmd_init(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
                 seat["holder"]["hired_at"] = today
         save_org(org, cdir)
         written = [write_persona(cdir, org, seat) for seat in org["seats"] if seat.get("holder")]
+        (cdir / LATER_MARKER).unlink(missing_ok=True)  # named now: the startup check has nothing to ask
     title = company_name(org)
-    return ({"ok": True, "action": "init", "company": title, "staff": len(written), "folder": str(cdir)},
+    return ({"ok": True, "action": "init", "company": title, "name": title, "staff": len(written), "folder": str(cdir),
+             "message": f"{title} is open, with {len(written)} staff."},
             [f"{title} is open with {len(written)} staff: {cdir / 'org.json'}",
              "See them in the Console's Office view, or run `company.py roster`."])
+
+
+def cmd_rename(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    """Give the company a new name: org.json, the default motto, every persona file, and a `renamed` event."""
+    name = business_name(args.name)
+    cdir = company_dir()
+    with locked(cdir):
+        org = require_org(cdir)
+        old = company_name(org)
+        if name == old:
+            raise Problem(EXIT_CONFLICT, f"the company is already called {name}")
+        block = dict(org.get("company") or {})
+        if not block.get("motto") or block.get("motto") == default_motto(old):
+            block["motto"] = default_motto(name)
+        block["name"] = name
+        org["company"] = block
+        save_org(org, cdir)
+        for seat in org["seats"]:
+            if seat.get("holder"):
+                write_persona(cdir, org, seat)
+        append_ledger(cdir, {"event": "renamed", "old_name": old, "new_name": name})
+    message = f"{old} is now called {name}."
+    return {"ok": True, "action": "rename", "name": name, "old_name": old, "message": message}, [message]
+
+
+def cmd_later(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    """No company yet, and not now: leave the marker so the startup check stops asking (the Office still offers it)."""
+    cdir = company_dir()
+    with locked(cdir):
+        org = load_org(cdir) if (cdir / "org.json").exists() else None
+        if org is not None:
+            raise Problem(EXIT_CONFLICT, f"{company_name(org)} already has its name; rename it with `company.py rename --name`")
+        marker = cdir / LATER_MARKER
+        if not marker.exists():
+            marker.write_text(f"{now_iso()} not now: name the business in the Console's Office, or run company.py init --name. "
+                              "Delete this file to be asked at startup again.\n", encoding="utf-8")
+    message = "Fine: the startup will not ask again. Name your business any time on the Console's Office page."
+    return {"ok": True, "action": "later", "message": message, "marker": str(cdir / LATER_MARKER)}, [message]
 
 
 def cmd_roster(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
@@ -705,7 +783,8 @@ def cmd_scorecard(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
 
 
 COMMANDS = {"init": cmd_init, "roster": cmd_roster, "check": cmd_check, "build": cmd_build, "persona": cmd_persona, "pause": cmd_pause,
-            "resume": cmd_resume, "fire": cmd_fire, "hire": cmd_hire, "review": cmd_review, "scorecard": cmd_scorecard}
+            "resume": cmd_resume, "fire": cmd_fire, "hire": cmd_hire, "review": cmd_review, "scorecard": cmd_scorecard,
+            "rename": cmd_rename, "later": cmd_later}
 
 
 class Parser(argparse.ArgumentParser):
@@ -720,7 +799,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--name", help="the company's name (default: the example's)")
     p.add_argument("--from", dest="source", help="a roster to start from (default: the shipped example)")
     p.add_argument("--json", action="store_true")
-    for name in ("roster", "check", "build"):
+    p = sub.add_parser("rename")
+    p.add_argument("--name", required=True, help=f"the company's new name (1 to {MAX_NAME} characters)")
+    p.add_argument("--json", action="store_true")
+    for name in ("roster", "check", "build", "later"):
         sub.add_parser(name).add_argument("--json", action="store_true")
     p = sub.add_parser("persona")
     p.add_argument("slug")

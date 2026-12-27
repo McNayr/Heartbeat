@@ -1,13 +1,14 @@
 /**
- * The Office's side panels: the employee card (who they are, what they do now, their current job and its review,
- * the scorecard, Pause / Resume and Fire), the approval panel a raised hand opens, the vacancy panel, and the Fire
- * confirmation dialog. Every text is for the CEO, in plain words.
+ * The Office's side panels: the employee card (who they are, what they do now, the Chief of Staff's conversations,
+ * their current job and its review, the scorecard, Pause / Resume and Fire), the approval panel a raised hand opens,
+ * the vacancy panel, and the Fire confirmation dialog. Every text is for the CEO, in plain words.
  */
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { Link } from 'react-router'
 import { Pause, Play, UserX } from 'lucide-react'
-import { useAgentDetail } from '../../api/queries'
-import type { FireRequest, HerdrAgent, Office, Scorecard, StaffMember, Vacancy } from '../../api/types'
+import { useAgentDetail, usePortfolio } from '../../api/queries'
+import type { FireRequest, HerdrAgent, Office, OfficeConversation, Scorecard, StaffMember, Vacancy } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { absoluteTime, relativeTime } from '../../lib/time'
 import { ApprovalControls } from '../agents/ApprovalControls'
@@ -23,6 +24,7 @@ import {
   jobStateText,
   modeLabel,
   modelLabel,
+  paneStateText,
   roomColour,
   runtimeLabel,
   seatHolderLabel,
@@ -32,6 +34,7 @@ import {
   type OfficeActionKind,
   type OfficeOutcome,
 } from './office'
+import { ShowInHerdrButton } from './ShowInHerdr'
 
 const when = (iso: string | null | undefined) => (iso ? `${absoluteTime(iso)} (${relativeTime(iso)})` : '—')
 
@@ -196,6 +199,56 @@ function ReviewActions({ staff, pending, onReview }: { staff: StaffMember; pendi
   )
 }
 
+function ConversationRow({ c, office, projectName }: { c: OfficeConversation; office: Office; projectName: (slug: string) => string }) {
+  const room = c.room ? office.rooms.find((r) => r.id === c.room) : undefined
+  const where = c.kind === 'chat' ? 'Here in the Console' : room ? [room.name, c.project ? projectName(c.project) : null].filter(Boolean).join(' · ') : 'Not linked to a project'
+  return (
+    <li data-testid="conversation" data-kind={c.kind} className="rounded-md border border-line bg-white/[0.02] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <span className="text-[12.5px] font-medium text-fg">{c.label}</span>
+        <span className="inline-flex items-center gap-1.5 text-[11.5px] text-fg-2">
+          <span aria-hidden className={cn('size-1.5 rounded-full', c.state === 'working' && 'anim-pulse')} style={{ background: statusColor(c.state === 'blocked' ? 'blocked' : c.state) }} />
+          {paneStateText(c.state)}
+        </span>
+      </div>
+      <p className="mt-0.5 text-[11.5px] text-fg-3">{where}</p>
+      {c.activity && <p className="mt-0.5 text-[12px] leading-relaxed text-fg-2">{c.activity}</p>}
+      <div className="mt-1.5">
+        {c.kind === 'chat' ? (
+          <Link to="/chat" className="text-[12px] font-medium text-accent hover:underline">
+            Open the chat
+          </Link>
+        ) : (
+          c.terminal && <ShowInHerdrButton terminal={c.terminal} what={c.label} />
+        )}
+      </div>
+    </li>
+  )
+}
+
+/** The Chief of Staff is every Hermes the CEO talks to: the Console chat and his Hermes panes in Herdr. */
+function Conversations({ staff, office }: { staff: StaffMember; office: Office }) {
+  const portfolio = usePortfolio()
+  const names = useMemo(() => new Map((portfolio.data?.projects ?? []).map((p) => [p.slug, p.name])), [portfolio.data])
+  const projectName = (slug: string) => names.get(slug) ?? slug
+  const list = staff.conversations ?? []
+  const first = firstName(staff.name)
+  return (
+    <Section title="Conversations">
+      {list.length === 0 ? (
+        <p className="text-[12.5px] text-fg-3">No conversations right now.</p>
+      ) : (
+        <ul aria-label={`${first}'s conversations`} className="space-y-2">
+          {list.map((c, i) => (
+            <ConversationRow key={`${c.kind}-${c.terminal ?? c.run_id ?? i}`} c={c} office={office} projectName={projectName} />
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 text-[11.5px] leading-relaxed text-fg-3">Every Hermes you talk to is {first}: in the Console chat, or in a Herdr window you opened.</p>
+    </Section>
+  )
+}
+
 function ScorecardView({ card }: { card: Scorecard }) {
   const enough = card.jobs_finished >= card.judge_after
   const share = card.judge_after > 0 ? Math.min(1, card.jobs_finished / card.judge_after) : 1
@@ -248,6 +301,7 @@ export function EmployeeCard({ staff, asked, gone, office, outcome, pending, onC
   const job = staff.job
   const busy = pending != null
   const first = firstName(staff.name)
+  const isChief = chiefOfStaff(office)?.slug === staff.slug
 
   const confirmFire = async (req: FireRequest) => {
     setFireError(null)
@@ -294,6 +348,8 @@ export function EmployeeCard({ staff, asked, gone, office, outcome, pending, onC
         </Section>
 
         {(staff.status === 'blocked' || asked.status === 'blocked') && !gone && <ApprovalBlock staff={staff} asked={asked} onAnswered={onApprovalAnswered} />}
+
+        {isChief && !gone && <Conversations staff={staff} office={office} />}
 
         {job && (
           <Section title="Current job">

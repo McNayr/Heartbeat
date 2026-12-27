@@ -46,6 +46,13 @@ else
   "$BASE/scripts/session_usage_init.sh"
 fi
 
+# Office (operator request 2026-12-26): with no company yet, one line asks the agent to ask the user once for the
+# business's name (scripts/office_name_check.sh: a file check, silent once named or put off with "not now").
+office_line="$(bash "$BASE/scripts/office_name_check.sh" "$BASE" 2>/dev/null || true)"
+if [ -n "$office_line" ]; then
+  printf '\n%s\n' "$office_line"
+fi
+
 printf '\nPreflight complete.\n'
 printf 'Continue with:\n'
 printf '  1. %s\n' "$BASE/START_HERE.md"

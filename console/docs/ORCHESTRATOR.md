@@ -209,6 +209,17 @@ the operator runs `claude auth login`, and `codex` failed inside its mise shim.
 
 ## The company: staff jobs (2026-12-26)
 
+Update 2026-12-26 20:37: a staff job (`start … --as`) opens as a Herdr tab named "<first name> · <job>" (40
+characters at most) in its project's space (the lane's space, else the project's), else in a space called "Office"
+(made once with `space.new`, then reused), through `herdr-app do tab.new … --focus false`: it never takes focus or
+switches spaces. The tab's terminal gets the usual hc labels plus `job=<name>`; if labelling fails, the tab is closed
+and the start fails, and a Herdr timeout fails the start rather than risk running the job twice. With the Herdr window
+down, the job runs as before in a background `hc run --bg` terminal. `meta.json` gains `tab`; the start result gains
+`placement` (`project_space` | `office_space` | `background`) and prints "on screen: Herdr tab … (focus unchanged)".
+Plain, session and report-to-parent jobs keep the background terminal. The Office page's Show in Herdr runs
+`lanes.py focus <terminal>`. Live probe 2026-12-26: a `sleep` job opened as a tab in the SRV07 space with the focus
+unchanged, then was closed.
+
 McNayr Industries (Heartbeat `plans/2026-12-26-mcnayr-industries.md`) makes the operator the CEO of a
 company of 30 named staff. The orchestrator is its Chief of Staff, Iris Calderón (the profile's
 `SOUL.md`, **The company** section): it turns his words into directives and hands them to staff.

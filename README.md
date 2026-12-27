@@ -37,6 +37,7 @@ If you can describe it, an agent can start on it. Some things to ask for:
 | "Write down what we learned about solar panels in my notes." | With the vault brain, agents save what they find in your Obsidian notes and look it up again later. |
 | "Help me find out whether my business idea could work." | Business skills go through the idea, the market and the paperwork, one step at a time. |
 | "Check this folder for passwords before I share it." | The opsec skill scans it for secrets and personal details before anything goes public. |
+| "Let me talk with my Chief of Staff out loud." | The Console's Chat page has a microphone button: talk, pause, and she answers on screen and out loud. It's free: your voice becomes text on your own computer, and her replies use Microsoft's free online voice. |
 | "Run my agents like a company and show me who is doing what." | Your agents become named staff in an org chart, with you as the CEO. The Console's Office page shows who is working, who needs you and who is done, and you can pause anyone or let them go. |
 
 All of it carries over from day to day: close the window tonight, type `hb`

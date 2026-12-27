@@ -5,7 +5,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { qk } from '../../api/queries'
-import type { HerdrAgent, Office, OfficeRoom, StaffActionResult, StaffMember, StaffStatus, StaffTier, Vacancy } from '../../api/types'
+import type { HerdrAgent, Office, OfficeRoom, StaffActionResult, StaffMember, StaffStatus, StaffTier, Vacancy, Visitor } from '../../api/types'
 import { parseTs } from '../../lib/time'
 
 // ------------------------------------------------------------------ words
@@ -62,7 +62,7 @@ export function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] ?? name
 }
 
-/** "Kai Nakamura" → "KN", "Sofía Marrero" → "SM", "Iris" → "I". */
+/** "Robin Vale" → "RV", "Inés Ortega" → "IO", "Avery" → "A". */
 export function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean)
   const first = Array.from(words[0] ?? '?')[0] ?? '?'
@@ -353,9 +353,62 @@ export function seatHolderLabel(office: Office, seat: string | null): string {
   return v ? `${v.title} (vacant)` : seat
 }
 
-/** The orchestrator profile (the Chief of Staff), who hires. */
+/** The Chief of Staff, who hires: the chief-of-staff seat's holder, else the orchestrator profile's. */
 export function chiefOfStaff(office: Office): StaffMember | null {
-  return office.staff.find((s) => s.agent_kind === 'profile') ?? null
+  return office.staff.find((s) => s.seat === 'chief-of-staff') ?? office.staff.find((s) => s.agent_kind === 'profile') ?? null
+}
+
+// ------------------------------------------------------------------ every door: panes and conversations
+
+const PANE_STATE_TEXT: Record<string, string> = {
+  working: 'Working',
+  blocked: 'Waiting for you',
+  idle: 'Idle',
+  done: 'Done',
+  error: 'Stopped with a problem',
+  unknown: 'No status',
+}
+
+/** A pane's or a conversation's state, in sentence case. */
+export function paneStateText(state: string | null | undefined): string {
+  if (!state) return 'No status'
+  return PANE_STATE_TEXT[state] ?? state
+}
+
+/** "Claude Code in Heartbeat / 2" when the app and the Herdr space are known, else the backend's own label. */
+export function visitorTitle(v: Visitor): string {
+  if (v.app && v.space) return `${runtimeLabel(v.app)} in ${v.space} / ${v.tab || 'main'}`
+  return v.label
+}
+
+/** Who opened a visitor, in plain words ('' when the backend does not say). */
+export function startedByText(v: Visitor, chief: StaffMember | null): string {
+  switch (v.started_by) {
+    case 'you':
+      return 'Started by you'
+    case 'chief_of_staff':
+      return chief ? `Started by ${firstName(chief.name)}` : 'Started by your Chief of Staff'
+    case 'agent':
+      return 'Started by another agent'
+    default:
+      return ''
+  }
+}
+
+/** Agent panes the CEO started himself whose project belongs to this room (they sit in the room, not the lobby). */
+export function roomVisitors(office: Office, roomId: string): Visitor[] {
+  return office.visitors.filter((v) => v.started_by === 'you' && !v.conversation_of && v.room === roomId)
+}
+
+/** The lobby: every visitor that is neither one of the Chief of Staff's conversations nor seated in a room. */
+export function lobbyVisitors(office: Office): Visitor[] {
+  const rooms = new Set(office.rooms.map((r) => r.id))
+  return office.visitors.filter((v) => !v.conversation_of && !(v.started_by === 'you' && v.room && rooms.has(v.room)))
+}
+
+/** "Show in Herdr" is offered for a Herdr terminal. */
+export function canShowInHerdr(v: Visitor): boolean {
+  return v.source === 'herdr' && !!v.terminal
 }
 
 // ------------------------------------------------------------------ actions

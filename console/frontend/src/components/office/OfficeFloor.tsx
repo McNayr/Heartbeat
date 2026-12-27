@@ -1,8 +1,9 @@
 /**
  * The Office floor: a top-down plan drawn with DOM, CSS and inline SVG. Rooms come from the API in its order and
  * wrap like a building's wings (flex-wrap, so the Tab order follows the rooms); each person sits at a desk posed by
- * status, paused people sit on the breakroom sofa, vacant seats are dashed desks, and live agents that are not on
- * staff wait in the lobby.
+ * status, paused people sit on the breakroom sofa, vacant seats are dashed desks, agent panes the CEO started
+ * himself sit in their project's room ("started by you"), and other live agents that are not on staff wait in the
+ * lobby. The Chief of Staff's own Hermes panes are her conversations, on her card.
  */
 import { useId, useMemo, useState, type CSSProperties } from 'react'
 import { Check, Flag, Info, Pause, Star } from 'lucide-react'
@@ -13,16 +14,24 @@ import { parseTs } from '../../lib/time'
 import { CoffeeMachine, EmptyDesk, ExecutiveDesk, Figure, Plant, VisitorFigure, type Setting } from './Figure'
 import {
   bubbleLabel,
+  canShowInHerdr,
+  chiefOfStaff,
   desksPerRow,
   eventTime,
+  lobbyVisitors,
   matchesSearch,
+  paneStateText,
   planFloor,
   roomColour,
+  roomVisitors,
   staffLabel,
+  startedByText,
   statusColor,
   vacancyLabel,
+  visitorTitle,
   type RoomPlan,
 } from './office'
+import { ShowInHerdrButton } from './ShowInHerdr'
 
 export interface FloorHandlers {
   onOpenStaff: (s: StaffMember) => void
@@ -141,6 +150,35 @@ interface RoomProps {
   company: string | null
   projectName: (slug: string) => string
   handlers: FloorHandlers
+  /** Agent panes the CEO started himself for this room's projects. */
+  guests: Visitor[]
+}
+
+/** An agent pane the CEO opened himself, seated in its project's room. */
+function RoomVisitors({ visitors, projectName }: { visitors: Visitor[]; projectName: (slug: string) => string }) {
+  if (!visitors.length) return null
+  return (
+    <ul className="office-room-visitors" aria-label="Started by you">
+      {visitors.map((v) => {
+        const title = visitorTitle(v)
+        return (
+          <li key={v.id} data-testid="office-room-visitor" className="office-visitor office-room-visitor" title={v.activity ?? undefined}>
+            <VisitorFigure id={v.id} />
+            <span className="min-w-0">
+              <span className="office-visitor-label">{title}</span>
+              <span className="office-visitor-state">
+                <span className={cn('office-dot', v.state === 'working' && 'anim-pulse')} style={{ background: statusColor(v.state === 'blocked' ? 'blocked' : v.state) }} aria-hidden />
+                Started by you · {paneStateText(v.state)}
+                {v.project ? ` · ${projectName(v.project)}` : ''}
+              </span>
+              {v.activity && <span className="office-visitor-activity">{v.activity}</span>}
+              {canShowInHerdr(v) && <ShowInHerdrButton terminal={v.terminal!} what={title} />}
+            </span>
+          </li>
+        )
+      })}
+    </ul>
+  )
 }
 
 const SHOWN_PROJECTS = 3
@@ -227,7 +265,7 @@ function roomBasis(plan: RoomPlan): number {
   }
 }
 
-function Room({ plan, hasBreakroom, needle, company, projectName, handlers }: RoomProps) {
+function Room({ plan, hasBreakroom, needle, company, projectName, handlers, guests }: RoomProps) {
   const { room } = plan
   const colour = roomColour(room.id)
   const nameId = useId()
@@ -297,7 +335,10 @@ function Room({ plan, hasBreakroom, needle, company, projectName, handlers }: Ro
           </p>
         )}
       </header>
-      <div className="office-room-body">{body}</div>
+      <div className="office-room-body">
+        {body}
+        <RoomVisitors visitors={guests} projectName={projectName} />
+      </div>
       <RoomFooter plan={plan} projectName={projectName} />
     </section>
   )
@@ -314,7 +355,8 @@ const VISITOR_STATE: Record<string, string> = {
 
 const VISITOR_SOURCE: Record<string, string> = { herdr: 'Terminal', hermes: 'Hermes', claude_code: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' }
 
-function Lobby({ visitors }: { visitors: Visitor[] }) {
+function Lobby({ visitors, office }: { visitors: Visitor[]; office: Office }) {
+  const chief = chiefOfStaff(office)
   const nameId = useId()
   return (
     <section aria-labelledby={nameId} data-testid="office-lobby" className="office-room office-lobby" style={{ '--room': '#94a3b8' } as CSSProperties}>
@@ -336,16 +378,19 @@ function Lobby({ visitors }: { visitors: Visitor[] }) {
           <ul className="office-visitors" aria-label="Visitors">
             {visitors.map((v) => {
               const state = VISITOR_STATE[v.state] ?? v.state
+              const title = visitorTitle(v)
+              const by = startedByText(v, chief)
               return (
                 <li key={`${v.source}-${v.id}`} data-testid="office-visitor" className="office-visitor" title={v.activity ?? undefined}>
                   <VisitorFigure id={v.id} />
                   <span className="min-w-0">
-                    <span className="office-visitor-label">{v.label}</span>
+                    <span className="office-visitor-label">{title}</span>
                     <span className="office-visitor-state">
                       <span className={cn('office-dot', v.state === 'working' && 'anim-pulse')} style={{ background: statusColor(v.state === 'blocked' ? 'blocked' : v.state) }} aria-hidden />
-                      {VISITOR_SOURCE[v.source] ?? v.source}, {state}
+                      {by ? `${by}, ${state}` : `${VISITOR_SOURCE[v.source] ?? v.source}, ${state}`}
                     </span>
                     {v.activity && <span className="office-visitor-activity">{v.activity}</span>}
+                    {canShowInHerdr(v) && <ShowInHerdrButton terminal={v.terminal!} what={title} />}
                   </span>
                 </li>
               )
@@ -367,9 +412,9 @@ export function OfficeFloor({ office, needle, handlers }: { office: Office; need
   return (
     <div className="office-rooms" data-testid="office-floor">
       {plan.rooms.map((rp) => (
-        <Room key={rp.room.id} plan={rp} hasBreakroom={plan.hasBreakroom} needle={needle} company={office.company?.name ?? null} projectName={projectName} handlers={handlers} />
+        <Room key={rp.room.id} plan={rp} hasBreakroom={plan.hasBreakroom} needle={needle} company={office.company?.name ?? null} projectName={projectName} handlers={handlers} guests={roomVisitors(office, rp.room.id)} />
       ))}
-      <Lobby visitors={office.visitors} />
+      <Lobby visitors={lobbyVisitors(office)} office={office} />
     </div>
   )
 }

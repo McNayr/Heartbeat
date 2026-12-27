@@ -95,13 +95,13 @@ def add_ledger(world: dict[str, Path], *events: dict) -> None:
 def test_without_a_roster_the_office_says_how_to_start(world: dict[str, Path], tmp_path: Path):
     view = office.build_office(tmp_path / "empty", world["jobs"], snapshot(), orchestrator_busy=False, now=NOW)
     assert view["configured"] is False and view["staff"] == [] and view["rooms"] == []
-    assert "company.py init" in view["setup_hint"]
+    assert view["setup_hint"] == "No company yet. Name your business to open your Office." and view["can_start"] is True  # no command to type
 
 
 def test_rooms_staff_and_reporting_lines_come_from_the_roster(world: dict[str, Path]):
     view = build(world)
     assert view["configured"] is True and view["company"]["name"] == "Test Industries"
-    assert [(r["id"], r["head"]) for r in view["rooms"]] == [("ceo", "iris-calderon"), ("tech", "daniel-kessler"), ("breakroom", None)]
+    assert [(r["id"], r["head"]) for r in view["rooms"]] == [("ceo", "avery-fenwick"), ("tech", "daniel-kessler"), ("breakroom", None)]
     kai = person(view, "kai-nakamura")
     assert kai["reports_to"] == "owen-mercer" and kai["reports_to_seat"] == "software-lead"
     assert kai["manager_label"] == "Owen Mercer, Software Lead" and kai["tier"] == "employee" and kai["room"] == "tech"
@@ -154,7 +154,7 @@ def test_a_job_whose_terminal_vanished_without_an_exit_is_an_error(world: dict[s
     assert kai["status"] == "error" and "terminal is gone" in kai["activity"]
 
 
-def test_paused_staff_show_paused_and_iris_works_while_the_orchestrator_runs(world: dict[str, Path]):
+def test_paused_staff_show_paused_and_the_chief_works_while_the_orchestrator_runs(world: dict[str, Path]):
     org = json.loads(json.dumps(ORG))
     org["seats"][3]["holder"]["status"] = "paused"
     write_org(world, org)
@@ -162,9 +162,9 @@ def test_paused_staff_show_paused_and_iris_works_while_the_orchestrator_runs(wor
     view = build(world, row("t15", "kai-job-5", "working"), busy=True)
     assert person(view, "kai-nakamura")["status"] == "paused"
     assert person(view, "kai-nakamura")["job"]["state"] == "working"  # the job it had still shows
-    iris = person(view, "iris-calderon")
-    assert iris["status"] == "working" and iris["agent_kind"] == "profile"
-    assert person(build(world), "iris-calderon")["status"] == "idle"
+    chief = person(view, "avery-fenwick")
+    assert chief["status"] == "working" and chief["agent_kind"] == "profile"
+    assert person(build(world), "avery-fenwick")["status"] == "idle"
 
 
 def test_vacancies_alumni_and_the_ticker(world: dict[str, Path]):
@@ -176,7 +176,7 @@ def test_vacancies_alumni_and_the_ticker(world: dict[str, Path]):
     add_ledger(world, {"at": "2026-12-26T11:00:00-04:00", "event": "fired", "slug": "kai-nakamura", "name": "Kai Nakamura", "reason": "Kept breaking the build"},
                {"at": "2026-12-26T09:00:00-04:00", "event": "paused", "slug": "owen-mercer", "name": "Owen Mercer"})
     view = build(world)
-    assert [s["slug"] for s in view["staff"]] == ["iris-calderon", "daniel-kessler", "owen-mercer"]
+    assert [s["slug"] for s in view["staff"]] == ["avery-fenwick", "daniel-kessler", "owen-mercer"]
     [vacant] = view["vacancies"]
     assert vacant["seat"] == "frontend-developer" and vacant["candidates"][0] == "frontend-developer" and vacant["room"] == "tech"
     [gone] = view["alumni"]
@@ -193,8 +193,12 @@ def test_visitors_are_live_agents_no_staff_job_explains(world: dict[str, Path]):
                  row("t3", "hermes-main", "working", activity="Reading MISSION_BOARD.md", program="hermes"),
                  row("t4", "old", "done", lifecycle="finished"),
                  row("t5", "zsh", "idle", role="pane", program="zsh"))
-    assert view["visitors"] == [{"id": "t3", "source": "herdr", "label": "hermes in Heartbeat / main", "state": "working",
-                                 "activity": "Reading MISSION_BOARD.md", "blocked_kind": None, "terminal": "t3"}]
+    old_fields = {"id": "t3", "source": "herdr", "label": "hermes in Heartbeat / main", "state": "working",
+                  "activity": "Reading MISSION_BOARD.md", "blocked_kind": None, "terminal": "t3"}
+    [visitor] = view["visitors"]
+    assert {k: visitor[k] for k in old_fields} == old_fields  # the old fields keep their meaning; the rest is additive
+    assert visitor["app"] == "hermes" and visitor["started_by"] == "you" and visitor["space"] == "Heartbeat"
+    assert visitor["conversation_of"] == view["chief_of_staff"]  # his own Hermes pane is the Chief of Staff
 
 
 # --------------------------------------------------------------------------- the routes

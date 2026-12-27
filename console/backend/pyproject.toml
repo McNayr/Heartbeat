@@ -9,6 +9,14 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "pydantic>=2.7",
     "sse-starlette>=2.1",
+    "pyyaml>=6.0",  # the voice settings in the Hermes config (voice.py reads only its stt/tts keys)
+    # Voice (voice.py), free parts only. faster-whisper listens on this computer. Its compiled pieces
+    # (ctranslate2, onnxruntime, av) have Python 3.14 wheels only on the platforms below; elsewhere (an Intel
+    # Mac, 32-bit Linux) the Console starts without it and the voice status says so.
+    "faster-whisper>=1.2.1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23') or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
+    # faster-whisper 1.2.1 calls av.open(metadata_errors=...), which PyAV 19 removed: keep av below 19.
+    "av>=11,<19; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23') or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
+    "edge-tts>=7.0",  # the free Microsoft voice that speaks the replies (pure Python; needs internet)
 ]
 
 [project.scripts]

@@ -689,6 +689,59 @@
   color: var(--color-fg-2);
 }
 
+/* ------------------------------------------------------------------ every door: panes he started, Show in Herdr */
+
+.office-room-visitors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-line);
+}
+.office-room-visitor {
+  border-style: dashed;
+}
+.office-herdr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 3px;
+}
+.office-herdr-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--color-fg-2);
+  transition: border-color 150ms, color 150ms;
+}
+.office-herdr-btn:enabled:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
+  color: var(--color-fg);
+}
+.office-herdr-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.office-herdr-outcome {
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: normal;
+}
+.office-herdr-outcome.is-ok {
+  color: var(--color-active);
+}
+.office-herdr-outcome.is-error {
+  color: var(--color-attention);
+}
+
 /* ------------------------------------------------------------------ legend and ticker */
 
 .office-legend {

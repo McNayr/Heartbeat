@@ -24,6 +24,8 @@ import { stepSummary } from '../components/chat/toolNames'
 import { WorkingBar, type WorkingPhase } from '../components/chat/WorkingBar'
 import { Kbd } from '../components/ui/Chip'
 import { Markdown } from '../components/ui/Markdown'
+import { VoiceButton, VoiceStatusLine } from '../components/voice/VoiceButton'
+import { useVoiceChat, type Reply } from '../components/voice/useVoiceChat'
 import { cn } from '../lib/cn'
 import { clockTime } from '../lib/time'
 
@@ -79,6 +81,15 @@ function MessageBubble({ role, text, at }: { role: ConversationRole; text: strin
 const firstLine = (text: string) => {
   const line = text.split('\n').find((l) => l.trim()) ?? ''
   return line.length > 80 ? `${line.slice(0, 79)}…` : line
+}
+
+/** The newest reply in the conversation, for voice to say. */
+function newestReply(items: ReturnType<typeof buildConversation>): Reply | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!
+    if (item.kind === 'message' && item.role === 'assistant') return { key: item.key, text: item.text, at: item.at }
+  }
+  return null
 }
 
 export function ChatView() {
@@ -145,8 +156,31 @@ export function ChatView() {
     if (!result.ok && result.reason === 'busy') setDraft((d) => d || text) // not sent: keep the words
   }
 
+  // Part 3: talk with her. His spoken words are sent like typed ones; approvals stay buttons (the fallback stream's
+  // OK counts as waiting until its turn ends: only the card knows when it was answered).
+  const voice = useVoiceChat({
+    busy,
+    typing: draft !== '',
+    approval: run?.approval != null || run?.status === 'waiting_for_approval' || (turn?.approvals.length ?? 0) > 0,
+    latestReply: newestReply(items),
+    send: async (text) => {
+      const result = await chat.send(text)
+      if (!result.ok && result.reason === 'busy') setDraft((d) => d || text) // not sent: keep the words
+      return result.ok
+    },
+    blocked: unconfigured ? 'The chat isn’t set up yet, so voice can’t start.' : null,
+  })
+
   return (
-    <section aria-label="Chat view" className="flex size-full" data-orchestrator={orchestratorState}>
+    <section
+      aria-label="Chat view"
+      className="flex size-full"
+      data-orchestrator={orchestratorState}
+      onPointerDown={(e) => {
+        // a click anywhere stops her talking (the voice button has its own click)
+        if (voice.view.phase === 'speaking' && !(e.target instanceof Element && e.target.closest('[data-voice-button]'))) voice.stopSpeaking()
+      }}
+    >
       {/* F-AUTO: only this click arms the auto check; Activity's "open in chat", a reload and New chat stay quiet. */}
       <ChatSidebar chats={chats} openId={openId} state={sidebarState} onOpen={chat.openFromSidebar} onNew={chat.newChat} />
 
@@ -271,6 +305,7 @@ export function ChatView() {
               data-testid="chat-composer"
               className="min-h-[40px] flex-1 resize-none bg-transparent px-2 py-1 text-[13px] text-fg placeholder:text-fg-4 focus:outline-none"
             />
+            <VoiceButton view={voice.view} name={voice.name} onPress={voice.press} />
             <button
               type="submit"
               disabled={disabled || !draft.trim()}
@@ -284,6 +319,7 @@ export function ChatView() {
           </div>
           <div className="mx-auto mt-1.5 flex max-w-[860px] items-center gap-2 text-[10.5px] text-fg-4">
             <Kbd>Enter</Kbd> send <Kbd>Shift</Kbd>+<Kbd>Enter</Kbd> newline
+            <VoiceStatusLine view={voice.view} name={voice.name} />
             {chat.notice && (
               <span role="status" data-testid="chat-notice" className="ml-auto text-[11.5px] text-unranked">
                 {chat.notice}

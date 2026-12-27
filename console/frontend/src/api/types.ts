@@ -598,6 +598,10 @@ export interface LaneResumeResult {
 // GET /api/office, POST /api/office/staff/{slug}/fire|pause|resume, POST /api/office/jobs/{name}/review
 // (API_CONTRACT "GET /api/office", added 2026-12-26): the operator's company as an office, its rooms, its staff and
 // what each person is doing. The backend only reads; the actions run scripts/company.py.
+// Every door (added 2026-12-26, additive): the Chief of Staff's `conversations`, the visitors' `started_by` / room
+// fields and POST /api/office/show/{terminal} ("Show in Herdr", scripts/lanes.py focus).
+// Name your business (added 2026-12-26, additive): POST /api/office/company {name} starts the company,
+// POST /api/office/company/rename {name} renames it (both run scripts/company.py).
 
 export type OfficeRoomKind = 'office' | 'boardroom' | 'department' | 'breakroom' | (string & {})
 
@@ -692,6 +696,31 @@ export interface StaffMember {
   job: OfficeJob | null
   approval: OfficeApproval | null
   scorecard: Scorecard
+  /** The Chief of Staff's conversations (every other person: empty; missing from older backends). */
+  conversations?: OfficeConversation[]
+}
+
+/**
+ * One conversation of the Chief of Staff: an active Console chat run (`chat`), or a Hermes pane the CEO opened in
+ * Herdr (`herdr`), placed in a room through the Lanes join (its space's lane gives the project, the project the room).
+ */
+export interface OfficeConversation {
+  kind: 'chat' | 'herdr' | (string & {})
+  /** "Console chat" or "Hermes in <space> / <tab>". */
+  label: string
+  /** working | blocked (waiting for the CEO) | idle | done | error | unknown */
+  state: string
+  activity: string | null
+  blocked_kind: HerdrBlockedKind | null
+  /** The pane's terminal (POST /api/office/show/{terminal}); null for a chat. */
+  terminal: string | null
+  run_id: string | null
+  session_id: string | null
+  project: string | null
+  /** The room id whose projects hold `project`; null when unknown. */
+  room: string | null
+  space: string | null
+  tab: string | null
 }
 
 export interface Vacancy {
@@ -723,6 +752,17 @@ export interface Visitor {
   activity: string | null
   blocked_kind: HerdrBlockedKind | null
   terminal: string | null
+  /** The app Herdr reports (hermes, claude, codex, agy …). The fields below are missing from older backends. */
+  app?: string | null
+  /** `you`: the CEO opened it; `chief_of_staff`: a dispatch job; `agent`: another agent started it. */
+  started_by?: 'you' | 'chief_of_staff' | 'agent' | (string & {}) | null
+  project?: string | null
+  /** The room its project belongs to; null: the lobby. */
+  room?: string | null
+  space?: string | null
+  tab?: string | null
+  /** The Chief of Staff's slug when this is one of her Hermes panes (drawn on her card, not on the floor). */
+  conversation_of?: string | null
 }
 
 export interface OfficeEvent {
@@ -742,6 +782,10 @@ export interface Office {
   configured: boolean
   generated_at: string
   setup_hint?: string | null
+  /** Not configured: true when a company can be started here (false: a roster exists but cannot be read). */
+  can_start?: boolean
+  /** The Chief of Staff's slug (the chief-of-staff seat, else the orchestrator profile's holder). */
+  chief_of_staff?: string | null
   company: OfficeCompany | null
   rules: { judge_after: number; done_hours: number }
   rooms: OfficeRoom[]
@@ -777,6 +821,39 @@ export interface FireRequest {
 
 export interface PauseRequest {
   note?: string
+}
+
+/** POST /api/office/show/{terminal}: scripts/lanes.py focus's result (errors too: 400, 404, 502, 503, 504). */
+export interface ShowInHerdrResult {
+  ok: boolean
+  terminal: string | null
+  /** `shown` when it worked. */
+  action: string | null
+  /** One plain line for a person. */
+  message: string
+  error: string | null
+  reason: string | null
+  space_id?: string | null
+  tab_id?: string | null
+}
+
+/** POST /api/office/company and POST /api/office/company/rename: `{name}`, 1 to 60 characters. */
+export interface CompanyNameRequest {
+  name: string
+}
+
+/** The answer of starting or renaming the company (errors too: 400 usage, 409 conflict, 502, 504). */
+export interface CompanyActionResult {
+  ok: boolean
+  action: 'start' | 'rename' | (string & {}) | null
+  /** One plain line for a person. */
+  message: string
+  error: string | null
+  reason: string | null
+  /** The company's name after the change. */
+  name?: string | null
+  /** Rename: the name before. */
+  old_name?: string | null
 }
 
 /** The contract also has `override` (he overruled the employee); the Office view offers accept and rework only. */

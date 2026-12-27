@@ -10,6 +10,7 @@ The orchestrator and the Heartbeat Console (POST /api/lanes/{key}/resume) use th
   lanes.py resume <lane> [--new] [--no-focus] [--dry-run] [--json] [--url URL] [--row -]
   lanes.py pin <lane> <space> [--json] [--url URL]
   lanes.py unpin <lane> [--json] [--url URL]
+  lanes.py focus <terminal> [--dry-run] [--json]  show one terminal in the Herdr window (the Office's "Show in Herdr")
 
 resume takes the lane row from stdin (--row -, the way the Console passes it) or GET /api/lanes/<lane>?fresh=1,
 then does the first that applies:
@@ -32,6 +33,9 @@ exists, else ~/.cache/heartbeat-console/lane-starts.json; records 90 s old are d
 detected Hermes in it (found in the row, else in `herdr-app ls`): "shown", or "found" with --no-focus, so a
 double click or a second request never starts a second Hermes. Resumes run one at a time under an flock on
 <that file>.lock (waiting up to 18 s); without the lock nothing starts. --dry-run reads the record, takes no lock.
+
+focus checks that `herdr-app ls` lists the terminal, then runs herdr-app do agent.focus --terminal <t>, the call
+resume's step 1 makes. The Console runs it only when the operator clicks "Show in Herdr"; --dry-run only reads ls.
 
 pin resolves <space> in `herdr-app ls` by id, exact name, squash-equal name, then a unique squash prefix, and
 writes {"version": 1, "pins": {<lane>: {space_id, space_name, pinned_at}}} to $HEARTBEAT_CONSOLE_LANES_FILE
@@ -78,6 +82,7 @@ HERMES = "hermes-hb"  # $HEARTBEAT_LANES_HERMES overrides it
 AGENT_ORDER = {"blocked": 0, "working": 1, "idle": 2, "done": 3, "error": 4, None: 5}  # which agent `resume` shows
 HERDR_DOWN = "the Herdr window is not running; open it and retry"
 PINS_VERSION = 1
+TERMINAL_RE = re.compile(r"^(?:[A-Za-z0-9_-]{1,32}/)?[A-Za-z0-9_-]{1,40}$")  # t1f, or machine/t1f
 START_GRACE_S = 90  # how long a start this script made counts as the lane's agent before herdr-app detects it
 LOCK_WAIT_S = 18.0  # a resume waits this long for another to finish (inside the Console's 20 s for the script)
 
@@ -912,6 +917,31 @@ def cmd_unpin(args: argparse.Namespace, ctx: Context, result: dict[str, Any]) ->
     return EXIT_OK, [result["message"]], None
 
 
+def cmd_focus(args: argparse.Namespace, ctx: Context, result: dict[str, Any]) -> Outcome:
+    """Show one terminal in the Herdr window (the Office's "Show in Herdr"): the terminal must be in `herdr-app ls`."""
+    terminal = args.terminal
+    if not TERMINAL_RE.match(terminal or ""):
+        raise Usage(f"not a terminal address (like t1f, or machine/t1f): {terminal!r}")
+    result.update(terminal=terminal, dry_run=bool(args.dry_run))
+    herdr = ctx.herdr()
+    found = find_terminal(_ls(herdr), terminal)
+    if found is None:
+        raise Failure(EXIT_NOT_FOUND, f"the Herdr window does not show terminal {terminal} any more")
+    space, tab = found
+    where = f"{space.get('name') or space.get('id')} / {tab.get('name') or tab.get('id')}"
+    command = ["agent.focus", "--terminal", terminal]
+    result.update(action="shown", space_id=space.get("id"), tab_id=tab.get("id"), argv=[herdr.binary, "do", *command])
+    if args.dry_run:
+        result["message"] = f"Would show {where} in Herdr."
+        return EXIT_OK, [result["message"], "would run: " + shlex.join(result["argv"])], None
+    try:
+        herdr.do(command, need_answer=False)
+    except HerdrError as exc:
+        raise Failure(EXIT_ERROR, exc.message) from exc
+    result["message"] = f"Showed {where} in Herdr."
+    return EXIT_OK, [result["message"]], None
+
+
 # --------------------------------------------------------------------------- the command line
 
 
@@ -938,12 +968,15 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     pin.add_argument("space", help="space id or name")
     unpin = sub.add_parser("unpin", help="remove a lane's pin")
     unpin.add_argument("lane")
-    for command in (ls, show, resume, pin, unpin):
+    focus = sub.add_parser("focus", help="show one terminal in the Herdr window")
+    focus.add_argument("terminal", help="its address, like t1f")
+    focus.add_argument("--dry-run", action="store_true", help="read the window and print the herdr-app command; run nothing")
+    for command in (ls, show, resume, pin, unpin, focus):
         command.add_argument("--json", action="store_true", help="print JSON")
         command.add_argument("--url", default=None, help=f"Heartbeat Console base URL (default $HEARTBEAT_CONSOLE_URL or {DEFAULT_URL})")
     args = parser.parse_args(argv)
     if not args.command:
-        raise Usage("a command is required: ls, show, resume, pin or unpin")
+        raise Usage("a command is required: ls, show, resume, pin, unpin or focus")
     return args
 
 
@@ -956,7 +989,7 @@ def blank_result() -> dict[str, Any]:
 
 
 COMMANDS: dict[str, Callable[[argparse.Namespace, Context, dict[str, Any]], Outcome]] = {
-    "ls": cmd_ls, "show": cmd_show, "resume": cmd_resume, "pin": cmd_pin, "unpin": cmd_unpin,
+    "ls": cmd_ls, "show": cmd_show, "resume": cmd_resume, "pin": cmd_pin, "unpin": cmd_unpin, "focus": cmd_focus,
 }
 
 

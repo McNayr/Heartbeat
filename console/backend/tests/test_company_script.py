@@ -1,4 +1,4 @@
-"""scripts/company.py: the one script that changes the company (McNayr Industries part 2).
+"""scripts/company.py: the one script that changes the company (the Office).
 
 The roster (company/org.json), the persona files (company/staff, company/alumni) and the ledger
 (company/ledger.jsonl) live in a scratch company folder per test; the agent catalog and the dispatch job
@@ -45,7 +45,7 @@ ORG = {
     ],
     "seats": [
         {"id": "chief-of-staff", "title": "Chief of Staff", "tier": "management", "room": "ceo", "reports_to": None,
-         "holder": {"slug": "iris-calderon", "name": "Iris Calderón", "kind": "profile", "agent": "orchestrator",
+         "holder": {"slug": "avery-fenwick", "name": "Avery Fenwick", "kind": "profile", "agent": "orchestrator",
                     "model": None, "hired_at": "2026-12-26", "status": "active"}},
         {"id": "cto", "title": "Chief Technology Officer", "tier": "management", "room": "tech", "reports_to": None,
          "holder": {"slug": "daniel-kessler", "name": "Daniel Kessler", "kind": "catalog", "agent": "architect-reviewer",
@@ -133,7 +133,7 @@ def make_job(world: Path, name: str, employee: str | None, *, started: str = "20
 # --------------------------------------------------------------------------- roster, check, personas
 
 def test_slugs_fold_accents_and_spaces():
-    assert company.slugify("Iris Calderón") == "iris-calderon"
+    assert company.slugify("Avery Fenwick") == "avery-fenwick"
     assert company.slugify("Tomás Reyes") == "tomas-reyes"
     assert company.slugify("  Ana  Colón! ") == "ana-colon"
 
@@ -168,7 +168,7 @@ def test_build_writes_persona_files_with_a_preamble_and_leaves_the_catalog_alone
     assert "loyal to Test Industries and its CEO" in body
     assert "You are a senior frontend-developer." in body and "## Checklist" in body
     assert (world / "catalog" / "frontend-developer.md").read_bytes() == before
-    iris = (world / "company" / "staff" / "iris-calderon.md").read_text(encoding="utf-8")
+    iris = (world / "company" / "staff" / "avery-fenwick.md").read_text(encoding="utf-8")
     assert "orchestrator" in iris and "Chief of Staff" in iris
 
 
@@ -372,3 +372,107 @@ def test_the_example_the_kit_ships_is_a_valid_company_without_anyones_projects(w
     assert all(r.get("projects") == [] for r in example["rooms"])
     assert example["alumni"] == [] and example["company"]["ceo"] == "You"
     assert all(s["holder"].get("hired_at") is None for s in example["seats"] if s.get("holder"))
+
+
+
+# --------------------------------------------------------------------------- name your business: rename, later
+
+
+def test_rename_renames_the_company_records_it_and_rewrites_the_personas(world: Path):
+    run("build")
+    code, ans = run("rename", "--name", "  Acme    Repairs ")
+    assert code == 0, ans
+    assert ans["ok"] is True and ans["action"] == "rename" and ans["old_name"] == "Test Industries" and ans["name"] == "Acme Repairs"
+    assert ans["message"] == "Test Industries is now called Acme Repairs."
+    made = org(world)
+    assert made["company"]["name"] == "Acme Repairs"
+    assert made["company"]["motto"] == "Loyal to Acme Repairs and its CEO."  # the default motto follows the name
+    [event] = [e for e in ledger(world) if e["event"] == "renamed"]
+    assert event["old_name"] == "Test Industries" and event["new_name"] == "Acme Repairs" and event["at"]
+    personas = [p.read_text(encoding="utf-8") for p in sorted((world / "company" / "staff").glob("*.md"))]
+    assert personas and all("at Acme Repairs" in text and "Test Industries" not in text for text in personas)  # everyone works for the new name
+
+
+def test_rename_keeps_a_motto_the_ceo_wrote_himself(world: Path):
+    custom = org(world)
+    custom["company"]["motto"] = "Fix it right the first time."
+    (world / "company" / "org.json").write_text(json.dumps(custom), encoding="utf-8")
+    code, ans = run("rename", "--name", "Acme Repairs")
+    assert code == 0, ans
+    assert org(world)["company"]["motto"] == "Fix it right the first time."
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "x" * 61, "Acme\x07Repairs", "Acme\nRepairs"])
+def test_rename_refuses_a_name_that_is_empty_too_long_or_has_control_characters(world: Path, bad: str):
+    code, ans = run("rename", "--name", bad)
+    assert code == 2 and ans["reason"] == "usage" and "1 to 60 characters" in ans["message"]
+    assert org(world)["company"]["name"] == "Test Industries" and ledger(world) == []
+
+
+def test_rename_to_the_same_name_or_without_a_company_is_refused(world: Path, monkeypatch: pytest.MonkeyPatch):
+    code, ans = run("rename", "--name", "Test Industries")
+    assert code == 4 and ans["reason"] == "conflict" and ledger(world) == []
+    monkeypatch.setenv("HEARTBEAT_COMPANY_DIR", str(world / "nobody-here"))
+    code, ans = run("rename", "--name", "Acme Repairs")
+    assert code == 1 and "no company yet" in ans["message"]
+    assert not (world / "nobody-here" / "org.json").exists()
+
+
+def test_later_leaves_a_marker_only_while_there_is_no_company_and_init_clears_it(world: Path, monkeypatch: pytest.MonkeyPatch):
+    code, ans = run("later")
+    assert code == 4 and ans["reason"] == "conflict"  # a company exists: nothing to put off
+    assert not (world / "company" / company.LATER_MARKER).exists()
+    fresh = world / "fresh"
+    monkeypatch.setenv("HEARTBEAT_COMPANY_DIR", str(fresh))
+    code, ans = run("later")
+    assert code == 0 and ans["ok"] is True and ans["action"] == "later"
+    assert ans["message"] == "Fine: the startup will not ask again. Name your business any time on the Console's Office page."
+    marker = fresh / company.LATER_MARKER
+    assert marker.is_file() and not (fresh / "org.json").exists()  # "configured" still means org.json exists
+    assert run("later")[0] == 0  # saying it twice is fine
+    example = world / "example.json"
+    example.write_text(json.dumps(ORG), encoding="utf-8")
+    code, ans = run("init", "--name", "Acme Repairs", "--from", str(example))
+    assert code == 0, ans
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("bad", ["x" * 61, "Acme\tRepairs"])
+def test_init_refuses_a_name_that_is_too_long_or_has_control_characters(world: Path, monkeypatch: pytest.MonkeyPatch, bad: str):
+    fresh = world / "fresh"
+    monkeypatch.setenv("HEARTBEAT_COMPANY_DIR", str(fresh))
+    example = world / "example.json"
+    example.write_text(json.dumps(ORG), encoding="utf-8")
+    code, ans = run("init", "--name", bad, "--from", str(example))
+    assert code == 2 and ans["reason"] == "usage"
+    assert not (fresh / "org.json").exists()
+
+
+def test_init_says_in_one_line_that_the_company_is_open(world: Path, monkeypatch: pytest.MonkeyPatch):
+    fresh = world / "fresh"
+    monkeypatch.setenv("HEARTBEAT_COMPANY_DIR", str(fresh))
+    example = world / "example.json"
+    example.write_text(json.dumps(ORG), encoding="utf-8")
+    code, ans = run("init", "--name", "Acme Repairs", "--from", str(example))
+    assert code == 0 and ans["message"] == "Acme Repairs is open, with 4 staff." and ans["name"] == "Acme Repairs"
+
+
+
+def test_without_a_catalog_setting_a_persona_missing_at_home_comes_from_the_kits_own_catalog(world: Path, monkeypatch: pytest.MonkeyPatch):
+    """A kit user who skipped installing the agent catalogs can still start the Office: the kit ships them beside console/."""
+    kit = world / "kit"
+    bundled = kit / "agents" / "claude-code"
+    bundled.mkdir(parents=True)
+    (bundled / "mechanic.md").write_text("---\nname: mechanic\ndescription: \"Fixes bikes.\"\nmodel: inherit\n---\n\nYou fix bikes.\n", encoding="utf-8")
+    home = world / "home"
+    (home / ".claude" / "agents").mkdir(parents=True)  # Claude Code's own folder, without the catalog
+    monkeypatch.delenv("HEARTBEAT_AGENT_CATALOG")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(company, "BUNDLED_CATALOG", bundled)
+    front, body = company.read_catalog("mechanic")
+    assert front["name"] == "mechanic" and "You fix bikes." in body
+    assert company.read_catalog("not-anywhere") is None
+    (home / ".claude" / "agents" / "mechanic.md").write_text("---\nname: mechanic\ndescription: \"Mine.\"\n---\n\nMy own mechanic.\n", encoding="utf-8")
+    assert "My own mechanic." in company.read_catalog("mechanic")[1]  # the user's own file wins
+    monkeypatch.setenv("HEARTBEAT_AGENT_CATALOG", str(world / "catalog"))
+    assert company.read_catalog("mechanic") is None  # an explicit catalog is the only one

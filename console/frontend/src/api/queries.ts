@@ -4,8 +4,8 @@
  * invalidates queries on `agents|board|portfolio` events.
  */
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { api, ApiError } from './client'
-import type { AgentSource, ChatRequest } from './types'
+import { api, apiBase, ApiError, fixtureResponse, usingFixtures } from './client'
+import type { AgentSource, ChatRequest, CompanyActionResult, ShowInHerdrResult } from './types'
 import { useLive } from '../state/live'
 
 export const qk = {
@@ -83,6 +83,71 @@ export function useChat() {
       void qc.invalidateQueries({ queryKey: qk.agents })
     },
   })
+}
+
+// ------------------------------------------------------------------ office: Show in Herdr, start and rename
+
+/** Plain words for an Office answer whose body says nothing itself. */
+const OFFICE_STATUS_TEXT: Record<number, string> = {
+  400: 'That was not accepted.',
+  404: 'Herdr does not show that any more.',
+  409: 'That has already happened.',
+  502: 'Something went wrong behind the scenes.',
+  503: 'The Herdr window is not running.',
+  504: 'That took too long; look again in a moment.',
+}
+
+function officeText(status: number, body: unknown): string {
+  const b = typeof body === 'object' && body !== null ? (body as { message?: unknown; error?: unknown }) : null
+  if (b && typeof b.message === 'string' && b.message.trim()) return b.message
+  if (b && typeof b.error === 'string' && b.error.trim()) return b.error
+  if (typeof body === 'string' && body.trim()) return body.trim().slice(0, 300)
+  return OFFICE_STATUS_TEXT[status] ?? (status < 400 ? 'Done.' : `The Console answered ${status}.`)
+}
+
+/**
+ * POST an Office action and return its result object. Never throws on an HTTP status (the body carries the plain
+ * message); only an unreachable backend rejects. Fixture mode answers from fixtures/index.ts.
+ */
+async function postOffice<T extends { ok: boolean; message: string; error: string | null; reason: string | null }>(path: string, payload: object, base: Omit<T, 'ok' | 'message' | 'error' | 'reason'>): Promise<T> {
+  let status: number
+  let body: unknown
+  if (usingFixtures()) {
+    ;({ status, body } = fixtureResponse('POST', path))
+    body = structuredClone(body)
+  } else {
+    const res = await fetch(`${apiBase()}${path}`, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    status = res.status
+    const text = await res.text()
+    try {
+      body = text ? JSON.parse(text) : null
+    } catch {
+      body = text
+    }
+  }
+  const fields: Partial<T> = typeof body === 'object' && body !== null ? (body as Partial<T>) : {}
+  const ok = typeof fields.ok === 'boolean' ? fields.ok : status < 400
+  const message = officeText(status, body)
+  return { ...base, error: null, reason: null, ...fields, ok, message } as T
+}
+
+/** "Show in Herdr": bring one terminal into view in the Herdr window. Runs only when the CEO clicks. */
+export function showInHerdr(terminal: string): Promise<ShowInHerdrResult> {
+  return postOffice<ShowInHerdrResult>(`/api/office/show/${encodeURIComponent(terminal)}`, {}, { terminal, action: null })
+}
+
+/** Start the company with its name (company.py init --name). */
+export function startCompany(name: string): Promise<CompanyActionResult> {
+  return postOffice<CompanyActionResult>('/api/office/company', { name }, { action: 'start' })
+}
+
+/** Rename the company (company.py rename --name). */
+export function renameCompany(name: string): Promise<CompanyActionResult> {
+  return postOffice<CompanyActionResult>('/api/office/company/rename', { name }, { action: 'rename' })
 }
 
 export function isApiError(e: unknown): e is ApiError {

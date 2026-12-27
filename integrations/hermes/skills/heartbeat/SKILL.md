@@ -29,6 +29,17 @@ candidates (name, state, next move), and the one you recommend. Make no other
 call until the user picks. With no projects yet, offer to register the first
 one (`PROJECTS.md`).
 
+An `Office: no company yet` line in the preflight output: in the same reply,
+ask once, "What's your business called? It goes on your Office." When they
+answer with a name (1 to 60 characters), run that line's `init --name
+"<name>"` command with their exact words, then tell them their Office is open
+under that name and has a Rename button. When they say not now, run the
+line's `later` command and tell them the startup won't ask again; the Office
+page keeps its "Start my company" box. No answer: ask nothing more this
+session. Never make up a name, never run either command without their answer,
+and never ask them to type it: you run it. If init says a company already
+exists, point them to Rename.
+
 `resume <project>`, or a project already named: run
 `cd "$HEARTBEAT_HOME/hermes-bag" && python3 -m hermes_bag.cli prime --project <slug>`
 and `"$HEARTBEAT_HOME/scripts/console_up.sh"` together, then open in order
