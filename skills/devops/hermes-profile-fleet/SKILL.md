@@ -58,8 +58,12 @@ helpers: `scripts/hermes_create_profile.py`, `scripts/orchestrator-gateway.sh` i
   `skill_view(name='hermes-agent', file_path='references/approvals.md')`)
   gets every such command denied at `approvals.timeout`.
 - Keep a standalone profile gateway running outside any session as a transient user unit:
-  `systemd-run --user --quiet --collect --unit=<name> -p WorkingDirectory=<repo> <repo>/scripts/orchestrator-gateway.sh run`
-  (start-if-down recipe: `local-system-resources` `references/background-services.md`). It outlives the
+  `systemd-run --user --quiet --collect --unit=<name> -p WorkingDirectory=<repo> -p TimeoutStopSec=90 <repo>/scripts/orchestrator-gateway.sh run`
+  (start-if-down recipe: `local-system-resources` `references/background-services.md`). Keep
+  `TimeoutStopSec=90`: the gateway drains turns for up to 60 s (cron 30 s) on SIGTERM and warns
+  "Stale systemd unit detected" below 90 s, and Omarchy gives user units 2 s
+  (`/etc/systemd/user.conf.d/10-faster-shutdown.conf`), so a stop or restart would cut a turn mid-drain.
+  A transient unit's properties are fixed at creation: stop the unit and start it again to apply a change. It outlives the
   pane and session, starts from the user manager's environment (no `HERMES_*` markers), and ends at logout
   or reboot. Liveness: its API `/health`, the unit, or `gateway.lock` pid + start time (`local-agent-stores`),
   never `pgrep` on `-p <p> gateway run`. A client that checks the API once at its own startup (a chat bridge

@@ -118,10 +118,15 @@ start_bg() { # unit description [VAR=value ...] -- command...
   while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done
   shift
   if have_systemd; then
-    local -a sets=()
+    local -a sets=() props=(-p WorkingDirectory="$REPO")
     for e in "${envs[@]}"; do sets+=("--setenv=$e"); done
+    # The orchestrator gateway drains in-flight turns for up to 60 s (cron 30 s) when
+    # stopped, and warns at start when its unit allows less than 90 s. User units get the
+    # manager's DefaultTimeoutStopSec, 2 s on Omarchy (/etc/systemd/user.conf.d/
+    # 10-faster-shutdown.conf): --restart, --stop, logout or shutdown would cut a turn.
+    [ "$unit" = "$U_ORCH" ] && props+=(-p TimeoutStopSec=90)
     systemd-run --user --quiet --collect --unit="$unit" --description="$desc" \
-      -p WorkingDirectory="$REPO" "${sets[@]}" "$@" >/dev/null 2>&1
+      "${props[@]}" "${sets[@]}" "$@" >/dev/null 2>&1
   else # no user bus: detach into its own session, log under $RUNDIR
     (cd "$REPO" && env "${envs[@]}" setsid -f nohup "$@" >>"$RUNDIR/$unit.log" 2>&1 </dev/null)
   fi

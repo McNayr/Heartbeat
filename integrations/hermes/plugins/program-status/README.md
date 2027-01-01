@@ -30,4 +30,6 @@ terminal:
   client_env_passthrough: [PROGRAM_STATUS_TTY, HC_TERMINAL_ID]
 ```
 
+Background subagents (`delegate_task`): a turn that ends while its subagents run stays `working` ("N subagents running in the background") until the last `subagent_stop`, then reports `done` with the turn's reply.
+
 Behaviour, evidence and caveats: `integrations/herdr/HERMES_IN_HERDR.md` §1.

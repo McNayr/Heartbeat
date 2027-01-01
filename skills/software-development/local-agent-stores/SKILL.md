@@ -115,6 +115,21 @@ Reference implementation + fixtures live there; reuse them instead of re-derivin
   Sibling dirs `<session>/tool-results/` are not sessions.
 - `history.jsonl`: `{display, timestamp(ms), project, sessionId}` — best first-prompt fallback.
 
+## Sign-in state (presence and status only)
+- Claude Code: `claude auth status` prints JSON (`loggedIn`, `authMethod`, `configDirectory`,
+  `loginExpiresAt`). A present `~/.claude/.credentials.json` does not mean signed in. The TUI starts
+  signed out without stopping and shows only `Not logged in · run /login` at its top right, so the user
+  can believe he is signed in: read his pane (`hc read --lines 0 <t>`, `herdr-app` skill) and quote that
+  line. At `/login` he picks his Claude subscription; "API usage billing" charges per token.
+- Hermes keeps its own Anthropic sign-in, so Hermes works while Claude Code is signed out.
+  `agent/anthropic_credentials.py` resolves `ANTHROPIC_TOKEN`/`CLAUDE_CODE_OAUTH_TOKEN`, then
+  `ANTHROPIC_API_KEY`, then Hermes OAuth grants in `auth.json` `credential_pool.anthropic`
+  (`source: manual:hermes_pkce`), then Claude Code's credentials file as a borrowed fallback. Print pool
+  entries' `source`, `last_status` and `expires_at_ms`, with token values reduced to their length.
+- The config dir can be an Omarchy agent account's home instead of `~/.claude`: `claude auth status`
+  names it (`configDirectory`), and `omarchy-agent-account-home claude` prints the active account's home
+  (empty: the default dir). Dispatcher details: `local-system-resources`, "Find what actually runs".
+
 ## Codex (`~/.codex`)
 - `sessions/YYYY/MM/DD/rollout-<ts>-<id>.jsonl`: line 0 `session_meta` (payload id, cwd, model_provider);
   `turn_context.payload.model` holds the model; `response_item` payload types `message`

@@ -284,27 +284,78 @@ def build_hooks(reporter: Reporter, redact=None) -> dict:
     # Sessions whose blocked msg already is the pre_approval_request one ("<description>: <command>");
     # the approval's own on_human_input_request (the command alone) must not replace it.
     approval_reported: set[str] = set()
+    # Parent session -> its live subagents (child session ids). A turn that ends while background
+    # subagents still run is not done: the pane stays `working` until the last one stops.
+    children: dict[str, set[str]] = {}
+    in_turn: set[str] = set()
+    lock = threading.Lock()
+
+    def _background_msg(n: int) -> str:
+        return f"{n} subagent{'s' if n != 1 else ''} running in the background"
+
+    def _settle(sid: str) -> None:
+        """The turn is over: `done` with its reply, or `working` while its subagents still run."""
+        with lock:
+            n = len(children.get(sid, ()))
+        if n:
+            reporter.report(sid, "working", msg=_background_msg(n))
+        else:
+            reporter.report(sid, "done", msg=done_msg.get(sid))
 
     def pre_llm_call(**kw):
-        reporter.report(_session_of(kw), "working", msg=str(kw.get("user_message") or ""))
+        sid = _session_of(kw)
+        in_turn.add(sid)
+        reporter.report(sid, "working", msg=str(kw.get("user_message") or ""))
         return None  # a string return would be injected into the user message
 
     def post_llm_call(**kw):
         sid = _session_of(kw)
-        text = str(kw.get("assistant_response") or "")
-        done_msg[sid] = text
-        reporter.report(sid, "done", msg=text)
+        in_turn.discard(sid)
+        done_msg[sid] = str(kw.get("assistant_response") or "")
+        _settle(sid)
 
     def on_session_end(**kw):
         sid = _session_of(kw)
+        in_turn.discard(sid)
         if kw.get("failed"):
             reporter.report(sid, "error")
         elif kw.get("interrupted"):
             reporter.report(sid, "idle")
         elif kw.get("completed"):
             if reporter.state(sid) != "done":
-                reporter.report(sid, "done", msg=done_msg.get(sid))
-        done_msg.pop(sid, None)
+                _settle(sid)
+        with lock:
+            live = bool(children.get(sid))
+        if not live:
+            done_msg.pop(sid, None)  # kept while subagents run: the last one's stop reports it
+
+    def subagent_start(**kw):
+        parent, child = str(kw.get("parent_session_id") or ""), str(kw.get("child_session_id") or "")
+        if not parent or not child:
+            return
+        with lock:
+            children.setdefault(parent, set()).add(child)
+
+    def subagent_stop(**kw):
+        parent, child = str(kw.get("parent_session_id") or ""), str(kw.get("child_session_id") or "")
+        with lock:
+            live = children.get(parent)
+            if not live or child not in live:
+                return
+            live.discard(child)
+            left = len(live)
+            if not left:
+                children.pop(parent, None)
+        if parent in in_turn:
+            return  # the parent's own turn still runs; its end reports the state
+        if left:
+            reporter.report(parent, "working", msg=_background_msg(left))
+        else:
+            reporter.report(parent, "done", msg=done_msg.pop(parent, None))
+
+    def _drop_children(sid: str) -> None:
+        with lock:
+            children.pop(sid, None)
 
     def on_human_input_request(**kw):
         sid = _session_of(kw)
@@ -335,16 +386,23 @@ def build_hooks(reporter: Reporter, redact=None) -> dict:
         reporter.report(sid, "working")
 
     def agent_loop_stopped(**kw):
-        reporter.report(_session_of(kw), "idle")
+        sid = _session_of(kw)
+        in_turn.discard(sid)
+        _drop_children(sid)  # an interrupt stops the subagents with the turn
+        reporter.report(sid, "idle")
 
     def forget(**kw):
         sid = _session_of(kw)
         done_msg.pop(sid, None)
         approval_reported.discard(sid)
+        in_turn.discard(sid)
+        _drop_children(sid)
         reporter.forget(sid)
         for old in (kw.get("old_session_id"),):
             if old:
                 approval_reported.discard(str(old))
+                in_turn.discard(str(old))
+                _drop_children(str(old))
                 reporter.forget(str(old))
 
     return {
@@ -356,6 +414,8 @@ def build_hooks(reporter: Reporter, redact=None) -> dict:
         "pre_approval_request": pre_approval_request,
         "post_approval_response": post_approval_response,
         "agent_loop_stopped": agent_loop_stopped,
+        "subagent_start": subagent_start,
+        "subagent_stop": subagent_stop,
         "on_session_finalize": forget,
         "on_session_reset": forget,
         "on_session_delete": forget,

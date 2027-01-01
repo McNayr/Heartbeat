@@ -206,6 +206,84 @@ class HookMappingTests(unittest.TestCase):
         self.assertEqual(set(registered), set(self.plugin.build_hooks(self.reporter)))
 
 
+class BackgroundSubagentTests(unittest.TestCase):
+    """A turn that ends while its subagents still run keeps the pane `working` until the last one stops."""
+
+    def setUp(self):
+        self.plugin = _load_plugin()
+        self.sent = []
+        self.reporter = self.plugin.Reporter(resolve=lambda _sid: "/dev/pts/5",
+                                             write=lambda _p, data: self.sent.append(data))
+        self.hooks = self.plugin.build_hooks(self.reporter, redact=lambda text: text)
+
+    def start(self, child, parent="s1"):
+        self.hooks["subagent_start"](parent_session_id=parent, parent_turn_id="turn-1", parent_subagent_id=None,
+                                     child_session_id=child, child_subagent_id="sa-" + child,
+                                     child_role="leaf", child_goal="read a slice")
+
+    def stop(self, child, parent="s1"):
+        self.hooks["subagent_stop"](parent_session_id=parent, parent_turn_id="turn-1", child_session_id=child,
+                                    child_role="leaf", child_summary="done", child_status="completed",
+                                    tool_call_history=[], duration_ms=1000)
+
+    def test_turn_end_with_live_subagents_stays_working_and_says_how_many(self):
+        self.hooks["pre_llm_call"](session_id="s1", user_message="compare", platform="cli")
+        self.start("c1")
+        self.start("c2")
+        self.hooks["post_llm_call"](session_id="s1", assistant_response="Five readers are out.", platform="cli")
+        self.hooks["on_session_end"](session_id="s1", completed=True, failed=False, interrupted=False, platform="cli")
+        self.assertEqual(self.reporter.state("s1"), "working")
+        self.assertEqual(_msg_of(self.sent[-1]), "2 subagents running in the background")
+
+    def test_last_subagent_stopping_reports_done_with_the_turns_reply(self):
+        self.hooks["pre_llm_call"](session_id="s1", user_message="compare", platform="cli")
+        self.start("c1")
+        self.start("c2")
+        self.hooks["post_llm_call"](session_id="s1", assistant_response="Readers are out.", platform="cli")
+        self.stop("c1")
+        self.assertEqual(_msg_of(self.sent[-1]), "1 subagent running in the background")
+        self.stop("c2")
+        self.assertEqual(self.sent[-1], self.plugin.encode_report("done", msg="Readers are out."))
+
+    def test_subagents_finishing_inside_the_turn_leave_it_working(self):
+        self.hooks["pre_llm_call"](session_id="s1", user_message="compare", platform="cli")
+        self.start("c1")
+        self.stop("c1")
+        self.assertEqual(self.reporter.state("s1"), "working")
+        self.hooks["post_llm_call"](session_id="s1", assistant_response="All in.", platform="cli")
+        self.assertEqual(self.sent[-1], self.plugin.encode_report("done", msg="All in."))
+
+    def test_a_new_turn_while_subagents_run_then_ends_working_again(self):
+        self.start("c1")
+        self.hooks["post_llm_call"](session_id="s1", assistant_response="out", platform="cli")
+        self.hooks["pre_llm_call"](session_id="s1", user_message="ok, tell me when ready", platform="cli")
+        self.hooks["post_llm_call"](session_id="s1", assistant_response="Will do.", platform="cli")
+        self.assertEqual(self.reporter.state("s1"), "working")
+        self.stop("c1")
+        self.assertEqual(self.sent[-1], self.plugin.encode_report("done", msg="Will do."))
+
+    def test_subagents_of_other_sessions_do_not_count(self):
+        self.start("c9", parent="s2")
+        self.hooks["post_llm_call"](session_id="s1", assistant_response="done here", platform="cli")
+        self.assertEqual(self.reporter.state("s1"), "done")
+
+    def test_interrupt_and_forget_drop_the_subagents(self):
+        self.start("c1")
+        self.hooks["agent_loop_stopped"](session_key="s1", platform="cli", reason="user_interrupt")
+        self.hooks["post_llm_call"](session_id="s1", assistant_response="stopped", platform="cli")
+        self.assertEqual(self.reporter.state("s1"), "done")
+        self.start("c2")
+        self.hooks["on_session_finalize"](session_id="s1", platform="cli")
+        self.stop("c2")  # a late stop for a forgotten session sends nothing
+        self.assertIsNone(self.reporter.state("s1"))
+
+    def test_a_stop_without_a_start_is_ignored(self):
+        self.hooks["post_llm_call"](session_id="s1", assistant_response="done", platform="cli")
+        before = list(self.sent)
+        self.stop("never-started")
+        self.assertEqual(self.sent, before)
+
+
 class ApprovalMessageTests(unittest.TestCase):
     """The blocked msg of an approval: "<description>: <command>", the command redacted, or no command."""
 

@@ -133,7 +133,8 @@ space.new` only when the user should SEE a new tab/space. Details in
   plus your own `--label k=v`) along with `template`, `argv` and `exit_code`;
   `hc ls --json` rows do not, so find labelled jobs with `hc get`.
 - Messaging running agents from a script (a mode switch, a broadcast): list
-  them with `hc ls --json`. Each terminal has `address`, `agent` (such as
+  them with `hc ls --json`. Each row's id is `address` (such as `t3f`; there
+  is no `id` key); rows also carry `agent` (such as
   `hermes` or `bash`), `where` (space / tab), `cwd`, `status` and `turn`;
   `done` means idle after a turn. `cwd` is only where the pane started:
   Hermes panes start in `$HOME` and reach projects through absolute paths.

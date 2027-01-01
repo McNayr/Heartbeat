@@ -1,6 +1,6 @@
 # Workflow Rules
 
-Last updated: 2026-12-09
+Last updated: 2027-01-01
 
 The short version of how every session operates, on every runtime.
 
@@ -46,6 +46,15 @@ The short version of how every session operates, on every runtime.
 - A component cannot certify itself: an eval run by the system under test is
   recorded as self-reported until independently checked.
 - Verify before and after significant changes.
+- **Proof rule.** A fix reads verified only with a recorded proof: the command,
+  its output, and where it is written down (a doc, a chronology line, or the
+  test output in the save file). Without one, report it as fixed but unverified.
+- **Red probe.** A check counts only after it has failed a known-bad case once.
+  Before trusting a new check or a changed one, run it against input it must
+  reject and record that it failed. A check that has never failed proves nothing.
+  Evidence: the LifeOS comparison, plans/research/2027-01-01-lifeos-comparison/
+  (LifeOS v10.0.311.1 README: "a check counts only after it has failed a known-bad
+  case once"; its Report tool's red-probe rule).
 
 ## Terminal Rules
 
