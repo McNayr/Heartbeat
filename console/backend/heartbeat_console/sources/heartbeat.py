@@ -547,10 +547,12 @@ class HeartbeatSource:
         return None
 
     def project(self, slug: str) -> dict[str, Any] | None:
+        """``errors`` is this reading's own: it can be newer than the portfolio's."""
+        _, errors = self._read_check()
         project = self._find(slug)
         if project is None:
             return None
-        return {**project, "handoff": find_handoff_pack(project["home"])}
+        return {**project, "handoff": find_handoff_pack(project["home"]), "errors": errors}
 
     def context(self, slug: str, projects: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
         """``projects`` is a portfolio's list already read; without it every project is read."""

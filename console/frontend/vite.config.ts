@@ -2,9 +2,13 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vitest/config'
 
-// Dev server binds to loopback only; /api is proxied to the FastAPI backend
-// so `npm run dev` works against a live backend, and `VITE_USE_FIXTURES=1`
-// makes the client serve src/fixtures/*.json instead of fetching.
+// Dev server binds to loopback only; /api is proxied to a development backend
+// on 8788, never the live Console on 8787: that one refuses these ports, and
+// whatever goes through Vite would count as the person who started it. The
+// backend must name these ports in HEARTBEAT_CONSOLE_DEV_PORTS (docs/FRONTEND.md).
+// `VITE_USE_FIXTURES=1` makes the client serve src/fixtures/*.json instead of fetching.
+const backend = process.env.HEARTBEAT_CONSOLE_DEV_BACKEND || 'http://127.0.0.1:8788'
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
@@ -12,7 +16,7 @@ export default defineConfig({
     port: 5173,
     strictPort: false,
     proxy: {
-      '/api': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      '/api': { target: backend, changeOrigin: false },
     },
   },
   preview: { host: '127.0.0.1', port: 4173 },

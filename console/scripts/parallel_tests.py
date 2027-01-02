@@ -2,6 +2,7 @@
 """Run the backend tests over several pytest processes and print one total.
 
   <backend venv>/bin/python scripts/parallel_tests.py [-j N] [--timeout S] [--memory-gb G] [--serial FILE]...
+                                                     [-o NAME=VALUE]...
 
 First one pytest process collects the whole suite, as a serial run would. Then every test file runs in a pytest
 process of its own, N at a time, with its own TMPDIR (and so its own tmp_path). The files in SERIAL, and any named
@@ -10,8 +11,10 @@ with --serial, run afterwards, one at a time.
 A run passes only if every file reported an outcome for exactly the tests the serial collection found in it and no
 test failed. A process that dies, times out, collects nothing or exits non-zero is a failure.
 
-The last line has the shape of pytest's own ("12 passed, 1 skipped in 3.21s"; "N errors" counts files that did not
-report), so what reads pytest's output can read this.
+The last line has the shape of pytest's own ("12 passed, 1 skipped in 3.21s") and counts as pytest does, so what reads
+pytest's output can read this and its passed, failed and skipped are a serial run's; "N errors" adds the files that did
+not report to pytest's errors. Warnings and deselected tests are not counted. The TOTAL line above it gives each test
+one outcome: a setup or teardown error is failed there, an expected failure skipped.
 
 Ctrl-C, SIGTERM and SIGHUP stop every test process first. A runner that is killed outright cannot, so each pytest
 process also has a deadline of its own.
@@ -84,6 +87,11 @@ class Recorder:
         self.outcomes: dict[str, str] = {}
         self.skips: dict[str, str] = {}
         self.collection_errors: list[str] = []
+        self.categories: Counter[str] = Counter()  # as pytest's own last line counts: by report, not by test
+        self.config: Any = None
+
+    def pytest_configure(self, config: Any) -> None:
+        self.config = config
 
     def pytest_collectreport(self, report: Any) -> None:
         if report.failed:
@@ -93,6 +101,9 @@ class Recorder:
         self.collected = [item.nodeid for item in session.items]
 
     def pytest_runtest_logreport(self, report: Any) -> None:
+        category = self.config.hook.pytest_report_teststatus(report=report, config=self.config)[0]
+        if category:  # empty for a setup or teardown that went well
+            self.categories[category] += 1
         before = self.outcomes.get(report.nodeid)
         if report.failed:  # in setup, call or teardown
             self.outcomes[report.nodeid] = "failed"
@@ -105,7 +116,7 @@ class Recorder:
 
     def pytest_sessionfinish(self, session: Any) -> None:
         report = {"collected": self.collected, "outcomes": self.outcomes, "skips": self.skips,
-                  "collection_errors": self.collection_errors}
+                  "collection_errors": self.collection_errors, "categories": self.categories}
         partial = self.path.with_suffix(".tmp")
         partial.write_text(json.dumps(report), encoding="utf-8")
         partial.replace(self.path)
@@ -138,8 +149,9 @@ class Ran:
 class Processes:
     """Starts pytest processes, each the leader of a process group, so a stuck one dies with what it started."""
 
-    def __init__(self, backend: Path, run_dir: Path, temp_root: Path, timeout: float) -> None:
+    def __init__(self, backend: Path, run_dir: Path, temp_root: Path, timeout: float, ini: list[str]) -> None:
         self.backend, self.run_dir, self.temp_root, self.timeout = backend, run_dir, temp_root, timeout
+        self.ini = [word for value in ini for word in ("-o", value)]
         self.live: set[subprocess.Popen[bytes]] = set()
         self.lock = threading.Lock()
         self.stopping = False
@@ -149,7 +161,7 @@ class Processes:
         temp.mkdir(mode=0o700, exist_ok=True)
         report, log = self.run_dir / f"{slot}.json", self.run_dir / f"{slot}.log"
         deadline = str(int(self.timeout) + GRACE)
-        argv = [sys.executable, str(SCRIPT), "--worker", str(report), deadline, "-p", "no:cacheprovider", *args]
+        argv = [sys.executable, str(SCRIPT), "--worker", str(report), deadline, "-p", "no:cacheprovider", *self.ini, *args]
         env = {**os.environ, "TMPDIR": str(temp)}
         start, timed_out = time.monotonic(), False
         with log.open("wb") as out:  # a file, not a pipe: a child left behind cannot keep us waiting
@@ -199,6 +211,7 @@ class FileResult:
     problem: str = ""  # why the file did not report in full
     failed: list[str] = field(default_factory=list)
     skips: list[str] = field(default_factory=list)
+    categories: Counter[str] = field(default_factory=Counter)
 
     @property
     def ok(self) -> bool:
@@ -216,6 +229,7 @@ def judge(name: str, expected: set[str], ran: Ran, timeout: float) -> FileResult
         return result
     outcomes: dict[str, str] = ran.report["outcomes"]
     result.counts.update(outcomes.values())
+    result.categories.update(ran.report["categories"])
     result.failed = sorted(node for node, outcome in outcomes.items() if outcome == "failed")
     result.skips = [why for node, why in ran.report["skips"].items() if outcomes.get(node) == "skipped"]
     missing, extra = expected - outcomes.keys(), outcomes.keys() - expected
@@ -264,11 +278,11 @@ def test_files(backend: Path) -> set[str]:
             for pattern in ("test_*.py", "*_test.py") for path in (backend / "tests").rglob(pattern)}
 
 
-def run(backend: Path, jobs: int, timeout: float, serial: set[str]) -> int:
+def run(backend: Path, jobs: int, timeout: float, serial: set[str], ini: list[str]) -> int:
     root = temp_root()
     run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=root))
     prune(root, run_dir)
-    processes = Processes(backend, run_dir, root, timeout)
+    processes = Processes(backend, run_dir, root, timeout, ini)
     # Every pytest process is started from a pool thread. An interrupt is raised in this thread only, so it cannot
     # land between starting a process and recording it.
     pool = ThreadPoolExecutor(jobs)
@@ -350,17 +364,18 @@ def summarise(total: int, results: list[FileResult], collection_errors: list[str
     for r in unreported:
         print(f"NOT REPORTED {r.name}: {r.problem}")
 
-    errors = len(unreported)
-    if not errors and (accounted != total or collection_errors or not total):
-        errors = 1
+    broken = len(unreported)
+    if not broken and (accounted != total or collection_errors or not total):
+        broken = 1
     print(f"parallel_tests: {total} tests collected serially, {accounted} accounted for")
     print(f"TOTAL: passed {counts['passed']}, failed {counts['failed']}, skipped {counts['skipped']},"
           f" files not reported {len(unreported)}")
+    categories: Counter[str] = sum((r.categories for r in results), Counter())
     parts = [f"{number} {word}" for word, number in
-             (("failed", counts["failed"]), ("passed", counts["passed"]), ("skipped", counts["skipped"]),
-              ("errors", errors)) if number]
+             (*((word, categories[word]) for word in ("failed", "passed", "skipped", "xfailed", "xpassed")),
+              ("errors", categories["error"] + broken)) if number]
     print(f"{', '.join(parts)} in {seconds:.2f}s")
-    return 1 if errors or counts["failed"] else 0
+    return 1 if broken or counts["failed"] else 0
 
 
 def _tail(log: Path) -> str:
@@ -391,6 +406,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=TIMEOUT, help="seconds for one file (600)")
     parser.add_argument("--serial", action="append", default=[], metavar="FILE",
                         help="also run this file alone (relative to backend/)")
+    parser.add_argument("-o", dest="ini", action="append", default=[], metavar="NAME=VALUE",
+                        help="pytest ini option for every pytest process")
     parser.add_argument("--backend", type=Path, default=SCRIPT.parents[1] / "backend")
     args = parser.parse_args(argv)
     if args.jobs is not None and args.jobs < 1:
@@ -402,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
         if signal.getsignal(number) != signal.SIG_IGN:  # nohup, and a shell's background job, stay deaf
             signal.signal(number, _interrupt)
     jobs = args.jobs or default_jobs(memory_gb=args.memory_gb)
-    return run(backend, jobs, args.timeout, {*SERIAL, *args.serial})
+    return run(backend, jobs, args.timeout, {*SERIAL, *args.serial}, args.ini)
 
 
 if __name__ == "__main__":

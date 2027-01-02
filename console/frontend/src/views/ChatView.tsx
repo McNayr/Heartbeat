@@ -261,7 +261,7 @@ export function ChatView() {
               </div>
               <h2 className="mt-3 text-[14px] font-semibold text-fg">Ask {MASTER_CONTROL}</h2>
               <p className="mt-1 text-[12.5px] leading-relaxed text-fg-3">
-                It reads the Heartbeat portfolio, creates kanban cards and dispatches local workers (Hermes, Claude Code, Codex) per the routing policy. Remote, production and money actions stay gated.
+                It reads the Heartbeat portfolio, creates kanban cards and hands work to Hermes workers and the coding agents installed on this machine, per the routing policy. Remote, production and money actions stay gated.
               </p>
               <div className="mt-3 flex flex-wrap justify-center gap-1.5">
                 {['What should I resume first?', 'Status of heartbeat-console', 'Plan the Herdr install'].map((s) => (

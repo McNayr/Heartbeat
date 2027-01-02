@@ -1,5 +1,5 @@
 /** Browse, search and read the Obsidian vault. Read-only. The open note and the search live in the URL. */
-import { useState, type FormEvent } from 'react'
+import { useCallback, useMemo, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { BookOpen } from 'lucide-react'
 import { useVaultSearch, useVaultTree } from '../components/vault/api'
@@ -47,6 +47,10 @@ export function VaultView() {
   const patch = useUrlPatch()
   const query = params.get('find')
   const [draft, setDraft] = useState(query ?? '')
+  // the same between letters typed in the search, so the open note is not parsed again for each one
+  const listed = tree.data?.notes
+  const paths = useMemo(() => listed?.map((n) => n.path) ?? [], [listed])
+  const open = useCallback((path: string, heading?: string | null) => patch({ note: path, at: heading || null }, { replace: false }), [patch])
 
   const failed = useFirstReadError(tree)
 
@@ -65,9 +69,8 @@ export function VaultView() {
     )
   }
 
-  const { notes, home } = tree.data
+  const { notes, home, partial } = tree.data
   const current = params.get('note') ?? home
-  const open = (path: string, heading?: string | null) => patch({ note: path, at: heading || null }, { replace: false })
   const submit = (event: FormEvent) => {
     event.preventDefault()
     patch({ find: draft.trim() || null })
@@ -107,14 +110,14 @@ export function VaultView() {
           ) : notes.length ? (
             <NoteTree notes={notes} current={current} onOpen={open} />
           ) : (
-            <p className="text-[12px] text-fg-3">{notCurrent ? 'Notes unknown.' : 'The vault has no notes.'}</p>
+            <p className="text-[12px] text-fg-3">{partial ? `Notes unknown. ${partial}` : notCurrent ? 'Notes unknown.' : 'The vault has no notes.'}</p>
           )}
         </aside>
         <div className="min-w-0 flex-1 overflow-auto p-4">
           {current?.endsWith('.base') ? (
             <BasePage key={current} path={current} onOpen={open} />
           ) : current ? (
-            <NoteReader key={current} path={current} heading={params.get('at')} paths={notes.map((n) => n.path)} onOpen={open} />
+            <NoteReader key={current} path={current} heading={params.get('at')} paths={paths} onOpen={open} />
           ) : (
             <EmptyState icon={BookOpen} title="Pick a note" detail="Choose a note from the list, or search." />
           )}

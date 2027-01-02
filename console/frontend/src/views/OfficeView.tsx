@@ -1,11 +1,11 @@
 /**
  * Office view (#/team?pane=office): the operator's company as an office floor seen from above. Every
- * person sits at a desk posed by what they are doing; click someone for their employee card (scorecard, Pause /
- * Resume, Fire…, the verdict on a finished job, the Chief of Staff's conversations), the raised hand for what they
+ * person sits at a desk posed by what they are doing; click someone for their employee card (scorecard, Resume,
+ * the pause message, Fire…, the verdict on a finished job, the Chief of Staff's conversations), the raised hand for what they
  * wait on, an empty desk for who could fill it. Tabs: the floor, the org chart, and the former staff. With no company
  * yet it asks for the business's name ("Start my company"); the header shows the name with Rename. Data:
  * GET /api/office (refetched on the live `agents` / `board` events and every poll); actions:
- * POST /api/office/staff/{slug}/fire|pause|resume, POST /api/office/jobs/{name}/review, POST /api/office/show/{terminal},
+ * POST /api/office/staff/{slug}/fire|resume, POST /api/office/jobs/{name}/review, POST /api/office/show/{terminal},
  * POST /api/office/company and POST /api/office/company/rename.
  */
 import { useQueryClient } from '@tanstack/react-query'
@@ -258,7 +258,6 @@ export function OfficeView() {
         outcome={actions.outcomes[slug]}
         pending={actions.pending[slug]}
         onClose={closePanel}
-        onPause={() => void actions.run(slug, 'pause', () => (stale ? notSent() : api.pauseStaff(slug)))}
         onResume={() => void actions.run(slug, 'resume', () => (stale ? notSent() : api.resumeStaff(slug)))}
         onFire={(req) => actions.run(slug, 'fire', () => (stale ? notSent() : api.fireStaff(slug, req)))}
         onReview={(verdict, note) => {

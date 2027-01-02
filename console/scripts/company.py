@@ -89,9 +89,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import contextvars
 import fcntl
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -102,7 +104,7 @@ import sys
 import unicodedata
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator, NoReturn
+from typing import Any, Callable, Iterator, NoReturn
 
 DEFAULT_WORKSPACE = Path(os.environ.get("HEARTBEAT_HOME") or Path(__file__).resolve().parents[2])  # the kit root holds console/
 
@@ -156,14 +158,47 @@ def _load_trust() -> Any:
 trust = _load_trust()
 
 
+_ONE_READ: contextvars.ContextVar[dict[tuple[str, str], Any] | None] = contextvars.ContextVar("one_read", default=None)
+
+
+@contextlib.contextmanager
+def one_read() -> Iterator[None]:
+    """Inside it, a job folder's file and the ledger are read from disk once, and later reads get the same content. For
+    one request of a page that only reads: a command that changes the company must not run in it. A read that failed is
+    not kept. Nested uses share the outer one."""
+    if _ONE_READ.get() is not None:
+        yield
+        return
+    token = _ONE_READ.set({})
+    try:
+        yield
+    finally:
+        _ONE_READ.reset(token)
+
+
+def _kept(kind: str, path: Path, read: Callable[[], Any]) -> Any:
+    kept = _ONE_READ.get()
+    if kept is None:
+        return read()
+    key = (kind, str(path))
+    if key not in kept:
+        kept[key] = read()
+    return kept[key]
+
+
 def read_text(path: Path) -> str:
     """A job folder's file, without waiting: opening a named pipe the usual way hangs until somebody writes to it.
     FileNotFoundError only when nothing is there; another OSError when something is and it cannot be read."""
     try:
-        return trust._read_text(path)
+        return _kept("text", path, lambda: trust._read_text(path))
     except FileNotFoundError:  # trust's answer for a pipe, or a file that may not be opened, too
         path.stat()
         raise OSError("not a regular file, or it cannot be read") from None
+
+
+def ledger_bytes(path: Path) -> bytes:
+    """The ledger's bytes, for a reader (`one_read`); OSError as `Path.read_bytes` raises it."""
+    return _kept("bytes", path, path.read_bytes)
 
 
 # --------------------------------------------------------------------------- places
@@ -440,10 +475,11 @@ def read_ledger(cdir: Path | None = None) -> list[dict[str, Any]]:
     path = (cdir or company_dir()) / "ledger.jsonl"
     events: list[dict[str, Any]] = []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        data = ledger_bytes(path)
     except OSError:
         return events
-    for line in lines:
+    # split as merge_gate.py does: str.splitlines also splits at a U+2028, which a note may hold
+    for line in io.TextIOWrapper(io.BytesIO(data), encoding="utf-8").read().split("\n"):
         try:
             event = json.loads(line)
         except (ValueError, RecursionError):  # RecursionError: nested too deep
@@ -479,7 +515,7 @@ def scan_ledger(cdir: Path | None = None) -> tuple[list[dict[str, Any]], str | N
     damaged ledger for one with nothing in it. No ledger yet is not a problem here (see `missing_ledger`)."""
     path = (cdir or company_dir()) / "ledger.jsonl"
     try:
-        data = path.read_bytes()
+        data = ledger_bytes(path)
     except FileNotFoundError:
         return [], None
     except OSError as exc:
@@ -520,7 +556,7 @@ def recorded_ledger(cdir: Path) -> bytes:
 def nothing_recorded(path: Path) -> bool:
     """Whether the ledger is missing or holds only blank lines: the one case a founding row starts it."""
     try:
-        return not path.read_bytes().strip()
+        return not ledger_bytes(path).strip()
     except FileNotFoundError:
         return True
     except OSError:
@@ -622,9 +658,12 @@ def append_ledger(cdir: Path, event: dict[str, Any]) -> dict[str, Any]:
 def list_jobs(ddir: Path | None = None, *, unread: list[Path] | None = None) -> list[dict[str, Any]]:
     """Every dispatch job folder's meta.json, plus `exit` (one-shot exit code) and `finished_at`, oldest first.
 
+    A job is a real folder that its meta.json names: a link, or a meta.json naming another folder, is no job.
+
     It never waits on a pipe. `unread`, when given, collects what could not be read: a job folder that is left out
-    (a damaged meta.json, or none beside an exit code or a report), one that is listed with `exit` None because its
-    exit file cannot be opened, or the jobs folder itself. A folder that is only being set up is none of these."""
+    (a damaged meta.json, none beside an exit code or a report, a link, or another name in it), one that is listed with
+    `exit` None because its exit file cannot be opened, or the jobs folder itself. A folder that is only being set up is
+    none of these."""
     root = ddir or dispatch_dir()
     unread = [] if unread is None else unread
     jobs: list[dict[str, Any]] = []
@@ -646,7 +685,7 @@ def list_jobs(ddir: Path | None = None, *, unread: list[Path] | None = None) -> 
             continue
         except (OSError, ValueError, RecursionError):
             meta = None
-        if not isinstance(meta, dict) or not meta.get("name"):
+        if not isinstance(meta, dict) or meta.get("name") != job.name or job.is_symlink():
             unread.append(job)
             continue
         meta["exit"], meta["finished_at"] = None, meta.get("closed_at")
@@ -739,10 +778,12 @@ def running(job: dict[str, Any]) -> bool:
     return job.get("exit") is None and not job.get("closed_at")
 
 
-def scorecard(slug: str, jobs: list[dict[str, Any]], ledger: list[dict[str, Any]], judge_after: int = 10) -> dict[str, Any]:
-    """The D6 measures for one person, from their dispatch jobs and the CEO's reviews. Nothing acts on it."""
+def scorecard(slug: str, jobs: list[dict[str, Any]], ledger: list[dict[str, Any]], judge_after: int = 10, *,
+              verdicts: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    """The D6 measures for one person, from their dispatch jobs and the CEO's reviews. Nothing acts on it.
+    `verdicts` is `reviews_by_job(ledger)`, for a caller that scores several people."""
     mine = [j for j in jobs if j.get("employee") == slug]
-    verdicts = reviews_by_job(ledger)
+    verdicts = reviews_by_job(ledger) if verdicts is None else verdicts
     reviewed = [verdicts[j["name"]] for j in mine if j["name"] in verdicts]
     finished = [j for j in mine if not running(j)]
     cycles = []

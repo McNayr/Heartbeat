@@ -62,11 +62,14 @@ class _Unread(Exception):
 
 
 def _or_none(what: str, read: Callable[[], T]) -> T | None:
-    """One source's result, or None when it cannot be read: one bad source must not blank the page."""
+    """One source's result, or None when it cannot be read: one bad source must not blank the page. A key file of the
+    chat gateway that cannot be read is raised: the route answers 503, and keeps no None for when the file is back."""
     try:
         return read()
+    except tool_calls.KeyUnreadable:
+        raise
     except _Unread as exc:
-        logger.warning("today overview: %s not read: %s", what, masked(str(exc)))
+        logger.warning("today overview: %s not read: %r", what, masked(str(exc)))
     except Exception as exc:  # noqa: BLE001
         today.log_unread(logger, f"today overview: {what} could not be read", exc)
     return None

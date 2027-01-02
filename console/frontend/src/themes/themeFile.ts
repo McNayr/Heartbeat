@@ -1,9 +1,9 @@
 /**
- * The theme file (`heartbeat-theme` v1). The backend (themes.py) is the strict validator; this side checks
+ * The theme file (`heartbeat-theme` v1). The backend (theme_format.py) is the strict validator; this side checks
  * again before a value reaches the page: only known tokens, only hex colours, set with style.setProperty.
  */
 
-/** In file order; the same list as TOKENS in backend/heartbeat_console/themes.py. */
+/** In file order; the same list as TOKENS in backend/heartbeat_console/theme_format.py. */
 export const TOKENS = [
   'canvas', 'panel', 'elevated', 'hover', 'line', 'line-strong', 'fg', 'fg-2', 'fg-3', 'fg-4',
   'accent', 'accent-strong', 'accent-soft', 'active', 'unranked', 'paused', 'attention', 'attention-soft',

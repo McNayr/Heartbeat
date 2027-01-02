@@ -57,6 +57,7 @@ RATE_LIMIT_TTL_S = 30.0
 MAX_FILE_BYTES = 200 * 1024 * 1024
 KNOWN_COST_STATUSES = {"estimated", "included", "actual", "exact", "reported"}
 TOKEN_STORES = ("hermes", "claude_code", "codex")  # the names `unread` can hold
+RATE_LIMIT_CLIS = {"anthropic": "claude", "codex": "codex"}  # each limit's runtime command, in the default gauge order
 
 Runner = Callable[[list[str]], str | None]
 
@@ -196,7 +197,9 @@ class UsageSource:
         tz: tzinfo | None = None,
         python: str | None = None,
         antigravity_home: Path | str | None = None,
+        which: Callable[[str], str | None] | None = None,
     ) -> None:
+        self._which = which  # None: shutil.which, as `runs.installed` has it
         self.hermes_home = Path(hermes_home)
         self.claude_home = Path(claude_home)
         self.codex_home = Path(codex_home)
@@ -738,20 +741,33 @@ class UsageSource:
         }
 
     def rate_limits(self) -> dict[str, Any]:
-        """Anthropic + Codex rate-limit windows via hermes-bag, memoised for ``RATE_LIMIT_TTL_S``."""
+        """Anthropic + Codex rate-limit windows via hermes-bag, memoised for ``RATE_LIMIT_TTL_S``.
+
+        A runtime is ``absent`` when its command is not found (``runs.installed``: PATH, then the per-user folders) and
+        no window was read for it: that is not an error. Both are still asked, because Hermes can be signed in to a plan
+        whose command is not there. ``order`` puts the plan the person has first: one with a reading, then one whose
+        command is found."""
+        from .. import runs  # here, as in hermes.py: runs imports the sources
+
         now = self._now()
         memo = self._rate_limits_memo
         if memo and now - memo[0] < RATE_LIMIT_TTL_S:
             return memo[1]
-        runtimes = ("anthropic", "codex")
+        runtimes = tuple(RATE_LIMIT_CLIS)
         with ThreadPoolExecutor(max_workers=len(runtimes)) as pool:
             fetched = dict(zip(runtimes, pool.map(self._fetch_rate_limit, runtimes)))
         blocks = {name: (self._normalise_rate_limit(raw) if raw else None) for name, (raw, _) in fetched.items()}
+        installed = {name: runs.installed(cli, self._which) for name, cli in RATE_LIMIT_CLIS.items()}
+        read = {name: bool(block and block["windows"]) for name, block in blocks.items()}
+        absent = [name for name in runtimes if not installed[name] and not read[name]]
+        blocks.update(dict.fromkeys(absent))
         result = {
             "available": any(blocks.values()),
             **blocks,
             "raw": {name: raw for name, (raw, _) in fetched.items()},
-            "errors": {name: err for name, (_, err) in fetched.items()},
+            "errors": {name: None if name in absent else err for name, (_, err) in fetched.items()},
+            "absent": absent,
+            "order": sorted(runtimes, key=lambda name: (not read[name], not installed[name])),
         }
         self._rate_limits_memo = (now, result)
         return result

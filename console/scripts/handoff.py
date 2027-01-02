@@ -149,6 +149,8 @@ def _folder_fault(folder: Path) -> str | None:
         return f"meta.json cannot be read: {exc}"
     if not hidden and not (isinstance(meta, dict) and meta.get("name")):
         return "meta.json is damaged"
+    if not hidden and (folder.is_symlink() or meta["name"] != folder.name):  # list_jobs leaves it out
+        return "it is a link, or its meta.json names another job"
     return None
 
 

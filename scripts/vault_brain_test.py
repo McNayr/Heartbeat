@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for vault_brain.py (temporary vaults only): python3 scripts/vault_brain_test.py -v"""
 import errno
+import hashlib
 import importlib.util
 import io
 import itertools
@@ -37,6 +38,8 @@ TASKNOTES = {
 POWER = ("# Power\n\nIntro text.\n\n## GPU cap after wake\n\n"
          "The GPU power cap stays at 30 W after wake from sleep.\nRun gpu-power-kick to reset the cap.\n\n"
          "## Fans\n\nFan curve notes.\n")
+HOLDS = {"holds": [{"id": "h-1", "source": "made up for the tests", "paths": ["Projects/Orchard/**", "Notes/Sealed.md"],
+                    "words": ["lease", "e-kite", "batería"]}]}
 # the pattern before 2027-01: the right titles, but slow on a long run of spaces
 OLD_HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
 
@@ -121,6 +124,15 @@ class VaultCase(unittest.TestCase):
 
     def read(self, rel):
         return (self.vault / rel).read_text(encoding="utf-8")
+
+    def hold_list(self, data=None):
+        """Point vault_brain at a hold list of this test's own (made-up path and word)."""
+        path = Path(self.tmp.name) / "vault_write.json"
+        path.write_text(json.dumps(HOLDS if data is None else data), encoding="utf-8")
+        patcher = mock.patch.object(vb, "HOLD_LIST", path, create=True)   # create: main has none yet
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return path
 
     def cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -621,6 +633,32 @@ class RestApiTests(VaultCase):
         self.assertIn("completedDate: 2026-12-09\n", text)
         self.assertEqual(self.calls(), [f"read {rel}", f"write {rel}"])
 
+    def test_answer_goes_through_the_api_and_keeps_what_he_typed_meanwhile(self):
+        self.hold_list()
+        rel = "Hermes/Questions/Q.md"
+        self.write(rel, QNOTE)
+        (self.projects / "race.txt").write_text("typed by him\n", encoding="utf-8")
+        self.assertEqual(vb.answer(self.brain, "id:q-x", "yes: do it")["result"], "saved")
+        self.assertEqual(self.read(rel), QNOTE.replace('answer: ""', 'answer: "yes: do it"') + "typed by him\n")
+        self.assertEqual([c.split()[0] for c in self.calls()], ["read", "write", "read", "write"])
+
+    def test_answer_with_a_version_is_refused_when_the_note_changes_under_the_api(self):
+        self.hold_list()
+        rel = "Hermes/Questions/Q.md"
+        self.write(rel, QNOTE)
+        version = vb.answer(self.brain, "id:q-x")["version"]
+        (self.projects / "race.txt").write_text("typed by him\n", encoding="utf-8")
+        with self.assertRaisesRegex(vb.Exists, "changed since version"):
+            vb.answer(self.brain, "id:q-x", "yes", version=version)
+        self.assertEqual(self.read(rel), QNOTE + "typed by him\n")
+
+    def test_refused_answers_never_reach_the_api(self):
+        self.hold_list()
+        self.write("Hermes/Questions/Q.md", QNOTE + "About the lease.\n")
+        with self.assertRaisesRegex(vb.BrainError, "records hold"):
+            vb.answer(self.brain, "id:q-x", "yes")
+        self.assertEqual(self.calls(), [])
+
     def test_refused_paths_never_reach_the_api(self):
         (self.projects / "victim.md").write_text("---\ntags: [task]\n---\n", encoding="utf-8")
         self.assertEqual(self.cli("task-set", "vault:../victim.md", "--status", "done")[0], 1)
@@ -831,6 +869,196 @@ class QuestionTests(VaultCase):
 
 TASK = "---\nid: t-x\nstatus: open\ntags:\n  - task\n---\n\nBody quartz.\n"
 QNOTE = "---\ntype: question\nstatus: open\nid: q-x\nanswer: \"\"\n---\n\nReally?\n"
+
+
+class AnswerTests(VaultCase):
+    """His answer lands where he would type it, and nothing that is there is lost without being shown."""
+
+    ONE, SET = "Hermes/Questions/Q.md", "Hermes/Questions/Game/01 Design.md"
+
+    def setUp(self):
+        super().setUp()
+        self.hold_list()
+        self.write(self.ONE, QNOTE)
+        self.write(self.SET, QSET)
+
+    def save(self, rel, text, **kw):
+        return vb.answer(self.brain, "vault:" + rel, text, use_api=False, **kw)
+
+    def refused(self, error, why, rel, text="new", **kw):
+        """Refused with this reason, and the note keeps every byte."""
+        before = (self.vault / rel).read_bytes()
+        with self.assertRaisesRegex(error, why) as caught:
+            self.save(rel, text, **kw)
+        self.assertEqual((self.vault / rel).read_bytes(), before)
+        return str(caught.exception)
+
+    def test_a_single_question_changes_only_its_answer_line(self):
+        res = self.save(self.ONE, "2")
+        self.assertEqual((res["result"], res["answers"]), ("saved", {"": "2"}))
+        self.assertEqual(self.read(self.ONE), QNOTE.replace('answer: ""', "answer: 2"))
+        self.assertEqual(res["version"], hashlib.sha256((self.vault / self.ONE).read_bytes()).hexdigest())
+        self.assertEqual([q["answer"] for q in vb.list_questions(self.brain, "answered") if q["id"] == "q-x"], ["2"])
+        self.assertEqual(self.save(self.ONE, "2")["result"], "unchanged")
+
+    def test_a_slot_of_a_set_changes_only_that_slot(self):
+        res = self.save(self.SET, "Harbor", slot="q2")
+        self.assertEqual(res["answers"], {"Q1": "b, but softer", "Q2": "Harbor"})
+        self.assertEqual(self.read(self.SET), QSET.replace("**Answer:**\n\n\n\n## Resolved",
+                                                           "**Answer:**\n\nHarbor\n\n## Resolved"))
+
+    def test_answers_of_several_lines_in_both_formats(self):
+        text = "First: keep \"it\"\n\n- one\n- two #2\n### Small heading\n```\n# code\n```\nlast"
+        self.save(self.ONE, f"\n{text}\r\n")
+        self.save(self.SET, text, slot="Q2")
+        self.assertEqual(vb.parse_frontmatter(self.read(self.ONE))["answer"], text)
+        self.assertEqual(self.read(self.ONE).split("---\n", 2)[2], QNOTE.split("---\n", 2)[2])
+        self.assertEqual(vb.answer_slots(self.read(self.SET))[1], ("Q2. DECISION - Store name?", text))
+        self.assertTrue(self.read(self.SET).endswith(QSET[QSET.index("## Resolved"):]))
+
+    def test_no_silent_overwrite(self):
+        self.save(self.ONE, "keep it")
+        for rel, slot, old in ((self.ONE, None, "keep it"), (self.SET, "Q1", "b, but softer")):
+            with self.subTest(rel=rel):
+                version = self.save(rel, None)["version"]
+                for kw in ({}, {"version": version}):
+                    said = self.refused(vb.Exists, "already answered", rel, slot=slot, **kw)
+                    self.assertIn(old, said)
+                    self.assertIn(version, said)
+                self.refused(vb.BrainError, "pass the version", rel, slot=slot, replace=True)
+                res = self.save(rel, "new", slot=slot, replace=True, version=version)
+                self.assertEqual((res["result"], res["before"], res["answers"][slot or ""]), ("saved", old, "new"))
+        self.assertEqual(self.read(self.SET), QSET.replace("b, but softer", "new"))   # the remark stays too
+
+    def test_an_answer_on_the_answer_line_is_replaced(self):
+        self.write(self.SET, "## Q1. Why?\n\n**Answer:** old words\nand more\n")
+        version = self.save(self.SET, None)["version"]
+        res = self.save(self.SET, "new", slot="Q1", replace=True, version=version)
+        self.assertEqual(res["before"], "old words\nand more")
+        self.assertEqual(self.read(self.SET), "## Q1. Why?\n\n**Answer:**\n\nnew\n")
+
+    def test_a_long_answer_typed_in_obsidian_is_shown_whole(self):
+        for value, want in (("|-\n  one\n  two", "one\ntwo"), ("\n  - one\n  - two", "- one\n- two"),
+                            ("one\n  two", "one\ntwo"), ("false", "false"), ("null", ""), ("[]", "")):
+            with self.subTest(value=value):
+                self.write(self.ONE, QNOTE.replace('answer: ""', f"answer: {value}"))
+                self.assertEqual(self.save(self.ONE, None)["answers"], {"": want})
+                if want:
+                    self.assertIn(want, self.refused(vb.Exists, "already answered", self.ONE))
+        text = QNOTE.replace('answer: ""\n', "answer: |-\n  one\n  two\nlane: x\n")
+        self.write(self.ONE, text)
+        self.save(self.ONE, "new", replace=True, version=self.save(self.ONE, None)["version"])
+        self.assertEqual(self.read(self.ONE), QNOTE.replace('answer: ""\n', "answer: new\nlane: x\n"))
+
+    def test_a_stale_version_is_refused(self):
+        for rel, slot in ((self.ONE, None), (self.SET, "Q2")):
+            with self.subTest(rel=rel):
+                old = self.save(rel, None)["version"]
+                self.write(rel, self.read(rel) + "\nhe typed this\n")
+                for replace in (False, True):
+                    said = self.refused(vb.Exists, "changed since version", rel, slot=slot, version=old, replace=replace)
+                    self.assertIn(self.save(rel, None)["version"], said)
+
+    def test_a_change_between_reading_and_writing_is_refused(self):
+        real = vb.replace_guarded
+
+        def race(path, content, stat0):
+            path.write_text("he typed this\n", encoding="utf-8")
+            real(path, content, stat0)
+        with mock.patch.object(vb, "replace_guarded", race), self.assertRaises(vb.Exists):
+            self.save(self.ONE, "new")
+        self.assertEqual(self.read(self.ONE), "he typed this\n")
+
+    def test_a_held_note_is_refused(self):
+        for more in ("The LEASE.", "my_lease_2", "An e-kite.", "Una bateria.", "See [[Projects/Orchard/docs/a|a]].",
+                     "See [[Notes/Sealed]].", "See [a](../../Projects/orchard/b%20c.md)."):
+            with self.subTest(more=more):
+                self.write(self.ONE, QNOTE + more + "\n")
+                self.refused(vb.BrainError, "records hold", self.ONE)
+        self.write(self.ONE, QNOTE + "The release, please. See [[Projects/Orchards/a]].\n")
+        self.assertEqual(self.save(self.ONE, "new")["result"], "saved")
+
+    def test_a_note_or_an_answer_with_a_token_is_refused_without_repeating_it(self):
+        token = "ghp_" + "a1B2" * 10
+        self.write(self.ONE, QNOTE.replace('answer: ""', f"answer: {token}"))
+        for text in ("new", None):
+            self.assertNotIn(token, self.refused(vb.BrainError, "key or token", self.ONE, text))
+        self.assertNotIn(token, self.refused(vb.BrainError, "key or token", self.SET, token, slot="Q2"))
+
+    def test_check_writable_has_four_answers(self):
+        def check(text, rel="TaskNotes/Tasks/T.md"):
+            return vb.check_writable(self.brain, rel, text.encode("utf-8"))
+        token = "ghp_" + "a1B2" * 10
+        self.assertEqual([check("plain"), check("a lease"), check(token), check(f"a lease {token}")],
+                         ["ok", "hold", "secret", "hold"])
+        self.assertEqual([check("x", rel) for rel in ("Projects/Orchard/a/b.md", "Notes/Sealed.md", "The lease.md",
+                                                      "Notes/Sealed.md.md", "Notes/Other.md")],
+                         ["hold", "hold", "hold", "ok", "ok"])
+
+    def test_without_a_whole_hold_list_or_the_patterns_nothing_is_written(self):
+        hold = HOLDS["holds"][0]
+        bad = [{}, [], {"holds": []}, {"holds": "x"}, dict(HOLDS, more=1), {"holds": [dict(hold, lifted=True)]},
+               {"holds": [{k: v for k, v in hold.items() if k != "source"}]}]
+        bad += [{"holds": [dict(hold, **{key: value})]} for key, value in (
+            ("paths", []), ("words", []), ("words", "lease"), ("words", ["-"]), ("words", [1]), ("paths", ["/**"]),
+            ("paths", ["Projects/*/a"]), ("paths", ["/Projects/a"]), ("paths", ["Projects/a/"]), ("id", " "))]
+        for data in bad:
+            with self.subTest(data=data):
+                self.hold_list(data)
+                self.assertEqual(vb.check_writable(self.brain, self.ONE, b"x"), "hold_list")
+                self.refused(vb.BrainError, "hold list", self.ONE)
+        path = self.hold_list()
+        self.assertEqual(vb.check_writable(self.brain, self.ONE, b"x"), "ok")     # read anew each time
+        with mock.patch.object(vb, "SYNC_SCRIPT", path.with_name("gone.py")):
+            self.assertEqual(vb.check_writable(self.brain, self.ONE, b"x"), "hold_list")
+        path.unlink()
+        self.refused(vb.BrainError, "hold list", self.ONE)
+
+    def test_answers_that_would_not_read_back_are_refused(self):
+        for text in ("# Big", "fine\n## Q3. Mine?", "## Resolved", "```\nopen", "a\n> Hermes: me"):
+            with self.subTest(text=text):
+                self.refused(vb.BrainError, "read back", self.SET, text, slot="Q2")
+        for text in ("", " \n", "a\x00b", "a\rb"):
+            with self.subTest(text=text):
+                self.refused(vb.BrainError, "empty answer|control character", self.ONE, text)
+
+    def test_notes_it_cannot_answer_safely_are_refused(self):
+        self.refused(vb.BrainError, r"pass --slot \(Q1, Q2\)", self.SET)
+        self.refused(vb.BrainError, "has no Q0", self.SET, slot="Q0")              # only under Resolved
+        for why, text in (("is closed", QNOTE.replace("status: open", "status: resolved")),
+                          ("there twice", QNOTE.replace('answer: ""', 'answer: a\nanswer: ""')),
+                          ("in quotes", QNOTE.replace("answer:", '"answer":')),
+                          ("holds no question", "# Notes\n"),
+                          ("line endings", QNOTE.replace("\n", "\r\n")), ("byte order mark", "\ufeff" + QNOTE)):
+            with self.subTest(why=why):
+                (self.vault / self.ONE).write_bytes(text.encode("utf-8"))
+                self.refused(vb.BrainError, why, self.ONE)
+        self.write(self.SET, "## Q1. A?\n\n**Answer:**\n\n## Q1. B?\n\n**Answer:**\n")
+        self.refused(vb.BrainError, "two Q1 sections", self.SET, slot="Q1")
+        self.write(self.SET, "## Q1. A?\n\n## Q2. B?\n\n**Answer:**\n")
+        self.refused(vb.BrainError, "no \\*\\*Answer:\\*\\* line", self.SET, slot="Q1")
+        self.write("Home.md", QNOTE)
+        self.refused(vb.BrainError, "is not under Hermes/Questions/", "Home.md")
+
+    def test_cli(self):
+        target = "vault:" + self.ONE
+        long = Path(self.tmp.name) / "answer.txt"
+        long.write_text("one\ntwo\n", encoding="utf-8")
+        code, out, _ = self.cli("answer", target)
+        self.assertEqual((code, out.splitlines()[1]), (0, "answer: (none)"))
+        self.assertEqual(self.read(self.ONE), QNOTE)
+        self.assertEqual(self.cli("answer", target, "x", "--text-file", str(long), "--no-api")[0], 1)
+        self.assertEqual(self.cli("answer", target, "--text-file", str(long), "--no-api")[0], 0)
+        code, _, err = self.cli("answer", target, "other", "--no-api")
+        self.assertEqual(code, 3)
+        self.assertIn("one\ntwo", err)
+        version = json.loads(self.cli("--json", "answer", target)[1])["version"]
+        code, out, _ = self.cli("answer", target, "other", "--replace", "--version", version, "--no-api")
+        self.assertEqual(code, 0)
+        self.assertIn("it replaced:\none\ntwo\n", out)
+        self.assertIn("answer: other\n", self.read(self.ONE))
+        code, out, _ = self.cli("answer", "vault:" + self.SET, "Harbor", "--slot", "Q2", "--no-api")
+        self.assertEqual((code, out.startswith("saved: vault:")), (0, True))
 
 
 class PathGuardTests(VaultCase):

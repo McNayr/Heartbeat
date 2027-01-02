@@ -8,7 +8,7 @@ codes against.
 ```bash
 npm install
 npm run dev:fixtures   # UI on http://127.0.0.1:5173 backed by src/fixtures
-npm run dev            # same, proxied to the backend on 127.0.0.1:8787
+npm run dev            # same, proxied to a development backend on 127.0.0.1:8788 (start it as in ../docs/FRONTEND.md)
 npm test -- --run      # vitest (jsdom)
 npm run build          # tsc -b && vite build → dist/ (served by the backend)
 ```

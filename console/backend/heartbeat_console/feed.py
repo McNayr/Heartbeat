@@ -25,6 +25,7 @@ import math
 import os
 import re
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -72,10 +73,17 @@ def _staff_message() -> ModuleType:
 
 
 def _clean(text: object) -> str | None:
-    """Masked, then on one line: masking first, because its rules go by lines."""
+    """Masked, then on one line of printable characters: masking first, because its rules go by lines.
+
+    Invisible format characters go: some turn the direction of the text, so that a headline reads as another one. What
+    they split is masked again once it is whole."""
     if not isinstance(text, str) or not text.strip():
         return None
-    return " ".join(tool_calls._mask(text).split()) or None
+    masked = tool_calls._mask(text)
+    shown = "".join(ch for ch in masked if unicodedata.category(ch) != "Cf")
+    if shown != masked:
+        shown = tool_calls._mask(shown)
+    return " ".join("".join(ch if ch.isprintable() else " " for ch in shown).split()) or None
 
 
 @dataclass
@@ -196,7 +204,8 @@ class _Feed:
         return _clean(titles.job_title(Path(job["dir"]), {**job, "task": shown}, people=people))
 
     def _job_link(self, name: str) -> str | None:
-        return today._link("/office", job=name, report="1") if name in self.jobs else None
+        """The link to a job's report; none when the job is gone, or when its name looks like a secret."""
+        return today._link("/office", job=name, report="1") if name in self.jobs and not today.hides(name) else None
 
     # ------------------------------------------------------------------ reports
 
@@ -241,7 +250,8 @@ class _Feed:
                 today.log_unread(logger, f"feed: the report of {name} could not be read", exc)
                 self._missed("reports")
                 continue
-            found.append(_Event(f"report:{name}", at, self.person(job["employee"]), lambda job=job: self._report_post(job)))
+            found.append(_Event(today.shown_id(f"report:{name}"), at, self.person(job["employee"]),
+                                lambda job=job: self._report_post(job)))
         return found
 
     def _message(self, job: dict[str, Any]) -> tuple[float | None, dict[str, Any] | None]:

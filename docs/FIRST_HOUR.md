@@ -84,6 +84,13 @@ Open the Console in your browser:
 If the page does not load, open a second terminal window (on Windows, a second Ubuntu window) and type `hb console`.
 It starts the Console if it is not running, and opens it in your browser.
 
+If it says `Console: not set up yet`, the Console was never built on this computer.
+Run this once, which takes a few minutes, then type `hb console` again:
+
+```bash
+~/Projects/Heartbeat/scripts/console_update.sh --build
+```
+
 It opens on **Today**, the home page. It shows what needs you, who is working,
 what got done, and what is next. Your recipe card should appear there, with
 its next step.

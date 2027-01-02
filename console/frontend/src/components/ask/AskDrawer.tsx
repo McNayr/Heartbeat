@@ -13,7 +13,7 @@ import { activeRunOf, useActiveRuns, useChatSession, useChatState, workingChats 
 import { newQueueId, readQueue, updateQueue, useQueue, useQueueCount } from '../chat/queueStore'
 import { Kbd } from '../ui/Chip'
 import { Markdown } from '../ui/Markdown'
-import { closeAsk, fillDraft, keepFailed, openAsk, otherThanScreen, pageSubject, pinScreen, putBack, sameItem, seeAddress, setDraft, settleSent, startNew, startSend, useAsk, type AskOffer, type AskSent, type PinnedAbout, type Subject } from './askStore'
+import { closeAsk, fillDraft, keepFailed, NO_NAME, openAsk, otherThanScreen, pageSubject, pinScreen, putBack, sameItem, seeAddress, setDraft, settleSent, startNew, startSend, useAsk, type AskOffer, type AskSent, type PinnedAbout, type Subject } from './askStore'
 import { pageName, safeLink, useScreenItem, withContext } from './context'
 
 const QUESTIONS = ['Explain this', 'What changed?', 'What should I do?']
@@ -153,6 +153,16 @@ function Panel() {
         <p data-testid="ask-context" className="text-[12.5px] leading-relaxed text-fg-2">
           {elsewhere ? `You are on ${page}. Your message is about ${subject}.` : item ? `You are on ${page}, looking at ${subject}.` : `You are on ${page}.`}
         </p>
+        {pin.quote && (
+          <figure data-testid="ask-quote" className="mt-2 rounded-card border border-line bg-tint/[0.03] px-2.5 py-2">
+            <figcaption className="text-[11px] text-fg-3">Quoted with your message, from {pin.quote.from === NO_NAME ? 'an unnamed post' : `a post by ${pin.quote.from}`}:</figcaption>
+            <blockquote className="mt-1 border-l-2 border-line pl-2 text-[12.5px] break-words text-fg-2">
+              {pin.quote.lines.map((line, i) => (
+                <p key={i}>{line}</p>
+              ))}
+            </blockquote>
+          </figure>
+        )}
         <div className="mt-2 flex flex-wrap gap-1.5">
           {QUESTIONS.map((q) => (
             <button
@@ -224,7 +234,9 @@ function Panel() {
           className="w-full resize-none rounded-card border border-line bg-tint/[0.03] px-2.5 py-2 text-[13px] text-fg placeholder:text-fg-4 focus:border-accent/60 focus:outline-none"
         />
         <GoesInto />
-        <p className="text-[11px] text-fg-4">The page name, item title and link are added to your message. Nothing else.</p>
+        <p className="text-[11px] text-fg-4">
+          The page name, item title{pin.quote ? `${safeLink(pin.link) ? ', link' : ''}, the quote above and a line saying it is not your words` : ' and link'} are added to your message. Nothing else.
+        </p>
         <div className="mt-2 flex items-center gap-2">
           <Link
             to="/chat"

@@ -5,6 +5,7 @@
 import { useState, type ReactNode } from 'react'
 import { Calendar } from './Calendar'
 import { Note, OpenInObsidian, PathLink, Value, type Open } from './Parts'
+import { TaskChanges, TaskStatusControl, useTaskChanges } from './TaskStatusControl'
 import { useBase, useBlock, useViews, type LiveResult, type LiveRow } from './api'
 
 const Check = ({ done }: { done: boolean }) => <input type="checkbox" checked={done} disabled readOnly aria-label={done ? 'done' : 'not done'} />
@@ -45,7 +46,7 @@ function TaskFacts({ row, data, onOpen }: { row: LiveRow; data: LiveResult; onOp
 function TaskCard({ row, data, onOpen }: { row: LiveRow; data: LiveResult; onOpen: Open }) {
   return (
     <div className="flex gap-2">
-      <Check done={row.task!.done} />
+      <TaskStatusControl path={row.path} title={row.title ?? row.path} done={row.task!.done} />
       <div className="min-w-0">
         <div className={row.task!.done ? 'text-fg-3 line-through' : 'text-fg'}>
           <PathLink path={row.path} label={row.title} onOpen={onOpen} />
@@ -149,29 +150,49 @@ function Rows({ data, rows, onOpen }: { data: LiveResult; rows: LiveRow[]; onOpe
   )
 }
 
+/** A card can be dragged to another column only when the columns are the statuses. */
+function Board({ data, onOpen }: { data: LiveResult; onOpen: Open }) {
+  const changes = useTaskChanges()
+  const byStatus = data.groups.every((g) => g.rows.every((row) => row.task && row.task.status === g.key))
+  return (
+    <div className="flex gap-2 overflow-x-auto">
+      {data.groups.map((g) => (
+        <section
+          key={g.key ?? ''}
+          aria-label={g.label ?? 'n/a'}
+          className="w-[260px] shrink-0 rounded-panel border border-line bg-panel/60 p-2"
+          onDragOver={(e) => byStatus && g.key !== null && e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            const path = e.dataTransfer.getData('text/plain')
+            if (byStatus && g.key !== null && path) changes?.move(path, g.key)
+          }}
+        >
+          <h4 className="mb-1 font-semibold text-fg-2">
+            {g.label ?? 'n/a'} <span className="text-fg-3">{g.rows.length}</span>
+          </h4>
+          <ul className="space-y-1.5">
+            {g.rows.map((row) => (
+              <li
+                key={row.path}
+                className="rounded-card border border-line p-2"
+                draggable={byStatus && !!row.task}
+                onDragStart={(e) => e.dataTransfer.setData('text/plain', row.path)}
+              >
+                {row.task ? <TaskCard row={row} data={data} onOpen={onOpen} /> : <Value cell={row.cells[0]} onOpen={onOpen} />}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  )
+}
+
 function Body({ data, onOpen }: { data: LiveResult; onOpen: Open }) {
   if (data.layout === 'unsupported') return null
   if (data.layout === 'calendar') return <Calendar data={data} onOpen={onOpen} />
-  if (data.layout === 'kanban') {
-    return (
-      <div className="flex gap-2 overflow-x-auto">
-        {data.groups.map((g) => (
-          <section key={g.key ?? ''} aria-label={g.label ?? 'n/a'} className="w-[260px] shrink-0 rounded-panel border border-line bg-panel/60 p-2">
-            <h4 className="mb-1 font-semibold text-fg-2">
-              {g.label ?? 'n/a'} <span className="text-fg-3">{g.rows.length}</span>
-            </h4>
-            <ul className="space-y-1.5">
-              {g.rows.map((row) => (
-                <li key={row.path} className="rounded-card border border-line p-2">
-                  {row.task ? <TaskCard row={row} data={data} onOpen={onOpen} /> : <Value cell={row.cells[0]} onOpen={onOpen} />}
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
-      </div>
-    )
-  }
+  if (data.layout === 'kanban') return <Board data={data} onOpen={onOpen} />
   if (!data.groups.some((g) => g.rows.length)) {
     return <p className="text-fg-3">{data.complete ? 'Nothing matches.' : 'No rows to show.'}</p>
   }
@@ -218,28 +239,30 @@ function Frame({ kind, query, open, onView, onOpen }: FrameProps) {
           <OpenInObsidian path={open} />
         </span>
       </div>
-      {reason ? (
-        <Note>Not drawn: {reason}</Note>
-      ) : !data ? (
-        <p className="text-fg-3">Loading…</p>
-      ) : (
-        <>
-          {!data.complete && (
-            <div role="alert" className="rounded-md border border-unranked/40 px-2 py-1 text-unranked">
-              <p className="font-semibold">{data.layout === 'unsupported' ? 'Not drawn' : 'Not complete: rows may be missing'}</p>
-              {data.problems.map((p) => (
-                <p key={p}>{p}</p>
-              ))}
-            </div>
-          )}
-          {data.complete && data.problems.map((p) => (
-            <p key={p} className="text-[11.5px] text-fg-3">
-              {p}
-            </p>
-          ))}
-          <Body data={data} onOpen={onOpen} />
-        </>
-      )}
+      <TaskChanges>
+        {reason ? (
+          <Note>Not drawn: {reason}</Note>
+        ) : !data ? (
+          <p className="text-fg-3">Loading…</p>
+        ) : (
+          <>
+            {!data.complete && (
+              <div role="alert" className="rounded-md border border-unranked/40 px-2 py-1 text-unranked">
+                <p className="font-semibold">{data.layout === 'unsupported' ? 'Not drawn' : 'Not complete: rows may be missing'}</p>
+                {data.problems.map((p) => (
+                  <p key={p}>{p}</p>
+                ))}
+              </div>
+            )}
+            {data.complete && data.problems.map((p) => (
+              <p key={p} className="text-[11.5px] text-fg-3">
+                {p}
+              </p>
+            ))}
+            <Body data={data} onOpen={onOpen} />
+          </>
+        )}
+      </TaskChanges>
     </div>
   )
 }

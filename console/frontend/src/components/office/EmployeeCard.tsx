@@ -1,6 +1,6 @@
 /**
  * The Office's side panels: the employee card (who they are, what they do now, the Chief of Staff's conversations,
- * their current job and its review, the scorecard, Pause / Resume and Fire), the approval panel a raised hand opens,
+ * their current job and its review, the scorecard, Resume, the message asking for a pause, and Fire), the approval panel a raised hand opens,
  * the vacancy panel, and the Fire confirmation dialog. Every text is for the CEO, in plain words.
  */
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -12,6 +12,7 @@ import type { FireRequest, HerdrAgent, Office, OfficeConversation, Scorecard, St
 import { cn } from '../../lib/cn'
 import { MASTER_CONTROL } from '../../lib/names'
 import { absoluteTime, relativeTime } from '../../lib/time'
+import { openAsk } from '../ask/askStore'
 import { ApprovalControls, waitsForApproval } from '../agents/ApprovalControls'
 import { KeyValue, Section, SidePanel, type KeyValueRow } from '../ui/SidePanel'
 import {
@@ -354,7 +355,6 @@ export interface EmployeeCardProps {
   outcome?: OfficeOutcome
   pending?: OfficeActionKind
   onClose: () => void
-  onPause: () => void
   onResume: () => void
   onFire: (req: FireRequest) => Promise<OfficeOutcome>
   onReview: (verdict: 'accept' | 'rework', note?: string) => Promise<OfficeOutcome>
@@ -363,7 +363,7 @@ export interface EmployeeCardProps {
   actionsOff: boolean
 }
 
-export function EmployeeCard({ staff, asked, gone, office, outcome, pending, onClose, onPause, onResume, onFire, onReview, onApprovalAnswered, actionsOff }: EmployeeCardProps) {
+export function EmployeeCard({ staff, asked, gone, office, outcome, pending, onClose, onResume, onFire, onReview, onApprovalAnswered, actionsOff }: EmployeeCardProps) {
   const [fireOpen, setFireOpen] = useState(false)
   const [fireError, setFireError] = useState<string | null>(null)
   // The job whose report is open: held by name, so a newer job arriving does not swap what is being read.
@@ -459,15 +459,23 @@ export function EmployeeCard({ staff, asked, gone, office, outcome, pending, onC
         {!gone && (
           <Section title="Your decisions">
             <div className="flex flex-wrap items-center gap-2">
+              {/* Pause is a message, not an action: it opens a draft he sends himself, or not. */}
               {staff.status === 'paused' ? (
                 <ActionButton tone="primary" disabled={busy} onClick={onResume}>
                   <Play className="size-3.5" aria-hidden />
                   Resume
                 </ActionButton>
               ) : (
-                <ActionButton disabled={busy} onClick={onPause}>
+                <ActionButton
+                  onClick={() =>
+                    openAsk({
+                      about: { title: staff.name, link: `/team?pane=office&staff=${encodeURIComponent(staff.slug)}` },
+                      draft: `Please pause ${staff.name}: give them no new work until I say.`,
+                    })
+                  }
+                >
                   <Pause className="size-3.5" aria-hidden />
-                  Pause
+                  Ask {MASTER_CONTROL} to pause {first}
                 </ActionButton>
               )}
               <ActionButton
@@ -481,12 +489,12 @@ export function EmployeeCard({ staff, asked, gone, office, outcome, pending, onC
                 <UserX className="size-3.5" aria-hidden />
                 Fire…
               </ActionButton>
-              {(pending === 'pause' || pending === 'resume') && <span className="text-[11.5px] text-fg-3">Working…</span>}
+              {pending === 'resume' && <span className="text-[11.5px] text-fg-3">Working…</span>}
             </div>
             <p className="mt-2 text-[11.5px] leading-relaxed text-fg-3">
               {staff.status === 'paused'
                 ? `${first} takes no new work while paused. Resume puts them back at their desk.`
-                : `Pause sends ${first} to the breakroom: no new work until you resume them. A job they are running keeps going.`}
+                : `The pause button only writes a draft. Nothing is sent to ${MASTER_CONTROL} until you press Send.`}
             </p>
           </Section>
         )}

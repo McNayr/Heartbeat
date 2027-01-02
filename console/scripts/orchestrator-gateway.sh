@@ -43,8 +43,8 @@ case "$cmd" in
       echo "profile '$PROFILE' not found at $PROFILE_HOME (see docs/ORCHESTRATOR.md)" >&2; exit 1
     fi
     grep -q '^API_SERVER_ENABLED=true' "$PROFILE_HOME/.env" || { echo "API_SERVER_ENABLED=true missing in $PROFILE_HOME/.env" >&2; exit 1; }
-    grep -Eq '^\s*standalone:\s*true' "$PROFILE_HOME/config.yaml" || { echo "gateway.standalone: true missing in $PROFILE_HOME/config.yaml — refusing (the host gateway would own this profile)" >&2; exit 1; }
-    grep -Eq '^\s*dispatch_in_gateway:\s*false' "$PROFILE_HOME/config.yaml" || { echo "kanban.dispatch_in_gateway: false missing in $PROFILE_HOME/config.yaml — refusing (two kanban dispatchers)" >&2; exit 1; }
+    grep -Eq '^[[:space:]]*standalone:[[:space:]]*true' "$PROFILE_HOME/config.yaml" || { echo "gateway.standalone: true missing in $PROFILE_HOME/config.yaml — refusing (the host gateway would own this profile)" >&2; exit 1; }
+    grep -Eq '^[[:space:]]*dispatch_in_gateway:[[:space:]]*false' "$PROFILE_HOME/config.yaml" || { echo "kanban.dispatch_in_gateway: false missing in $PROFILE_HOME/config.yaml — refusing (two kanban dispatchers)" >&2; exit 1; }
     cd "$HOME"
     clean_env AI_AGENT=hermes-agent hermes -p "$PROFILE" gateway run
     ;;

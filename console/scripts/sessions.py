@@ -33,6 +33,12 @@ def fetch_json(url: str, timeout: float) -> dict[str, Any]:
         return json.load(resp)
 
 
+def _one_line(text: str) -> str:
+    """``text`` as one line: control and direction characters and line ends spelled out (as sandbox_checks.py does). A
+    terminal chooses much of what is listed, and could otherwise forge a row."""
+    return "".join(ch if ch.isprintable() else ascii(ch)[1:-1] for ch in text)
+
+
 def _short_cwd(cwd: Any) -> str:
     if not isinstance(cwd, str) or not cwd:
         return ""
@@ -40,7 +46,7 @@ def _short_cwd(cwd: Any) -> str:
 
 
 def _label(row: dict[str, Any]) -> str:
-    return str(row.get("where") or row.get("name") or row.get("id"))
+    return _one_line(str(row.get("where") or row.get("name") or row.get("id")))  # here too: the column's width
 
 
 def _recency(row: dict[str, Any]) -> str:
@@ -112,7 +118,7 @@ def format_sessions(payload: dict[str, Any], show_all: bool = False) -> str:
     lines = _herdr_lines(payload.get("herdr") or {})
     if show_all:
         lines += _recent_lines(payload)
-    return "\n".join(lines)
+    return "\n".join(map(_one_line, lines))
 
 
 def main(
@@ -129,8 +135,8 @@ def main(
         payload = fetch(f"{args.url.rstrip('/')}/api/agents", 20.0)
     except (urllib.error.URLError, OSError, ValueError) as exc:
         print(
-            f"Heartbeat Console not reachable at {args.url} ({exc}). Start it with {CONSOLE_UP}, "
-            "or read herdr-core directly: hc ls (and herdr-app ls for space names).",
+            _one_line(f"Heartbeat Console not reachable at {args.url} ({exc}). Start it with {CONSOLE_UP}, "
+                      "or read herdr-core directly: hc ls (and herdr-app ls for space names)."),
             file=err,
         )
         return 1

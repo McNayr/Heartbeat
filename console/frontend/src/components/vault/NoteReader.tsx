@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { Freshness } from '../page/Freshness'
 import { ErrorState, LoadingState } from '../ui/EmptyState'
 import { useVaultNote, useVaultRelated } from './api'
 import { parseWiki, plainHeading, resolveLink } from './links'
@@ -43,12 +44,25 @@ function Related({ context }: { context: NoteContext }) {
   if (!related.data) {
     return <p className="text-[12px] text-fg-3">{related.isError ? 'Related notes: n/a' : 'Loading related notes…'}</p>
   }
-  const { available, reason, hits } = related.data
-  if (!available) return <p className="text-[12px] text-fg-3">Related notes: {reason ?? 'n/a'}</p>
-  if (!hits.length) return <p className="text-[12px] text-fg-3">No related notes.</p>
+  const { available, reason, hits, partial } = related.data
+  const paused = related.fetchStatus === 'paused'
+  // a refresh that failed or waits offline keeps the last answer: it is shown below the warning, but an empty one no longer says there are none
+  const failed = <Freshness at={null} failed={related.isError} paused={paused} what="the related notes" nameWhenOld quiet />
+  if (!available || !hits.length) {
+    return (
+      <div>
+        {failed}
+        <p className="text-[12px] text-fg-3">
+          {!available ? `Related notes: ${reason ?? 'n/a'}` : related.isError || paused ? 'Related notes: unknown.' : 'No related notes.'}
+        </p>
+      </div>
+    )
+  }
   return (
     <div>
+      {failed}
       <h3 className="mb-1 text-[12px] font-semibold text-fg-2">Related notes</h3>
+      {partial && <p className="mb-1 text-[12px] text-fg-3">Some related notes may be missing. {partial}</p>}
       <ul className="space-y-0.5 text-[12.5px]">
         {hits.map((hit) => (
           <li key={hit.path}>
@@ -65,7 +79,7 @@ function Related({ context }: { context: NoteContext }) {
 export function NoteReader({ path, heading, paths, onOpen }: { path: string; heading: string | null; paths: readonly string[]; onOpen: NoteContext['onOpen'] }) {
   const note = useVaultNote(path)
   const article = useRef<HTMLElement>(null)
-  const context: NoteContext = { from: path, paths, onOpen }
+  const context = useMemo<NoteContext>(() => ({ from: path, paths, onOpen }), [path, paths, onOpen])
 
   useEffect(() => {
     if (!heading || !note.data) return

@@ -9,6 +9,7 @@ import { useHealth } from '../../api/queries'
 import { add, queueKey } from '../../chat/queue'
 import { useChatState } from '../chat/chatState'
 import { newQueueId, updateQueue, useQueue } from '../chat/queueStore'
+import { StartProject } from '../start/StartProject'
 
 export function RambleBox() {
   const chat = useChatState()
@@ -21,12 +22,16 @@ export function RambleBox() {
   const ready = health.data?.sources.orchestrator
   const unconfigured = ready === false || (chat.refused != null && !(ready === true && health.dataUpdatedAt > chat.refused.at))
 
-  const submit = () => {
-    const text = draft.trim()
-    if (!text || unconfigured) return
+  const enqueue = (text: string) => {
     const id = newQueueId()
     updateQueue(queueKey(chat.openId), (q) => add(q, text, id, Date.now()))
     setLastId(id)
+  }
+
+  const submit = () => {
+    const text = draft.trim()
+    if (!text || unconfigured) return
+    enqueue(text)
     setDraft('')
   }
 
@@ -42,43 +47,46 @@ export function RambleBox() {
           : 'Queued. It goes when Master Control is free.'
 
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault()
-        submit()
-      }}
-    >
-      <div className="glass flex items-center gap-2 rounded-card p-1.5 focus-within:border-accent/60">
-        <textarea
-          rows={1}
-          value={draft}
-          disabled={unconfigured}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              submit()
-            }
-          }}
-          aria-label="Tell Master Control"
-          placeholder="Tell Master Control…"
-          className="h-8 min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-[14px] text-fg placeholder:text-fg-4 focus:outline-none"
-        />
-        <Link to="/chat" className="shrink-0 text-[11.5px] text-fg-3 hover:text-fg">
-          Open the chat
-        </Link>
-        <button
-          type="submit"
-          disabled={unconfigured || !draft.trim()}
-          className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12.5px] font-medium text-on-accent hover:bg-accent-strong disabled:bg-tint/10 disabled:text-fg-4"
-        >
-          <Send className="size-3.5" aria-hidden />
-          Send
-        </button>
-      </div>
-      <p role="status" className={status ? 'mt-1 px-1 text-[11.5px] text-fg-3' : 'sr-only'}>
-        {status}
-      </p>
-    </form>
+    <div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        <div className="glass flex items-center gap-2 rounded-card p-1.5 focus-within:border-accent/60">
+          <textarea
+            rows={1}
+            value={draft}
+            disabled={unconfigured}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                submit()
+              }
+            }}
+            aria-label="Tell Master Control"
+            placeholder="Tell Master Control…"
+            className="h-8 min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-[14px] text-fg placeholder:text-fg-4 focus:outline-none"
+          />
+          <Link to="/chat" className="shrink-0 text-[11.5px] text-fg-3 hover:text-fg">
+            Open the chat
+          </Link>
+          <button
+            type="submit"
+            disabled={unconfigured || !draft.trim()}
+            className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12.5px] font-medium text-on-accent hover:bg-accent-strong disabled:bg-tint/10 disabled:text-fg-4"
+          >
+            <Send className="size-3.5" aria-hidden />
+            Send
+          </button>
+        </div>
+        <p role="status" className={status ? 'mt-1 px-1 text-[11.5px] text-fg-3' : 'sr-only'}>
+          {status}
+        </p>
+      </form>
+      <StartProject unconfigured={unconfigured} onSend={enqueue} />
+    </div>
   )
 }

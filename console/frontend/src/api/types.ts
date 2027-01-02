@@ -65,6 +65,8 @@ export interface ProjectHandoff {
 
 export interface ProjectDetail extends Project {
   handoff: ProjectHandoff
+  /** What this reading could not read, as `Portfolio.errors`. Missing = an older server. */
+  errors?: string[]
 }
 
 export interface GitCommit {
@@ -422,6 +424,10 @@ export interface RateLimits {
   codex: RateLimitBlock | null
   raw: unknown
   errors: Partial<Record<'anthropic' | 'codex', string | null>>
+  /** Runtimes with no command on this machine and no reading: not found, not failing. */
+  absent?: ('anthropic' | 'codex')[]
+  /** Gauge order, the plan the person has first. */
+  order?: ('anthropic' | 'codex')[]
 }
 
 /** One local day of agy activity: conversations last modified that day and their steps (no tokens). */

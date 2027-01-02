@@ -7,7 +7,8 @@ The Console binds 127.0.0.1, yet a web page open in the operator's browser can s
 * DNS rebinding: a hostile domain re-resolves to 127.0.0.1, so its pages read the Console as their own site.
 
 So every request must name one of the Console's own addresses as Host (`Settings.host_allowlist()`: 127.0.0.1,
-localhost and [::1] on its port and on the Vite dev ports); a rebinding page sends its own domain. A request that
+localhost and [::1] on its port, and on the Vite ports only where HEARTBEAT_CONSOLE_DEV_PORTS names them, which the
+live Console's must not); a rebinding page sends its own domain. A request that
 changes something (POST, PUT, PATCH, DELETE, a websocket) must also come from one of its own origins
 (`Settings.origin_allowlist()`): its Origin header, else its Referer's origin, and with neither it is refused. Any
 request that carries an Origin must carry an allowed one. Local scripts keep working: they read with Host
@@ -17,7 +18,8 @@ A page's headers are its own word: a local agent can send them too. So `AgentGua
 agent, or from a caller that cannot be traced (approvals.calling_agent), except on the two approval routes, which have
 their own rule for what such a caller may answer. A route added later is covered without doing anything. A browser is
 refused when it, or a parent still running, shows an agent's mark in `/proc`. That is not every browser an agent started:
-Hermes' own browser tool is open wherever the Hermes process did not start with a mark.
+Hermes' own browser tool is open wherever the Hermes process did not start with a mark. Without /proc (macOS) lsof and
+ps are asked instead, and a caller they cannot tell about is untraced, so refused (mac_caller.py).
 
 `SecurityHeaders` puts a Content-Security-Policy on every answer: no page may frame the Console (a framed button takes
 a stolen click as the CEO's), and the page loads pictures from nowhere but itself (a remote picture in an agent's text
@@ -138,7 +140,10 @@ class AgentGuard:
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": POLICY_VIOLATION, "reason": "agent_not_allowed"})
             return
-        message = ("The Console could not tell which program sent this, so nothing was changed. Try again."
+        unknown = "The Console could not tell which program sent this, so nothing was changed. Try again."
+        if not approvals.PROC.is_dir():  # macOS: trying again may not help, so say what does
+            unknown += f" {approvals.BROWSER_HINT}. {approvals.TERMINAL_HINT}."
+        message = (unknown
                    if agent == approvals.UNTRACED else
                    f"Only the CEO changes things through the Console, and this came from {agent}'s program. "
                    "A browser that an agent started counts as that agent: close all its windows, then start it yourself from the desktop. "

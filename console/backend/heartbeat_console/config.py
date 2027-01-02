@@ -1,4 +1,5 @@
-"""Runtime settings (environment-driven; every path is read-only for this service, except ``chat_runs_dir``)."""
+"""Runtime settings (environment-driven; every path is read-only for this service, except ``chat_runs_dir``,
+``vault_write_state`` and, once switched on, ``vault_write_root``)."""
 
 from __future__ import annotations
 
@@ -11,9 +12,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_WORKSPACE = Path(os.environ.get("HEARTBEAT_HOME") or REPO_ROOT.parent)  # the kit root holds console/
 DEFAULT_HERMES_BAG = DEFAULT_WORKSPACE / "hermes-bag"
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")  # the names the Console answers to (guard.py), on each allowed port
-# frontend/vite.config.ts: `npm run dev` (5173) and `vite preview` (4173) proxy /api here with changeOrigin false, so
-# their requests keep the dev server's Host and Origin
-DEV_PORTS = (5173, 4173)
 
 
 def _path(env: Mapping[str, str], key: str, default: Path) -> Path:
@@ -34,10 +32,8 @@ def _list(env: Mapping[str, str], key: str) -> tuple[str, ...] | None:
     return items or None
 
 
-def _ports(env: Mapping[str, str], key: str, default: tuple[int, ...]) -> tuple[int, ...]:
-    """A comma- or space-separated list of ports (set but empty: none); `default` when unset."""
-    if key not in env:
-        return default
+def _ports(env: Mapping[str, str], key: str) -> tuple[int, ...]:
+    """A comma- or space-separated list of ports; none when unset or empty."""
     ports = []
     for part in (env.get(key) or "").replace(",", " ").split():
         try:
@@ -73,11 +69,21 @@ class Settings:
     herdr_app_bin: Path | None = None  # None -> herdr-app on $PATH, else ~/.local/bin/herdr-app (scripts/lanes.py's rule)
     # Host and Origin checks (guard.py): the Host values the Console answers and the origins that may change things.
     # None: LOOPBACK_NAMES on `port` and on each of `dev_ports` (origins: http:// plus each of those hosts).
-    dev_ports: tuple[int, ...] = DEV_PORTS
+    # dev_ports: none, unless a Console for development names them. `npm run dev` (5173) and `vite preview` (4173) proxy
+    # /api with changeOrigin false (frontend/vite.config.ts), so their requests keep the dev server's Host and Origin.
+    # The live Console must not trust them: any program can listen there, and its pages would count as the Console's.
+    dev_ports: tuple[int, ...] = ()
     allowed_hosts: tuple[str, ...] | None = None
     allowed_origins: tuple[str, ...] | None = None
     # Chat runs saved across restarts (chat_store.py); None: kept in memory only (tests; `from_env` sets the real one)
     chat_runs_dir: Path | None = None
+    # Task status changes (vault_write.py). Off unless this names the configured vault's folder. The state folder holds
+    # the lock that vault_brain's task-set must share, and the undo records, so no environment variable moves it.
+    vault_write_root: Path | None = None
+    vault_write_state: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "heartbeat-vault-write")
+    # The operator's private goals file (goals.py, read-only; the operator writes it). None: no file is read
+    # (tests; `from_env` sets the real place, outside every repository and the Heartbeat workspace).
+    goals_file: Path | None = None
 
     def __post_init__(self) -> None:
         if self.company_dir is None:
@@ -85,7 +91,7 @@ class Settings:
 
     def host_allowlist(self) -> tuple[str, ...]:
         """Every Host value the Console answers: `allowed_hosts`, else 127.0.0.1, localhost and [::1] on its own port
-        and on each Vite dev port."""
+        and on each of `dev_ports`."""
         if self.allowed_hosts:
             return tuple(self.allowed_hosts)
         ports = dict.fromkeys((self.port, *self.dev_ports))  # in order, once each
@@ -105,7 +111,13 @@ class Settings:
         herdr_app = env.get("HERDR_APP_BIN")
         runs_key = "HEARTBEAT_CONSOLE_CHAT_RUNS_DIR"
         runs_dir = _path(env, runs_key, home / ".config" / "heartbeat-console" / "chat-runs")
+        vault_write = env.get("HEARTBEAT_CONSOLE_VAULT_WRITE")
+        goals_key = "HEARTBEAT_CONSOLE_GOALS_FILE"
+        goals_file = _path(env, goals_key, home / ".config" / "heartbeat-console" / "goals.md")
         return cls(
+            vault_write_root=Path(vault_write).expanduser() if vault_write else None,
+            vault_write_state=home / ".local" / "state" / "heartbeat-vault-write",
+            goals_file=None if goals_key in env and not env[goals_key] else goals_file,  # set but empty: off
             chat_runs_dir=None if runs_key in env and not env[runs_key] else runs_dir,  # set but empty: off
             heartbeat_workspace=_path(env, "HEARTBEAT_WORKSPACE", DEFAULT_WORKSPACE),
             hermes_bag_dir=_path(env, "HERMES_BAG_DIR", DEFAULT_HERMES_BAG),
@@ -125,7 +137,7 @@ class Settings:
             dispatch_dir=_path(env, "HEARTBEAT_DISPATCH_DIR", home / ".hermes" / "cache" / "dispatch"),
             company_dir=Path(env["HEARTBEAT_CONSOLE_COMPANY_DIR"]).expanduser() if env.get("HEARTBEAT_CONSOLE_COMPANY_DIR") else None,
             herdr_app_bin=Path(herdr_app).expanduser() if herdr_app else None,
-            dev_ports=_ports(env, "HEARTBEAT_CONSOLE_DEV_PORTS", DEV_PORTS),
+            dev_ports=_ports(env, "HEARTBEAT_CONSOLE_DEV_PORTS"),
             allowed_hosts=_list(env, "HEARTBEAT_CONSOLE_ALLOWED_HOSTS"),
             allowed_origins=_list(env, "HEARTBEAT_CONSOLE_ALLOWED_ORIGINS"),
         )

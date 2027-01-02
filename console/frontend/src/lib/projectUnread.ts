@@ -11,6 +11,9 @@ const errorFor = (errors: string[], what: string) => errors.find((e) => e.starts
 /** Why no project's status or priority is known, if PROJECTS.md could not be read. */
 export const registryUnread = (errors: string[] = []) => errorFor(errors, 'PROJECTS.md')
 
+/** Why no autonomy level can be drawn, if AUTONOMY.md could not be read. */
+export const autonomyUnread = (errors: string[] = []) => errorFor(errors, 'AUTONOMY.md')
+
 export const statusUnknownTone: Tone = { ...projectTone.unranked, label: 'status unknown' }
 
 /** Each is the error that makes it unknown, or undefined when it was read. */
@@ -21,7 +24,9 @@ export function projectUnread(project: Project, errors: string[] = []) {
   const autonomy = project.autonomy_level == null ? (errorFor(errors, 'AUTONOMY.md') ?? brief) : undefined
   // The brief can name the home; PROJECTS.md does when the brief does not.
   const folder = brief ?? (project.home ? undefined : registry)
-  return { registry, autonomy, brief, folder }
+  // A home found without the brief is PROJECTS.md's, under a stand-in name: it (and its git) may not be the project's.
+  const unconfirmed = !!brief && !!project.home
+  return { registry, autonomy, brief, folder, unconfirmed }
 }
 
 export type ProjectUnread = ReturnType<typeof projectUnread>

@@ -25,7 +25,7 @@ Mono → ui-monospace). No network fonts, no analytics, no external requests.
 
 ```bash
 npm install
-npm run dev            # http://127.0.0.1:5173, /api proxied to 127.0.0.1:8787
+npm run dev            # http://127.0.0.1:5173, /api proxied to a development backend on 127.0.0.1:8788 (below)
 npm run dev:fixtures   # same, but VITE_USE_FIXTURES=1 → served from src/fixtures
 npm test -- --run      # vitest (jsdom)
 npm run typecheck      # tsc -b
@@ -35,6 +35,20 @@ npm run preview        # serve dist on 127.0.0.1:4173
 ```
 
 Dev servers bind `127.0.0.1` only (`vite.config.ts` `server.host`).
+
+`npm run dev` and `npm run preview` need a second Console that trusts their ports. Start it from the repo root:
+
+```bash
+HEARTBEAT_CONSOLE_PORT=8788 HEARTBEAT_CONSOLE_DEV_PORTS=5173,4173 HEARTBEAT_CONSOLE_BRIDGE=none scripts/dev.sh --reload
+```
+
+- The live Console (8787) refuses pages on the Vite ports (`host_not_allowed` or `origin_not_allowed`). Do not set
+  `HEARTBEAT_CONSOLE_DEV_PORTS` for it, and do not point Vite at it.
+- This second Console reads the same real data, and its buttons act on it. `HEARTBEAT_CONSOLE_BRIDGE=none` turns only
+  the chat off; leave it out to chat.
+- `HEARTBEAT_CONSOLE_DEV_BACKEND=http://127.0.0.1:<port>` points Vite at another backend. If Vite takes another port
+  because 5173 is in use, name that port in `HEARTBEAT_CONSOLE_DEV_PORTS`.
+- `npm run dev:fixtures` needs no backend.
 
 ## Structure
 

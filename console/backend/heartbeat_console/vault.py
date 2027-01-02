@@ -1,4 +1,5 @@
-"""GET /api/vault/*: browse, search and read the Obsidian vault in the Console. Read-only; there is no write route.
+"""GET /api/vault/*: browse, search and read the Obsidian vault in the Console. These routes are read-only; the one
+write, a task's status, is in vault_write.py.
 
 Nothing here resolves vault paths or lists secret patterns itself. Both come from the configured Heartbeat
 workspace (``HEARTBEAT_WORKSPACE``), loaded from source on first use and again when the file changes:

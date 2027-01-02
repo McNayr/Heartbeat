@@ -7,6 +7,7 @@ import { useReadingOld } from '../page/Freshness'
 import { ContextDrawer } from '../drawer/ContextDrawer'
 import { CommandPalette } from '../palette/CommandPalette'
 import { AskDrawer } from '../ask/AskDrawer'
+import { NeedsMeAlerts } from '../alerts/NeedsMeAlerts'
 import { useUi } from '../../state/ui'
 import { useBoard } from '../../api/queries'
 
@@ -61,6 +62,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <LeftRail attention={blocked} partial={cardsPartial || jobsPartial} unread={cardsPartial ? undefined : 'some staff jobs'} />
       <div className="flex min-w-0 flex-1 flex-col">
         <StatusStrip />
+        <NeedsMeAlerts />
         <main className="relative isolate min-h-0 flex-1 overflow-hidden" id="main">
           {children}
           {drawerRoute && <ContextDrawer />}

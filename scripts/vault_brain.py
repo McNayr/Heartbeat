@@ -14,6 +14,8 @@ Write (vault-only notes, never a synced project doc):
   ask QUESTION         a question for the operator on his vault Home (Hermes/Questions/), answered
                        from his phone or laptop in the note's 'answer' property
   questions            his questions: waiting, answered (for Hermes to pick up) or closed
+  answer Q [TEXT]      save the operator's own answer (--slot Q2 in a set; --text-file for several lines);
+                       without TEXT show what is there and the note's version, which --replace needs
   question-set Q       a question's project, lane, priority or due date (Q = path or id:<id>)
   question-close Q     after recording his answer: status resolved plus a dated "> Hermes" remark
   log TEXT             one line under "# Hermes log" in today's daily note (--dry-run previews)
@@ -35,15 +37,20 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 target exists or changed during the edit.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.util
 import json
 import math
 import os
+import posixpath
 import re
 import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
+import unicodedata
 import uuid
 from array import array
 from collections import Counter
@@ -51,9 +58,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from operator import mul
 from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CONFIG = HERE.parent / "integrations" / "obsidian" / "vault_sync.json"
+HOLD_LIST = HERE.parent / "integrations" / "obsidian" / "vault_write.json"   # no flag or variable moves it
+SYNC_SCRIPT = HERE / "vault_sync.py"         # its HOLD_PATTERNS are the tokens check_writable looks for
 API_HELPER = Path(os.environ.get(
     "OBSIDIAN_API_HELPER",
     str(HERE.parent / "integrations" / "obsidian" / "obsidian_api.py")))
@@ -886,6 +896,7 @@ def task_note(brain: Brain, target: str, text: str, now: datetime | None = None,
 QUESTIONS = "Hermes/Questions"      # one note per question (ask), or a topic folder of question notes
 QUESTION_HEAD = re.compile(r"Q\d+\b")
 ANSWER_SLOT = re.compile(r"^\*\*Answer:?\*\*:?[ \t]*(.*)$")
+LINK_TARGET = re.compile(r"\[\[([^\[\]|#\n]+)|\]\(<?([^()<>#\n]+)")    # [[target or ](target
 Q_PRIORITIES = ("high", "normal", "low")
 Q_CLOSED = {"resolved", "closed", "done"}
 
@@ -1108,6 +1119,238 @@ def question_close(brain: Brain, target: str, note: str, now: datetime | None = 
     now = now or datetime.now().astimezone()
     return question_update(brain, target, {"status": "resolved", "resolved": now.date().isoformat()},
                            note, now, use_api)
+
+
+# ---------------------------------------------------------------- records hold, and his answer to a question
+
+def _fold(text: str) -> str:
+    """Case and accents removed, for comparing words and paths."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(c))
+
+
+def _words(text: str) -> str:
+    """The words of text, one space around each, so that ' lease ' is not found in 'release'."""
+    return f" {' '.join(tokens(_fold(text)))} "
+
+
+def _load_holds(path: Path) -> list:
+    """[(folded path rules, word rules)] of the hold list; raises on anything but a complete list.
+
+    {"holds": [{"id": "...", "source": "...", "paths": ["Folder/**", "Note.md"], "words": ["..."]}]}"""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if set(data) != {"holds"} or not isinstance(data["holds"], list) or not data["holds"]:
+        raise ValueError("hold list")
+    out = []
+    for hold in data["holds"]:
+        if set(hold) != {"id", "source", "paths", "words"}:
+            raise ValueError("hold fields")
+        for value in (hold["paths"], hold["words"]):
+            if not isinstance(value, list) or not value:
+                raise ValueError("hold without paths or words")
+        if not all(isinstance(v, str) and v.strip() for v in (hold["id"], hold["source"], *hold["paths"], *hold["words"])):
+            raise ValueError("empty hold value")
+        paths, words = [_fold(p) for p in hold["paths"]], [_words(w) for w in hold["words"]]
+        bases = [p.removesuffix("/**") for p in paths]
+        if any(re.search(r"^/|[*?\[]", b) or posixpath.normpath(b) != b for b in bases) or not all(
+                w.strip() for w in words):
+            raise ValueError("hold rule that matches nothing")
+        out.append((paths, words))
+    return out
+
+
+def _secret_patterns() -> list:
+    """vault_sync's token patterns, read anew from the script beside this one (also when it is not importable)."""
+    name = f"_vault_sync_{uuid.uuid4().hex}"
+    spec = importlib.util.spec_from_file_location(name, SYNC_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module                            # its dataclasses look their module up there
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop(name, None)
+    if not module.HOLD_PATTERNS:
+        raise ValueError("no secret patterns")
+    return [pattern for _, pattern in module.HOLD_PATTERNS]
+
+
+def _held(rel: str, text: str, holds: list) -> bool:
+    """Whether a hold names the note's path, a path it links to, or a word in its path or text."""
+    places = [rel]
+    for link in LINK_TARGET.finditer(text):
+        target = unquote(link.group(1) or link.group(2)).strip().lstrip("/")
+        places += [target, posixpath.join(posixpath.dirname(rel), target)]
+    places = {_fold(posixpath.normpath(p)) for p in places}
+    places |= {p + ".md" for p in places}
+    words = _words(f"{rel}\n{text}")
+    for paths, held_words in holds:
+        for rule in paths:
+            base = rule.removesuffix("/**")
+            if base in places or (base != rule and any(p.startswith(base + "/") for p in places)):
+                return True
+        if any(w in words for w in held_words):
+            return True
+    return False
+
+
+def check_writable(brain: Brain, rel: str, data: bytes) -> str:
+    """Whether the note at rel, holding exactly these bytes, may be changed: 'ok', 'hold' (records hold),
+    'secret' (a key or token in it) or 'hold_list' (the hold list or the token patterns cannot be read, so
+    nothing may). Both are read anew each time. The Console calls this too: only 'ok' allows a write."""
+    try:
+        holds, patterns = _load_holds(HOLD_LIST), _secret_patterns()
+    except Exception:                                     # whatever is wrong with them, nothing is written
+        return "hold_list"
+    text = data.decode("utf-8", errors="replace")
+    if _held(rel, text, holds):
+        return "hold"
+    return "secret" if any(p.search(text) for p in patterns) else "ok"
+
+
+NOT_WRITABLE = {
+    "hold": "is under the records hold; its answer cannot be changed here",
+    "secret": "holds what looks like a key or token; its answer cannot be changed here",
+    "hold_list": "cannot be answered here: the hold list (integrations/obsidian/vault_write.json) "
+                 "or the token patterns are missing or broken",
+}
+
+
+def _property_answer(text: str) -> str:
+    """The 'answer' property with every line of a longer value, as Obsidian writes them ('answer: |-')."""
+    fm, _ = frontmatter_span(text)
+    found = [(i, m) for i, m in enumerate(map(FM_KEY.match, fm)) if m and m.group(1).strip().strip("\"'") == "answer"]
+    if not found:
+        return ""
+    at, m = found[0]
+    if len(found) > 1 or m.group(1).strip() != "answer":
+        raise BrainError("the 'answer' property is there twice or in quotes; correct the note in Obsidian first")
+    first, more = (m.group(2) or "").strip(), []
+    for line in fm[at + 1:]:
+        if line.strip() and line[0] not in " \t" and not line.startswith("- "):
+            break
+        more.append(line)
+    rest = textwrap.dedent("\n".join(more)).strip("\n")
+    if rest.strip():
+        return (rest if re.fullmatch(r"[|>][0-9+-]*", first) else f"{first}\n{rest}").strip()
+    value = _scalar(first)
+    if value is None or first in ("[]", "{}"):
+        return ""
+    return value.strip() if isinstance(value, str) else first
+
+
+def question_answers(text: str) -> dict:
+    """{slot: answer}: '' for the 'answer' property of a single question, 'Q1', 'Q2', ... for a set's sections."""
+    out = {}
+    if str(parse_frontmatter(text).get("type") or "").lower() == "question":
+        out[""] = _property_answer(text)
+    for head, found in answer_slots(text):
+        key = QUESTION_HEAD.match(head).group(0)
+        if key in out:
+            raise BrainError(f"the note has two {key} sections; number them apart first")
+        out[key] = found
+    if not out:
+        raise BrainError("the note holds no question")
+    return out
+
+
+def _put_answer(text: str, slot: str, new: str) -> str:
+    """text with one answer replaced; '> Hermes' remarks under a slot stay, below the answer."""
+    lines = text.split("\n")
+    fm, body_at = frontmatter_span(text)
+    if not slot:
+        return "\n".join(["---"] + _set_fm_keys(fm, {"answer": yq(new)}, set()) + ["---"] + lines[body_at:])
+    at, end, inside, fence = None, len(lines), False, False
+    for i in range(body_at, len(lines)):                  # the same walk as answer_slots
+        if FENCE.match(lines[i]):
+            fence = not fence
+        m = None if fence else HEADING.match(lines[i])
+        if m and len(m.group(1)) <= 2:
+            if inside:
+                end = i
+                break
+            q = QUESTION_HEAD.match(heading_title(m)) if len(m.group(1)) == 2 else None
+            inside = bool(q and q.group(0) == slot)
+        elif inside and at is None and ANSWER_SLOT.match(lines[i].strip()):
+            at = i
+    if at is None:
+        raise BrainError(f"{slot} has no **Answer:** line to answer under")
+    marker, inline = lines[at].rstrip(), ANSWER_SLOT.match(lines[at].strip()).group(1)
+    marker = marker[:len(marker) - len(inline)].rstrip()
+    block = [marker, "", *new.split("\n"), ""]
+    for line in lines[at + 1:end]:
+        if line.lstrip().startswith("> Hermes"):
+            block += [line, ""]
+    return "\n".join(lines[:at] + block + lines[end:])
+
+
+def answer(brain: Brain, target: str, text: str | None = None, slot: str | None = None,
+           version: str | None = None, replace: bool = False, use_api: bool = True) -> dict:
+    """Show (no text) or save the operator's answer to one question, in the place he would type it himself.
+
+    {'result': shown|saved|unchanged, 'rel', 'version', 'answers'[, 'before']}. version is the SHA-256 of the
+    note's bytes; a given one that no longer fits is refused. An answer that is there is replaced only with
+    replace and the version it was shown with. The note's status stays: an answer approves nothing by itself."""
+    rel = find_question(brain, target)
+    path = brain.path(rel)
+    if not path.is_file():
+        raise BrainError(f"no note {rel} in the vault")
+    key = (slot or "").strip().upper()
+    if text is not None:
+        text = text.replace("\r\n", "\n").strip()
+        if not text:
+            raise BrainError("empty answer")
+        if any(unicodedata.category(c) == "Cc" and c not in "\n\t" for c in text):
+            raise BrainError("the answer holds a control character")
+    if replace and not version:
+        raise BrainError("to replace an answer, pass the version it was shown with (--version)")
+    out = {"result": "shown", "rel": rel}
+
+    def look(data: bytes) -> dict:
+        """The answers in the note, once it may be changed and the slot is there."""
+        verdict = check_writable(brain, rel, data)
+        if verdict != "ok":
+            raise BrainError(f"{rel} {NOT_WRITABLE[verdict]}")
+        if b"\r" in data or data.startswith(b"\xef\xbb\xbf"):
+            raise BrainError(f"{rel} has Windows line endings or a byte order mark; answer it in Obsidian")
+        answers = question_answers(data.decode("utf-8"))
+        if key not in answers and (key or text is not None):
+            slots = ", ".join(k for k in answers if k)
+            raise BrainError(f"{rel} has no {key}" + (f", only {slots}" if slots else "") if key
+                             else f"{rel} is a question set; pass --slot ({slots})")
+        out.update(version=hashlib.sha256(data).hexdigest(), answers=answers)
+        return answers
+
+    def change(current: str):
+        answers = look(current.encode("utf-8"))
+        before = answers[key]
+        now = f"Its version is {out['version']}" + (f" and its answer:\n{before}" if before else ", without an answer")
+        if version and version != out["version"]:
+            raise Exists(f"{rel} changed since version {version}. {now}")
+        if before == text:
+            out["result"] = "unchanged"
+            return None
+        if str(parse_frontmatter(current).get("status") or "").strip().lower() in Q_CLOSED:
+            raise BrainError(f"{rel} is closed; ask again instead")
+        if before and not replace:
+            raise Exists(f"{rel} is already answered. {now}")
+        if any(p.search(text) for p in _secret_patterns()):
+            raise BrainError("the answer holds what looks like a key or token; keep those out of the vault")
+        new = _put_answer(current, key, text)
+        if question_answers(new) != {**answers, key: text}:
+            raise BrainError("this answer would not read back as written: a '# ' or '## ' heading, an open "
+                             "code fence or a '> Hermes' line in it?")
+        out.update(result="saved", version=hashlib.sha256(new.encode("utf-8")).hexdigest(),
+                   answers={**answers, key: text}, before=before)
+        return new
+    look(path.read_bytes())                               # the REST API would hide line endings
+    if text is None:
+        return out
+    if api_ready(brain, use_api) and rest_rewrite(brain, rel, change) is not None:
+        return out
+    stat0 = path.stat()
+    new = change(path.read_bytes().decode("utf-8"))
+    if new is not None:
+        replace_guarded(path, new, stat0)
+    return out
 
 
 # ---------------------------------------------------------------- daily note log
@@ -1524,6 +1767,14 @@ def main(argv=None) -> int:
     p.add_argument("--lane")
     p.add_argument("--project")
     p.add_argument("--brief", action="store_true", help="one summary line (preflight)")
+    p = sub.add_parser("answer", help="show or save the operator's answer to a question")
+    p.add_argument("question", help="vault path, vault:<path> or id:<id>")
+    p.add_argument("text", nargs="?", help="his answer; leave out to show the one there and the note's version")
+    p.add_argument("--text-file", type=Path, help="read the answer from a file (several lines)")
+    p.add_argument("--slot", help="which question of a set, e.g. Q2")
+    p.add_argument("--version", help="save only if the note still has this version")
+    p.add_argument("--replace", action="store_true", help="replace the answer shown with --version")
+    p.add_argument("--no-api", action="store_true", help="write the file even when the REST API serves")
     p = sub.add_parser("question-set", help="change a question's project, lane, priority or due date")
     p.add_argument("question", help="vault path, vault:<path> or id:<id>")
     p.add_argument("--project")
@@ -1627,6 +1878,20 @@ def main(argv=None) -> int:
                                  + ([f"id:{q['id']}"] if q["id"] else []))
                 parts = [f"{'  '.join(bits):28s}", q["title"]] + ([got] if got else []) + [f"[{q['path']}]"]
                 print("  ".join(parts + ([extra] if extra else [])))
+        elif args.cmd == "answer":
+            if args.text is not None and args.text_file:
+                raise BrainError("pass the answer as TEXT or --text-file, not both")
+            text = args.text_file.read_text(encoding="utf-8") if args.text_file else args.text
+            res = answer(brain, args.question, text, args.slot, args.version, args.replace, use_api=not args.no_api)
+            if args.json:
+                shown = {k: v for k, v in res.items() if k != "rel"}
+                print(json.dumps({**shown, "path": brain.show(res["rel"])}, ensure_ascii=False))
+            else:
+                print(f"{res['result']}: {brain.show(res['rel'])}  version:{res['version']}")
+                if res.get("before"):
+                    print(f"it replaced:\n{res['before']}")
+                for k, found in res["answers"].items() if res["result"] == "shown" else ():
+                    print(f"{k or 'answer'}: {found or '(none)'}")
         elif args.cmd == "question-set":
             rel = question_set(brain, args.question, args.project, args.lane, args.priority, args.due,
                                use_api=not args.no_api)

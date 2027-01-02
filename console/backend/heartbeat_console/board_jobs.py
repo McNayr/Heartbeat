@@ -40,6 +40,7 @@ TITLE_MAX = 80
 PRIORITY = 2  # a job has no priority; 0 and 1 are drawn as urgent
 
 
+@office.read_once
 def join_board(payload: dict[str, Any], company_dir: Path, dispatch_dir: Path, *,
                agents: Callable[[], dict[str, Any]], now: float | None = None) -> dict[str, Any]:
     """The board payload with every staff job added. `payload` (the kanban board) is not changed.

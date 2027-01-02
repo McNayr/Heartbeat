@@ -40,13 +40,11 @@ async function get<T>(path: string, read: typeof fetchRead = fetchRead): Promise
 const q = encodeURIComponent
 
 /*
- * A list that misses a folder must not read as empty. The page prints "no notes" or "No matches." for an empty list that
- * is available, and `reason` for one that is not, so a partial list is handed on as not available, with the sentence as
- * its reason. The page shows a search's hits below its reason either way.
+ * A list that misses a folder must not read as empty. For an empty list the page prints "No matches." or "No related
+ * notes." when it is available, and `reason` when it is not, so a partial search, and partial related notes without a
+ * hit, are handed on as not available, with the sentence in the reason. The page shows a search's hits below its reason
+ * either way. The tree is handed on as it came: "not available" would take the whole page, so the page reads `partial`.
  */
-const unknownTree = (tree: VaultTree): VaultTree =>
-  tree.partial && !tree.notes.length ? { ...tree, available: false, reason: `Notes unknown. ${tree.partial}` } : tree
-
 const partialSearch = (found: VaultSearch): VaultSearch =>
   found.partial
     ? { ...found, available: false, reason: `${found.hits.length ? 'Some matches may be missing.' : 'Matches unknown.'} ${found.partial}` }
@@ -57,7 +55,7 @@ const unknownRelated = (found: VaultRelated): VaultRelated =>
 
 const treeQuery = { queryKey: ['vault', 'tree'], queryFn: () => get<VaultTree>('/api/vault/tree') }
 
-export const useVaultTree = () => useQuery({ ...treeQuery, select: unknownTree })
+export const useVaultTree = () => useQuery(treeQuery)
 
 const partialOf = (tree: VaultTree) => tree.partial ?? null
 

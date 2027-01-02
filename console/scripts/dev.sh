@@ -5,6 +5,8 @@
 # Env:   HEARTBEAT_CONSOLE_PORT (default 8787), HEARTBEAT_CONSOLE_HOST (default 127.0.0.1, keep it local),
 #        HEARTBEAT_WORKSPACE, HERMES_HOME, CLAUDE_HOME, CODEX_HOME, HERDR_SOCKET_PATH,
 #        HEARTBEAT_CONSOLE_FRONTEND_DIST (default <repo>/frontend/dist) — see docs/BACKEND.md.
+#        HEARTBEAT_CONSOLE_DEV_PORTS (default none): the Vite ports, for a second Console that `npm run dev` uses.
+#        Never set it for the live Console; see docs/FRONTEND.md.
 #        HEARTBEAT_MODEL_WATCH=off skips the check for newer models at startup.
 set -euo pipefail
 

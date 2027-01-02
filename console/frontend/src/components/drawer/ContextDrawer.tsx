@@ -39,7 +39,10 @@ function ProjectDrawer({ slug }: { slug: string }) {
   const shown = listIsNewer ? portfolio : detail
   const open = true
 
-  const unread = project ? projectUnread(project, portfolio.data?.errors) : null
+  // Unread sources come from the record on screen; an older server's project record names none, so the list's stand.
+  const errors = listIsNewer ? portfolio.data?.errors : (detail.data?.errors ?? portfolio.data?.errors)
+  const unread = project ? projectUnread(project, errors) : null
+  const home = project?.home && unread?.unconfirmed ? `${project.home} (unconfirmed)` : project?.home
   const tone = project ? (unread?.registry ? statusUnknownTone : projectTone[project.status]) : null
   const whyUnread = [...new Set([unread?.registry, unread?.autonomy, unread?.brief].filter(Boolean))]
 
@@ -49,7 +52,7 @@ function ProjectDrawer({ slug }: { slug: string }) {
       onClose={() => selectProject(null)}
       testId="context-drawer"
       title={project?.name ?? slug}
-      subtitle={project?.home}
+      subtitle={home}
       header={
         project && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -70,6 +73,7 @@ function ProjectDrawer({ slug }: { slug: string }) {
                 {project.git.branch}
                 {project.git.dirty && <span className="text-unranked">●</span>}
                 {project.git.dirty === null && <span className="text-fg-3">· clean or dirty unknown</span>}
+                {unread?.unconfirmed && <span className="text-unranked">· unconfirmed</span>}
               </Chip>
             )}
           </div>
@@ -104,6 +108,9 @@ function ProjectDrawer({ slug }: { slug: string }) {
         </p>
       )}
       {unread && project && tab === 'overview' && <OverviewTab project={project} unread={unread} />}
+      {unread?.unconfirmed && tab !== 'overview' && (
+        <p className="px-4 pt-3 text-[12px] text-unranked">Unconfirmed: without the brief, this may be another folder.</p>
+      )}
       {project && tab === 'context' && <ContextTab slug={project.slug} folderUnread={!!unread?.folder} />}
       {project && tab === 'git' && <GitTab slug={project.slug} project={project} folderUnread={!!unread?.folder} />}
     </SidePanel>
@@ -184,7 +191,7 @@ function OverviewTab({ project, unread }: { project: Project; unread: ProjectUnr
             ['Status', unread.registry ? 'unknown' : project.status],
             ['Autonomy', autonomyLabel(project.autonomy_level, !!unread.autonomy)],
             ['Last review', project.last_review ? `${shortDate(project.last_review)} · ${relativeTime(project.last_review)}` : unread.brief ? 'unknown' : 'never'],
-            ['Home', project.home || (unread.folder ? 'unknown' : ''), { mono: true }],
+            ['Home', project.home ? `${project.home}${unread.unconfirmed ? ' (unconfirmed)' : ''}` : unread.folder ? 'unknown' : '', { mono: true }],
             ['Brief', project.brief_path, { mono: true }],
           ]}
         />

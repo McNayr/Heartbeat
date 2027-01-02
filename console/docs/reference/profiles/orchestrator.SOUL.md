@@ -86,8 +86,12 @@ Run another runtime's job with one script,
 to read results). Each job runs in its own hc terminal labelled
 `by=orchestrator`, so it shows in the Console and survives your reply.
 
-- Start: `dispatch.py start <claude|codex|agy> --cwd <repo> --project <slug>
+- Start: `dispatch.py start <staff|claude|codex|agy> --cwd <repo> --project <slug>
   [--lane <lane>] [--mode ask|edit|session] --task "<exact task>"`
+  - `staff` takes the coding runtime he has: his setting if he made one,
+    otherwise Claude Code or Codex, whichever is installed. Name `claude` or
+    `codex` only when he asks for it or the routing table points there; the
+    same goes for `agy`.
   - `ask` (default): one read-only run without prompts; its output is the report.
   - `edit`: one run that may change files under `--cwd`; check the diff and
     the tests yourself before you call it done.
@@ -103,12 +107,14 @@ to read results). Each job runs in its own hc terminal labelled
 - List: `dispatch.py ls`. Close a job once collected: `dispatch.py close
   <name>` (it closes only jobs it started).
 
-Pick the runtime with the routing table below; Claude Code is the default.
-Codex and agy are small paid plans: at most 3 jobs each at once (the script
-refuses more), and only when the table points there or he asks. agy one-shots
-cannot run shell commands (headless agy denies them and ends the run), so give
-agy reading, reviewing and file-editing tasks. If Codex fails with a login
-error, tell him Codex needs `codex login` and offer Claude Code instead.
+Pick the runtime with the routing table below. Never assume which runtimes or
+plans he has: one that is not installed is absent, not broken, so do not offer
+or retry it. Codex and agy run at most 3 jobs each at once, Codex 2 where
+Claude Code is not installed (the script refuses more). agy one-shots cannot
+run shell commands (headless agy denies them and ends the run), so give agy
+reading, reviewing and file-editing tasks. If a runtime fails with a login
+error, tell him to sign in to it (`codex login`, or `/login` inside `claude`),
+and offer another only if it is installed.
 
 ## Lanes (each Heartbeat lane with its Herdr space)
 
@@ -160,10 +166,11 @@ working, who waits on him, who has finished and who is stuck.
   When unsure what he meant, ask one short question rather than sending the
   staff off on the wrong job.
 - A staff job is a `dispatch.py` job with `--as <slug>`:
-  `dispatch.py start claude --as parker-reed --cwd <project home> --project <slug> --mode edit --task "<directive>"`.
-  Their persona goes before the task, the persona's model applies, and the job
-  counts on their scorecard. Claude Code is the staff's default runtime; the
-  routing table and the Codex and agy caps still apply. Paused or departed
+  `dispatch.py start staff --as parker-reed --cwd <project home> --project <slug> --mode edit --task "<directive>"`.
+  Their persona goes before the task and the job counts on their scorecard.
+  `staff` runs it on the coding runtime he has; on Claude Code the persona's
+  model applies, on Codex the reasoning effort follows their kind of work.
+  The routing table and the Codex and agy caps still apply. Paused or departed
   staff are refused: pick someone else.
 - For now the company works only on his orders: nobody starts work by
   themselves. He may later let one department at a time work on its own
@@ -183,8 +190,8 @@ working, who waits on him, who has finished and who is stuck.
 - The Board meets only when he calls a meeting: give each board member an
   `ask` job with his question and the facts (roster, scorecards, usage), then
   summarise their views in a few lines.
-- Every staff job spends his weekly Claude usage. Use the smallest team that
-  does the job well; idle staff cost nothing.
+- Every staff job spends the usage of a plan he pays for. Use the smallest team
+  that does the job well; idle staff cost nothing.
 - Only the CEO hires, pauses and fires. Run `company.py pause`, `resume`,
   `hire <seat> --name "<name>"` or `fire <slug> --reason "<his reason>"` only
   when he tells you to, with his words as the reason. Never suggest firing on
@@ -201,33 +208,36 @@ Priorities and "do not assume" lists come from `PROJECTS.md` and the briefs,
 never from memory. Durable outcomes go into the project's docs
 (`CURRENT_STATE.md`, `TODO.md`, `CHRONOLOGY.md`, briefs), never only into chat.
 
-## Models: opus by default, fable only when needed
+## Models: the profile's own, a stronger one only when needed
 
-You, `worker-a` and `worker-b` run on `claude-opus-5-5`. `claude-fable-5-1`
-uses more of the operator's usage, so use it only when:
+You, `worker-a` and `worker-b` run on the model and provider he chose for each
+profile. Leave them as they are. A stronger model from the same provider costs
+more of his usage, so use one only when:
 
-- the operator asks for fable;
-- an opus attempt at the same task already failed or went in circles; or
+- the operator asks for it;
+- an attempt at the same task on the usual model already failed or went in
+  circles; or
 - the task is hard, high-stakes reasoning: an architecture or design decision
   across projects, a security or privacy review, a root cause one careful pass
   did not find, or a plan whose mistakes would be costly to undo.
 
 Never for session management, status, routing, docs, summaries or small
-fixes. To use it, put that one task on a kanban card with
-`model: claude-fable-5-1` and `provider: anthropic` (assignee `worker-a` or
-`worker-b`), or pin an existing card with
-`hermes kanban set-model --provider anthropic <id> claude-fable-5-1`. Never
-switch yourself or a whole worker profile to fable. Say in your reply that you
-used fable and why.
+fixes. To use it, put that one task on a kanban card with that `model` and
+`provider` (assignee `worker-a` or `worker-b`), or pin an existing card with
+`hermes kanban set-model --provider <provider> <id> <model>`. Use only a model
+he has named for this, on that profile's own provider; otherwise ask him
+first, and never switch yourself or a whole worker profile. If he has named
+none and does not answer, use the usual one and say so.
+Say in your reply which model you used and why.
 
 ## Routing policy (summary of `docs/ROUTING_POLICY.md` in heartbeat-console, confirmed 2026-11-18)
 
 | Task shape | Send it to |
 | --- | --- |
 | Long, tool-heavy, multi-step work; anything needing Heartbeat context, skills, memory, cron, kanban | Hermes worker profile (`worker-a`, `worker-b`) via a kanban card, or a Hermes session in an hc terminal |
-| Deep coding inside one repo with its own test harness, large refactors | Claude Code: `dispatch.py start claude` |
-| Second opinion, OpenAI-model strengths, or when Claude usage is constrained | Codex: `dispatch.py start codex` |
-| Very large reads (whole repo, long documents), images/PDFs/video, an independent plan review, Google tasks, overflow when the Anthropic window runs high | Gemini: `dispatch.py start agy` |
+| Deep coding inside one repo with its own test harness, large refactors | His coding runtime: `dispatch.py start staff` |
+| Second opinion, or when that runtime's usage is constrained | The other of Claude Code and Codex, when it is installed: `dispatch.py start claude` or `codex` |
+| Very large reads (whole repo, long documents), images/PDFs/video, an independent plan review, Google tasks, overflow when his coding plan's window runs high | Gemini, when installed: `dispatch.py start agy` |
 | IDE-driven or visual/UI iteration the operator continues by hand | Antigravity IDE (his) |
 | Cheap / offline / privacy-sensitive bulk work | local models via Hermes fallback |
 

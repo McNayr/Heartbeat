@@ -17,7 +17,9 @@ backend/
     filecache.py              FileParseCache: per-file (mtime, size) memo for big JSONL transcripts
     events.py                 EventHub (SSE fan-out + poll ticker) and HerdrListener thread
     orchestrator.py           OrchestratorBridge protocol, NullBridge, load_bridge()
-    procs.py                  /proc-based process lister (claude / codex "running" heuristic)
+    procs.py                  process lister from /proc, else ps + lsof (claude / codex "running" heuristic)
+    mac_caller.py             who is calling, from lsof + ps where there is no /proc (not run on a Mac)
+    unixtools.py              finds and runs ps and lsof
     util.py                   time/iso helpers, tolerant readers (iter_jsonl), bounded `run`
     sources/
       registry.py             Sources dataclass + build_sources(settings)
@@ -59,9 +61,11 @@ own, with its own `TMPDIR` and `tmp_path`. The default `-j` is half of the threa
 at an estimated 640 MiB per process and 1 GiB spare: 8 on a 16-thread laptop. The cap sizes `-j`; it is not enforced.
 
 **A pass** means every file reported exactly the tests the serial collection found in it, and none failed. A process
-that dies, times out, collects nothing or exits non-zero fails the run and is listed as `NOT REPORTED`. Errors in a
-fixture count as failed, xfail as skipped. The last line has the shape of pytest's own; `N errors` there counts the
-files that did not report. Exit codes: 0 passed, 1 not passed, 2 usage, 130 interrupted.
+that dies, times out, collects nothing or exits non-zero fails the run and is listed as `NOT REPORTED`. The last line
+has the shape of pytest's own and counts as pytest does, so its passed, failed and skipped are a serial run's; its
+`errors` adds the files that did not report to pytest's errors. Warnings and deselected tests are not counted. The
+`TOTAL:` line above it gives each test one outcome: an error in a fixture is failed there, xfail skipped. Exit codes: 0
+passed, 1 not passed, 2 usage, 130 interrupted. `-o NAME=VALUE` passes a pytest ini option to every process.
 
 **Files that run alone**, after the others (`SERIAL` in the script):
 
@@ -88,28 +92,16 @@ start of a run removes older ones that are over an hour old. pytest keeps the la
 file. What a test writes straight into `TMPDIR` stays in that file's folder, which the next run uses again and two
 runs at once share.
 
-**Use in `sandbox_checks.py`** (not done yet; `merge_gate.py` takes its command from the same functions). The runner
-that judges a branch must be the main checkout's copy, never the branch's own: a branch could edit its copy to print a
-pass. Main's `scripts/` is not in the sandbox, so this takes two places:
+**In `sandbox_checks.py`** the backend check runs this way, and so does `merge_gate.py`'s, which takes its command from
+the same functions. How to run the serial one and compare: `docs/SANDBOX_CHECKS.md`, "Parallel and serial backend
+tests".
 
-```python
-# sandbox_argv, after argv is built
-runner = main / "scripts" / "parallel_tests.py"
-if runner.is_file():
-    argv += ["--ro-bind", str(runner), str(runner)]
-
-# check_command, pytest branch
-runner = main / "scripts" / "parallel_tests.py"
-if runner.is_file():
-    return wt / "backend", [python, "-I", str(runner), "--backend", str(wt / "backend")]
-# otherwise the existing serial command
-```
-
-- `--backend` is required: the default is the backend beside the script, which is main's.
-- `-I` keeps a branch's `backend/json.py` out of the judging process. The pytest processes still get `PYTHONPATH`.
-- In the same change, add `parallel_tests.py` to `SCRIPTS` in `scripts/trust.py`: it becomes enforcement code.
-- Main's copy is the working file, and `script.main_copy` does not check it.
-- `SERIAL` is then main's list: a branch's addition to it counts only once merged.
+- The runner that judges a branch is the main checkout's copy, never the branch's own: a branch could edit its copy to
+  print a pass. It is bound read-only into the sandbox and run with `-I`, which keeps a branch's `backend/json.py` out of
+  the judging process. The pytest processes still get `PYTHONPATH`.
+- `--memory-gb 3` sizes `-j` to pytest's 3 GiB limit: at most 3 processes. The limit itself is the sandbox's scope.
+- Main's copy is the working file. `script.main_copy` is true only when it is as committed.
+- `SERIAL` is main's list: a branch's addition to it counts only once merged.
 
 ### Restarting the Console
 
@@ -148,9 +140,10 @@ the whole chat message; at startup, unreadable run files and leftover `.tmp` fil
 | `HEARTBEAT_CONSOLE_HOST` / `_PORT` | `127.0.0.1` / `8787` | keep the host local |
 | `HEARTBEAT_CONSOLE_ALLOWED_HOSTS` | `127.0.0.1`, `localhost`, `[::1]` on `_PORT` and each `_DEV_PORTS` | Host values the Console answers (comma list, replaces the default; `guard.py`). The vault's live blocks need `localhost`, `127.0.0.1`, `[::1]` or HTTPS: on plain HTTP under another name the browser cannot hash a block, and it shows an error |
 | `HEARTBEAT_CONSOLE_ALLOWED_ORIGINS` | `http://` + each allowed host | origins that may POST/PUT/PATCH/DELETE (comma list, replaces the default) |
-| `HEARTBEAT_CONSOLE_DEV_PORTS` | `5173,4173` | the Vite dev and preview ports (`frontend/vite.config.ts` proxies `/api` with `changeOrigin: false`); set empty for none |
+| `HEARTBEAT_CONSOLE_DEV_PORTS` | none | the Vite dev and preview ports (`5173,4173`), only for a second Console used for development (`docs/FRONTEND.md`; `frontend/vite.config.ts` proxies `/api` with `changeOrigin: false`). Never for the live Console: a page on these ports could then change things in it |
 | `HEARTBEAT_CONSOLE_LANES_FILE` | `~/.config/heartbeat-console/lanes.json` | lane → Herdr space pins (read here; `scripts/lanes.py` writes it) |
 | `HEARTBEAT_CONSOLE_CHAT_RUNS_DIR` | `~/.config/heartbeat-console/chat-runs` | chat runs saved across restarts (written by the service; set empty to keep them in memory only) |
+| `HEARTBEAT_CONSOLE_GOALS_FILE` | `~/.config/heartbeat-console/goals.md` | the private goals file (read only; the operator writes it; set empty to read none). The default place needs a backup rule that encrypts the file (Heartbeat `integrations/backup/backup.json`, `secret_paths`); a custom place needs the same rule |
 | `HEARTBEAT_DISPATCH_DIR` | `~/.hermes/cache/dispatch` | `scripts/dispatch.py` job dirs (open jobs per lane; staff jobs in the Office view) |
 | `HEARTBEAT_CONSOLE_COMPANY_DIR` | `<HEARTBEAT_WORKSPACE>/company` | the company folder behind `/api/office` (`org.json`, `ledger.jsonl`, `staff/`, `alumni/`; only `scripts/company.py` writes it) |
 | `HERDR_APP_BIN` | `herdr-app` on PATH, else `~/.local/bin/herdr-app` | the Herdr app CLI (`ls` for lanes; `scripts/lanes.py` also runs `do`) |

@@ -6,6 +6,7 @@ import { useToday } from '../api/queries'
 import { Briefing } from '../components/briefing/Briefing'
 import { Freshness, oldestReading, useReadingOld } from '../components/page/Freshness'
 import { Footer, troubles } from '../components/today/Footer'
+import { GoalsPanel } from '../components/today/Goals'
 import { NeedsYou, QuestionsLine } from '../components/today/NeedsYou'
 import { ProgressPanel, progressRead } from '../components/today/Progress'
 import { RambleBox } from '../components/today/RambleBox'
@@ -81,6 +82,7 @@ export function TodayView() {
             </>
           )}
         </div>
+        <GoalsPanel />
         {!reading && <Footer data={data} />}
         {!reading && !warned && freshness}
         <Link to="/help" className="self-end rounded-md border border-line px-2.5 py-1 text-[12px] text-fg-2 hover:border-accent/50 hover:text-fg">

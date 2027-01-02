@@ -10,7 +10,8 @@ against fixtures that match these shapes (`docs/reference/fixtures/*.json`).
 ## Host and Origin checks (every request, added 2027-01-01)
 
 The Console answers only requests whose `Host` is one of its own addresses: `127.0.0.1`, `localhost` or `[::1]` on its
-port, or on the Vite dev ports 5173 and 4173 (`npm run dev` and `vite preview` proxy `/api` and keep the Host). A
+port. A development Console also answers on the ports `HEARTBEAT_CONSOLE_DEV_PORTS` names (none by default since
+2027-01-02): `npm run dev` and `vite preview` proxy `/api` and keep their own Host. A
 `POST`, `PUT`, `PATCH` or `DELETE` (and a websocket) must also carry an `Origin` from those addresses (`http://...`),
 or, without an Origin, a `Referer` from them; any request that carries an Origin must carry an allowed one. Anything
 else is `403 {"ok": false, "error": "...", "message": "...", "reason": "host_not_allowed" | "origin_not_allowed" |
@@ -24,7 +25,7 @@ else is `403 {"ok": false, "error": "...", "message": "...", "reason": "host_not
 The Console knows the key of the chat gateway (`ORCHESTRATOR_API_KEY_FILE`), and a session, terminal or record can quote
 it. It is taken out of `/api/agents` and its details, `/api/tool-calls`, `/api/office`, a job's report, `/api/runs`,
 `/api/today`, `/api/today/overview`, `/api/portfolio`, `/api/projects/{slug}` and its `/context`, `/api/progress`,
-`/api/board`, `/api/lanes`, `/api/feed`, `/api/briefing`, `/api/health/checks`, the result of an approval and the
+`/api/board`, `/api/lanes`, `/api/feed`, `/api/handoffs`, `/api/briefing`, `/api/health/checks`, the result of an approval and the
 answers of the buttons that pass on a script's message (`POST /api/lanes/{key}/resume` and the Office's `POST` routes):
 `[redacted]` stands in its place. In the vault's answers it is `‹masked: gateway key›`; a line
 that also holds another secret, or spells the key with escapes, can be hidden whole, and a note with the key in its name
@@ -68,6 +69,23 @@ or only its kind when the text may hold a secret.
 at most, the rest are counted) that could not be: the list then holds only what was found, and an empty one does not mean
 that there is nothing. A folder whose name looks like a secret is neither named nor counted, as its notes are left out
 anyway. A workspace whose `vault_brain.py` does not note unread folders (no `Brain.unread`) always gives `null`.
+
+## Task status: /api/vault/task (added 2027-01-02)
+
+The one write to the vault: a TaskNotes task's `status`, `completedDate` and `dateModified` lines. It is off until
+`HEARTBEAT_CONSOLE_VAULT_WRITE` is the configured vault's own folder, and it needs `check_writable` in the workspace's
+`vault_brain.py` (see `backend/heartbeat_console/vault_write.py`); without either, every write is refused.
+
+- `GET /api/vault/task?path=` → `{status, default_status, version, writable, reason, message, choices: [{value, label,
+  done}]}`. Writes nothing. `version` is the SHA-256 of the file.
+- `POST /api/vault/task/status` `{path, status, version}` → `{ok, status, version, undo_id}`. `undo_id` is `null` when
+  nothing changed, or when the change was made but no undo could be recorded.
+- `POST /api/vault/task/undo` `{undo_id}` → `{ok, status, version}`. Works once, and only while the file is as the change
+  left it.
+
+A refusal is `{ok: false, reason, message}`: **403** for an agent or another origin, **409** for what can be tried again,
+**422** for a note that is not changed, **503** when writing is off or its settings, hold list or undo records cannot be
+used. Undo records are kept in `~/.local/state/heartbeat-vault-write/`, are never pruned and hold only the changed lines.
 
 ## GET /api/health
 ```json
@@ -113,7 +131,10 @@ Source: `python -m hermes_bag.cli packet --workspace <ws> --format json` plus
 
 ## GET /api/projects/{slug}
 The project object above plus
-`"handoff": {"current_state": "<abs path or null>", "session_save": ..., "todo": ..., "chronology": ..., "readme": ...}`.
+`"handoff": {"current_state": "<abs path or null>", "session_save": ..., "todo": ..., "chronology": ..., "readme": ...}`
+and `"errors": [string]` (added 2027-01-02): what this reading could not read, in the form and with the meaning of
+`/api/portfolio`'s `errors`. It is read on each request, so it can differ from the cached list's. A page reading an
+answer without it (an older server) uses the list's.
 
 ## GET /api/projects/{slug}/context
 ```json
@@ -779,7 +800,11 @@ The home page (added 2027-01-01). Read-only; always 200 with every key; times ar
   `tick log`. A list that failed whole also names `finished today` or `ticker`; `not checked` means this check itself
   failed. A source that was never set up is empty, not unread. `finished_today` and `next_up` also name `dispatch`
   when the report of an open session job that has gone idle is there and cannot be read: when it was written, or
-  whether it says anything, is then not known.
+  whether it says anything, is then not known. `next_up` also names `dispatch` when a job's `task.md` is there and was
+  not read: it is not a regular file (a link is not followed here), is larger than 1 MiB, or reading it failed. The
+  plan folder's `DIRECTIVE.md` and task files and the tick's cron store may be links; one that is not a regular file of
+  at most 1 MiB is not read, and is named as `directive`, `plan folder` or `cron store`. Of a longer `TICK_LOG.md` only
+  the whole lines of its last 1 MiB are read, and it is not named.
 - `needs_you`: everything waiting for the CEO; `[]` only when every source was read, `null` when one was not. Secrets in
   the `why` of an approval or escalation, and in the `title`, `why` and `if_nothing` of a question, are masked as in
   `/api/tool-calls` (added 2027-01-02), also in `needs_you_partial`. A text that cannot be masked reads `(withheld: ...)`.
@@ -813,6 +838,8 @@ The home page (added 2027-01-01). Read-only; always 200 with every key; times ar
   `GET /api/runs` (except Master Control's tick row, above), a directive row the item's text, and the next tick a
   fixed line. Secrets in a job's title are masked as in `/api/tool-calls` in `working_now` and `finished_today` (added
   2027-01-02); commit subjects, plan tasks and directive items are not.
+- `open` of an escalated review (`needs_you`) and of a job in `finished_today` is `null` when the job's name looks like a
+  secret to the same rules, or cannot be checked (added 2027-01-02). The item's `id` still holds the name.
 - `finished_today`: jobs that finished today, and today's merges on main that none of them explains. Merges of main
   into a branch are left out. A job and the merges of its branch are one row. `verdict` is the last one that set the
   job's stage, so a CEO accept that was only recorded does not replace a lead's rework.
@@ -827,6 +854,9 @@ The home page (added 2027-01-01). Read-only; always 200 with every key; times ar
 - `health.checks`: from TICK_LOG entries that say `main: backend N ..., vitest N ...`. Each count comes from the newest
   entry that has it, with that entry's time, so the two can come from different entries. Counts are separated by `,`
   or `;` and end at the first `)` or end of sentence.
+- A job or terminal whose name looks like a secret to the rules of `/api/tool-calls` is not named in the `id` or `open`
+  of a `needs_you`, `working_now` or `finished_today` item (added 2027-01-02): a hash stands in the `id`, and `open` is
+  `null`, or `/agents` for a terminal.
 
 ## GET /api/office/jobs/{name}/report
 
@@ -854,14 +884,13 @@ any dispatch job, staff or not.
   is already closed, so an empty or short `reviews` does not mean none was given. `"exit"`: the exit file is there and
   was not read, so `exit` is `null`, and a `status` of `running` or `closed` does not say how the job ended; the page
   shows `running` as unknown then. `"report"`: a report file is there and was not read, so a `null` `report` does not
-  mean there is none, and a report that is given may be the other file. Else `[]`.
+  mean there is none, and a report that is given may be the other file. `"roster"`, alone or beside the others: the
+  roster could not be read, so `task` was not checked against people's names. Else `[]`.
 - **400** `{ok: false, name, error, message, reason: "usage"}`: not a job name (`[a-z0-9][a-z0-9_-]{0,31}`).
 - **404** `reason: "unknown"`: no folder of that name directly in the dispatch dir, or its `meta.json` names another
   job. A linked folder or file, a FIFO, or a path outside the dispatch dir serves nothing.
 - **503** `{"error": "the report is not shown: <why>"}`: the masking code cannot be loaded, or the chat gateway's key
   file cannot be read.
-- `unread` can also hold `"roster"`, alone or beside the others: the roster could not be read, so `task` was not
-  checked against people's names.
 
 ## Office additions (2026-12-26 evening)
 
@@ -1160,8 +1189,12 @@ Response:
   text: `project`, `title`, each phase's `id` and `name`, each item's `item`.
 - `errors` names anything else: an unreadable folder or log, a folder that is a link out of the plans folder, items
   naming a phase that is not listed. No plans folder at all is `projects: []` with no error.
-- Display text is one line, cut at 200 characters.
+- Display text is one line, cut at 200 characters. Before the cut, secrets in it are masked as in `/api/tool-calls`, and
+  so are those in `job` and `commit`. `open` is null for a job whose name looks like a secret, and a phase's `id` that
+  looks like one is a hash (added 2027-01-02).
 - The chat gateway's key is taken out of every text; **503** while its file cannot be read (added 2027-01-02).
+- `id` is the folder's name. When that name looks like a secret to the rules of `/api/tool-calls`, or cannot be checked,
+  `id` is a hash of it, and `errors` has the name masked or as `(withheld: ...)` (added 2027-01-02).
 
 ### Never set up is not a failure (added 2027-01-01)
 
@@ -1254,6 +1287,11 @@ The morning report (`briefing.py`): what happened while the CEO was away. Read-o
   ledger") means that source was not read in full, and `items` holds only what was found.
 - `open` is a Console address, or null when there is no page for it; `record` holds the record's own lines. `detail`
   and `at` may be null.
+- A `LIVE:` line's `id` is `live:`, a hash of its plan folder's name, its time and its place among that folder's lines of
+  the same minute, so it does not hold the name and stays the same from one reading to the next. Secrets in a plan
+  folder's name are masked in `record` and in `unread` (added 2027-01-02).
+- Secrets in a job's name are masked in `record`, and `open` is null when the name itself looks like one. A key file that
+  cannot be read withholds the name in `record` and drops no link by itself (added 2027-01-02).
 - Secrets in the records' texts are masked. While the chat gateway's key file cannot be read, each such text is the
   "(withheld: ...)" text, and `needs_you` has no items and "what needs you: the chat gateway's key file cannot be read"
   in `unread`. **503** `{"error"}` when the masking code cannot be loaded.
@@ -1277,7 +1315,8 @@ like `/api/today/overview`.
  "unread": []}
 ```
 - `type` is `report`, `question`, `review`, `sent_back` or `merge`. `text` is a plain statement of the event; `quote`
-  and `want` are the record's own words. Newest first; a post whose record has no time has `at: null` and comes last.
+  and `want` are the record's own words, on one line and without invisible characters, such as those that turn the
+  direction of text. Newest first; a post whose record has no time has `at: null` and comes last.
 - `person` is `null` when the record does not name one. `record.open` is `null` when there is no page for it.
 - "Finished a job" is said only for a readable message with status `done`. A closed session without a readable
   message is dated when it was closed; one with an incomplete message (next point) is dated when its report was
@@ -1289,7 +1328,8 @@ like `/api/today/overview`.
   later names are not looked at. A merge that a later commit on `main` reverts reads "Work merged into main, later
   taken back", until that revert is itself reverted.
 - A vault question whose note name, or the name of a folder it is in, looks like a secret is shown with its quote
-  masked, `record.open: null`, and a hash of the path in place of the path in its `id`.
+  masked, `record.open: null`, and a hash of the path in place of the path in its `id`. A job whose name looks like a
+  secret has no `record.open` either, and a hash of the name in its post's `id` and in `next_before` (added 2027-01-02).
 - `people` lists everybody with a post, whatever the filter. `unread` names the sources not read in full
   (`roster`, `reports`, `reviews`, `merges`, `questions`). A job whose exit or report file is there and cannot be read
   names `reports`. A one-shot job whose exit code is not known because the exit file is not read has no post: it is not
@@ -1298,6 +1338,108 @@ like `/api/today/overview`.
   error", with `quote: null`.
 - Merges are those of the Console's own checkout. Every text is masked as in `/api/tool-calls`; 503 when the masking
   code cannot be loaded or the chat gateway's key file cannot be read. 400 for a `before` this feed did not give.
+
+## GET /api/wake-budget (added 2027-01-02)
+The alert trial (`wake_budget.py`): which lane each question, approval and message that reached the CEO would have had.
+A shadow: it reads records, and changes, holds back and sends nothing. Cached like `/api/today`.
+`?days=` (1 to 30, default 7) counts whole local days, today included.
+```json
+{"generated_at": 1798675200.0, "shadow": true, "cap": 3,
+ "days": [{"day": "2026-12-30", "arrived": 5, "now": 1, "today": 3, "waiting": 0, "digest": 1, "silent": 0}],
+ "counts": {"now": 1, "today": 3, "digest": 1, "silent": 0},
+ "held": 0, "waiting": 0, "late": 0, "undated": 0,
+ "items": [{"id": "question:1f0c", "source": "question", "title": "Pick a name", "detail": null, "from": "Master Control",
+            "at": 1798635600.0, "open": "/vault?note=Hermes/Questions/Pick%20a%20name.md", "lane": "today",
+            "why": "A question for you, with time to wait for a batch.", "due": null, "blocked": false,
+            "shown_on": "2026-12-30", "late": false}],
+ "unread": []}
+```
+- `lane` is `now`, `today`, `digest` or `silent`; `why` is the rule that chose it. What no rule places, and every record
+  without a usable time, is `now`.
+- `today` has a cap of `cap` a day. The rest wait for a later day: earliest deadline first, then blocked work, then the
+  oldest. `shown_on` is the day it would have been shown, null while it still waits and in the other lanes. Nothing from
+  before the window is in the queue.
+- In `days`, `now`, `digest` and `silent` count what came that day, `today` what would have been shown that day, and
+  `waiting` what was still waiting at its end.
+- `held` counts what would have been shown on a later day than it came, `waiting` what still waits, `late` what would
+  have missed its deadline, `undated` the items with `at: null`, which are in `counts` and on no day.
+- `source`: `question` (the vault's notes, answered ones too), `approval` (prompts left unanswered by the staff approval
+  policy, prompts the CEO answered through the Console or `approve.py`, jobs escalated to him) or `message` (staff
+  messages that `staff_message.route` sends to the CEO by the roster as it is now). The same prompt judged again counts
+  once until somebody's answer succeeded or another prompt was judged in that terminal; his retry after an answer that
+  failed is the same alert. A prompt answered by typing in its own terminal leaves no record and is not counted, and nor
+  is a prompt in Master Control's chat that ran out unanswered: neither log read here gets a line for it.
+- A job whose message and escalated review both reached him is one item, the one in the more urgent lane. A question
+  note and a message about the same thing share no key, so they count as two.
+- A message of a job that stopped with a non-zero exit code is `now`, whatever it says.
+- `unread` names, in words for the page, what was not read in full. Every text is masked; 503 as for `/api/feed`.
+
+## GET /api/goals (added 2027-01-02)
+The operator's private goals file (`goals.py`), read on each request. Read-only: no route writes it.
+```json
+{"state": "ok", "file": "~/.config/heartbeat-console/goals.md",
+ "goals": [{"name": "Open the bakery", "projects": ["alpha", "Beta Site"]}], "error": null}
+```
+- The place is `HEARTBEAT_CONSOLE_GOALS_FILE`, else the path above; set but empty: no file is read.
+- The file is Markdown, UTF-8, at most 64 KiB: each `## ` heading is a goal, and a `Projects:` (or `Project:`) line
+  under it lists the project slugs or names that serve it, split at commas. The whole of that line after the colon is
+  shown, so keep reasons and notes off it. When nothing follows the colon, the bullets below are the names; blank
+  lines may come before the first one. The whole of each such bullet is shown. Only bullets at the first bullet's own
+  indent are names: deeper ones are skipped, and a shallower one, or after the first bullet any line that is not a
+  bullet (a blank one too), ends the list (under a bulleted `- Projects:`, the first bullet must be indented further).
+  Everything else is notes and is never sent.
+- A code block is skipped. It closes only with its own mark, at least as long, alone on its line.
+- `state` is `none` (no place, no file, a blank file, or a lone `# Goals` title), `ok`, or `unread` (a file is there
+  but cannot be used, gives no goal, or leaves a code block open; `error` says why, without its text). A link is not
+  followed. With no place set, `file` is null and Today shows no goals panel.
+- `Cache-Control: no-store`. Nothing from the file is logged, cached or read by another view. Keep it outside every
+  repository and the Heartbeat workspace.
+
+## GET /api/replay (added 2027-01-01)
+One local day of who worked on what (`replay.py`), for Team, History. Read-only. `?day=YYYY-MM-DD` (default today);
+400 for anything else. The page reads a day once.
+```json
+{"generated_at": 1767307500.0, "day": "2026-12-30", "today": "2027-01-01", "start": 1767135600.0, "end": 1767222000.0,
+ "people": [{"id": "parker-reed", "name": "Parker Reed", "title": "Frontend Developer",
+             "segments": [{"id": "job:runs-list", "kind": "ran", "from": 1767168000.0, "to": 1767171600.0,
+                           "start": 1767168000.0, "end": 1767171600.0, "what": "Fix the header", "source": "job",
+                           "open": "/office?job=runs-list&report=1"}]}],
+ "no_record": ["Morgan Hale"], "unread": []}
+```
+- `kind`: `ran` (start and end recorded), `running`, `open` (a session job's terminal; work inside is not recorded),
+  `no_end` (`to` is the last sign of work, often the start). A later `close` is not a one-shot job's end.
+- `end` is a recorded time or `null`: always `null` for `running` and `no_end`, and for a session still open when read.
+  A delegation with no recorded end and no owner process is `no_end`.
+- `by_close: true` (only on `open`, else absent): the session records no end of its own, so `end` is when it was
+  closed. Its terminal may have ended earlier.
+- Chats are incomplete: the Console keeps a finished chat run for about two hours (at most the newest 100 runs), so
+  older chats are missing and `unread` does not name them.
+- Time that no segment covers is unknown, never idle. `no_record` is the staff with no segment that day.
+- `unread`: `roster`, `jobs`, `kanban`, `delegations`, `chats`, `terminals`. Texts are masked as in `/api/tool-calls`.
+
+## GET /api/handoffs (added 2027-01-02)
+Who handed work to whom (`handoffs.py`): one chain per piece of work, from the job records, the ledger's verdicts and
+the merges on the Console checkout's `main`. Read-only; cached and masked like `/api/feed`, with the same 503.
+```json
+{"generated_at": 1767307500.0,
+ "pieces": [{"id": "header", "title": "Fix the header", "project": "console", "at": 1767303900.0,
+             "steps": [{"kind": "directive", "text": "Who gave it is not recorded", "at": 1767300300.0, "started": null,
+                        "person": null, "quote": null, "open": null, "details": null, "missing": true}]}],
+ "older": 0, "unread": []}
+```
+- `kind` is `directive`, `built`, `review`, `sent_back` or `merged`. Steps are in order of time. `pieces` are the 30
+  with the newest records; `older` counts the rest. `id` is the first job's name.
+- A piece of work is every staff job on one recorded branch of one checkout (not `main` or `master`), or one job alone.
+  A later round by name (`x-fix2`) goes with `x`. Read-only jobs (mode `ask`), such as a review in the builder's
+  worktree, are left out and not counted in `older`; a reviewer is in the chain through the ledger's verdict.
+- `missing: true` is a link no record holds, or one that could not be read; `text` says which. `directive` is always
+  missing: a job's record has the time it was handed out (`at`) but not who gave it. A job that is over without a
+  verdict has a missing `review`; accepted work that is in no merge has a missing `merged`.
+- `started` is set on `built` only. A job without a recorded end has `at: null` and the text "No end is recorded": it
+  may be at work or have died, and the terminal is not checked. A merge's `person` is always null.
+- A merge is matched by the piece's branch, also when that branch came in through a batch, or by a reviewed commit that
+  is not the one the job began from. Work outside the Console's own worktrees says that its merge is not known.
+- `unread` names the sources not read in full (`roster`, `reports`, `reviews`, `merges`).
 
 ## Implementation notes (backend, 2026-11-06)
 
@@ -1399,6 +1541,9 @@ Additive details of `GET /api/usage` (`backend/heartbeat_console/sources/usage.p
   `observed_at`, `band` (hermes-bag's decision band), `most_constrained_remaining`, `source`; `errors: {anthropic,
   codex}` carry the failure reason (`null` when fine). The Codex figures come from the newest local rollout's
   `rate_limits` and can be days old (`stale: true`).
+- `rate_limits.absent` lists the limits whose command (`claude`, `codex`) is not on the Console's PATH and for which no
+  window was read: their block and their error are `null`. `rate_limits.order` is the gauge order: one with a reading
+  first, then one whose command is found.
 
 ## Implementation notes (Antigravity, 2026-11-18)
 

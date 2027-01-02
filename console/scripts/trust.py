@@ -396,7 +396,7 @@ def _shared_git(dot: Path) -> Path | None:
 
 SCRIPTS = frozenset({
     "dispatch.py", "company.py", "approve.py", "lanes.py", "staff_approvals.py", "merge_gate.py", "sandbox_checks.py",
-    "trust.py", "standing_checks.py", "gated_command_hook.py", "install_gated_command_hook.py", "handoff.py",
+    "parallel_tests.py", "trust.py", "standing_checks.py", "gated_command_hook.py", "install_gated_command_hook.py", "handoff.py",
     "permission_check.py", "staff_message.py",
     "vault_brain.py", "vault_sync.py",  # the Heartbeat workspace's: the Console runs them inside itself (vault.py)
 })
@@ -419,7 +419,7 @@ def codex_home() -> Path:
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser().resolve()
 
 
-def _rule(path: Path, beside: set[str]) -> bool | None:
+def _rule(path: Path, beside: set[str], codex: Path | None = None) -> bool | None:
     """True: a trust file no job may start over in a live checkout. False: one that is only watched (a project's own
     autonomy profile, agent settings and hooks, the Console's guard). None: neither, such as a copy of one in a
     folder of notes: nothing reads it there."""
@@ -444,8 +444,10 @@ def _rule(path: Path, beside: set[str]) -> bool | None:
         return False  # permission_check.py takes from the last two which saved permission may stay
     if folder == ".claude" and re.fullmatch(r"settings.*\.json", name):
         return False
-    if ".codex" in path.parts and codex_home() not in (path, *path.parents):
-        return False
+    if ".codex" in path.parts:
+        own = codex or codex_home()
+        if own not in (path, *path.parents) and not (name == ".codex" and Path(os.path.realpath(path)) == own):  # nor a link to it
+            return False
     return False if {".githooks", ".husky"} & set(path.parts) or "/.claude/hooks/" in path.as_posix() else None
 
 
@@ -456,8 +458,8 @@ def _in_company(folder: Path, names: set[str]) -> bool:
     return company(names) or folder.name == "staff" and company(set(os.listdir(folder.parent)))
 
 
-def _rule_for(path: Path, beside: set[str], company: bool) -> bool | None:
-    return True if company and path.suffix in (".json", ".jsonl", ".md") else _rule(path, beside)
+def _rule_for(path: Path, beside: set[str], company: bool, codex: Path | None = None) -> bool | None:
+    return True if company and path.suffix in (".json", ".jsonl", ".md") else _rule(path, beside, codex)
 
 
 def in_force(path: Path) -> bool:
@@ -482,9 +484,10 @@ def _check_scripts(checks: Path) -> Iterator[Path]:
         return
 
 
-def trust_files(folder: Path) -> Iterator[tuple[Path, bool]]:
+def trust_files(folder: Path, codex: Path | None = None) -> Iterator[tuple[Path, bool]]:
     """(path, whether it refuses a job) of every trust file at or below `folder`, nearest first. Links are not
-    followed, and a git worktree further down is somebody's job, not part of this folder."""
+    followed, and a git worktree further down is somebody's job, not part of this folder. `codex`: the person's own
+    Codex folder, when not the one of this process (codex_home)."""
     queue, seen = deque([folder]), 0
     while queue:
         here = queue.popleft()
@@ -502,12 +505,12 @@ def trust_files(folder: Path) -> Iterator[tuple[Path, bool]]:
         for entry in entries:
             path = here / entry.name
             if entry.is_dir(follow_symlinks=False):
-                if entry.name == ".codex" and path.resolve() == codex_home():
+                if entry.name == ".codex" and path.resolve() == (codex or codex_home()):
                     continue  # sessions and history: Codex writes there all the time
                 if entry.name not in SKIPPED_DIRS and (not entry.name.startswith(".") or entry.name in HIDDEN_DIRS):
                     queue.append(path)
                 continue
-            rule = _rule_for(path, beside, company)
+            rule = _rule_for(path, beside, company, codex)
             if rule is not None:
                 yield path, rule
             if entry.name == "checks.json" and here.name == "standing-checks":
@@ -560,6 +563,7 @@ def places(cwd: Path, company: Path, workspace: Path) -> dict[str, Any]:
     runtimes = os.environ.get("HEARTBEAT_RUNTIMES_CONFIG")  # another file than config/runtimes.json (runtimes.py)
     return {
         "runtimes": str(Path(runtimes).expanduser().absolute()) if runtimes else None,
+        "codex": str(codex_home()),  # the check after the job may run where CODEX_HOME says something else
         "own": str(own) if own else None,
         "live": list(dict.fromkeys(str(p) for p in (HERE, workspace, checkout.main if checkout else cwd))),
         "company": str(company.resolve()),
@@ -595,6 +599,16 @@ def _read_text(path: Path) -> str:
     return data.decode("utf-8")
 
 
+def _content(path: Path) -> bytes | None:
+    """What counts of a trust file: its bytes, and of a linked .codex where it points, which is also what git stores."""
+    if path.name == ".codex" and path.is_symlink():
+        try:
+            return os.fsencode(os.readlink(path))
+        except OSError:
+            return None
+    return _read(path)
+
+
 NO_FILE = "not a regular file"  # in the place of a hash
 
 
@@ -612,7 +626,7 @@ def snapshot(where: dict[str, Any]) -> dict[str, list[Any]]:
     found: dict[str, list[Any]] = {}
 
     def add(path: Path, key: str | None = None, data: bytes | None = None) -> None:
-        data = _read(path) if data is None else data
+        data = _content(path) if data is None else data
         if data is not None:
             found[key or str(path)] = [hashlib.sha256(data).hexdigest(), len(data)]
         elif _no_file(path):
@@ -633,8 +647,9 @@ def snapshot(where: dict[str, Any]) -> dict[str, list[Any]]:
     # company folder the order of names sees to that. Without an org.json the folder is not known for one: hence this line,
     # or all its older rows would count as new.
     add(Path(where["company"]) / "ledger.jsonl")
+    codex = Path(where["codex"]) if where.get("codex") else None  # None: a job from before it was recorded
     for root in (where["company"], *where["live"], *([where["own"]] if where["own"] else [])):
-        for path, _refuse in trust_files(Path(root)):
+        for path, _refuse in trust_files(Path(root), codex):
             add(path)
         checkout = checkout_of(Path(root))
         if checkout and checkout.git.is_dir():
@@ -675,7 +690,7 @@ def _commit_of(path: Path, gone: bool) -> str | None:
     name = path.relative_to(checkout.root).as_posix()
     blob = _git(checkout.root, "rev-parse", "--verify", "--quiet", f"HEAD:{name}")
     if not gone:
-        data = _read(path)
+        data = _content(path)
         if blob is None or data is None:
             return None
         algorithm = hashlib.sha1 if len(blob) == 40 else hashlib.sha256

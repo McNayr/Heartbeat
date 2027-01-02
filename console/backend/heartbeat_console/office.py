@@ -37,6 +37,7 @@ could not be read, or is gone from beside its ledger. The route masks secrets on
 from __future__ import annotations
 
 import codecs
+import functools
 import hashlib
 import importlib.util
 import json
@@ -51,7 +52,7 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, ParamSpec, TypeVar
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
@@ -63,6 +64,9 @@ from .background_agents import background_label
 from .lane_actions import output_end, without_key
 
 logger = logging.getLogger(__name__)
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "company.py"
 LANES_SCRIPT = SCRIPT.with_name("lanes.py")
@@ -124,6 +128,17 @@ def company() -> ModuleType:
         spec.loader.exec_module(module)
         _company = module
     return _company
+
+
+def read_once(build: Callable[P, R]) -> Callable[P, R]:
+    """For a builder of a page that only reads: each job folder file and the ledger is read once per call
+    (company.one_read), however many of the readers below ask."""
+    @functools.wraps(build)
+    def wrapped(*args: P.args, **kwargs: P.kwargs) -> R:
+        with company().one_read():
+            return build(*args, **kwargs)
+
+    return wrapped
 
 
 # --------------------------------------------------------------------------- read side
@@ -252,22 +267,24 @@ def _shown_task(job: dict[str, Any], task: str, names: dict[str, str]) -> str:
     return shown_title(Path(job.get("dir", "")), job, task, names)
 
 
-def _roster_names(company_dir: Path | None) -> tuple[dict[str, str], bool]:
-    """slug -> name of everyone on staff or formerly, and whether the roster could not be read."""
+def _roster_names(company_dir: Path | None) -> tuple[dict[str, str], bool, str | None]:
+    """slug -> name of everyone on staff or formerly, whether the roster could not be read, and the Chief of Staff's
+    slug (None when it was not read, or the seat is empty)."""
     if company_dir is None:
-        return {}, False
+        return {}, False, None
     co = company()
     try:
         org = co.load_org(company_dir)
         if org is None:  # beside a ledger, the roster is gone: a company that does not exist yet has neither
             from .runs import absent  # runs.py imports this module
 
-            return {}, not absent(company_dir / "ledger.jsonl")
+            return {}, not absent(company_dir / "ledger.jsonl"), None
         people = [*org["alumni"], *co.roster(org)["staff"]]
-        return {p["slug"]: p["name"] for p in people if isinstance(p, dict) and p.get("slug") and p.get("name")}, False
+        names = {p["slug"]: p["name"] for p in people if isinstance(p, dict) and p.get("slug") and p.get("name")}
+        return names, False, co.chief_slug(org)
     except Exception:  # noqa: BLE001 - a broken roster costs the names, not the report
         logger.warning("office: the roster could not be read", exc_info=True)
-        return {}, True
+        return {}, True, None
 
 
 def _tick_state(record: dict[str, Any] | None, now: float) -> str | None:
@@ -322,7 +339,7 @@ def _open_job(mine: list[dict[str, Any]], reviews: dict[str, dict[str, Any]], ro
     escalated job stays until the CEO's verdict. In a folder another open job shares, a merge frees only a job that
     has its own verdict."""
     co = company()
-    unsure = None  # the newest with a live terminal and an unread exit file: it may still be at work
+    unsure = None  # the newest with an unread exit file whose live terminal has not ended its turn: maybe still at work
     for job in reversed(mine):  # a finished job must not hide one still at work
         last = reviews.get(job["name"])
         if job.get("exit") is not None or job.get("closed_at") or (last and co.review_stage(last) == co.CLOSED):
@@ -330,7 +347,7 @@ def _open_job(mine: list[dict[str, Any]], reviews: dict[str, dict[str, Any]], ro
         view, live = _job_view(job, rows, now)
         if view["state"] in ("working", "blocked"):
             return job
-        if view["state"] == "unknown" and live is not None:
+        if view["state"] == "unknown" and live is not None and live.get("state") not in ("done", "idle", "error"):
             unsure = unsure or job
     if unsure is not None:
         return unsure
@@ -454,6 +471,9 @@ def _review_view(org: dict[str, Any], job: dict[str, Any], last: dict[str, Any] 
     co = company()
     reviewer, chief = co.reviewer_for(org, str(job["employee"])), co.chief_slug(org)
     stage = co.job_stage(last, reviewer, chief)
+    # the builder took the Chief of Staff's seat after their lead accepted: nobody reviews their own job, so it is the CEO's
+    if stage == co.AWAITING_AVERY and reviewer == co.CEO:
+        stage = co.AWAITING_LEAD
     next_up = {co.AWAITING_LEAD: reviewer, co.AWAITING_AVERY: chief}.get(stage)
     waiting_on = "the CEO" if next_up == co.CEO else names.get(next_up, next_up) if next_up else None
     return {"stage": stage, "reviewer": reviewer, "waiting_on": waiting_on}
@@ -578,10 +598,13 @@ def _visitor(row: dict[str, Any], job: dict[str, Any] | None, places: dict[str, 
             "space": space, "tab": tab, "conversation_of": chief if conversation else None}
 
 
-def _events(ledger: list[dict[str, Any]], staff_jobs: list[dict[str, Any]], names: dict[str, str], limit: int = 20) -> list[dict[str, Any]]:
+def _events(ledger: list[dict[str, Any]], staff_jobs: list[dict[str, Any]], names: dict[str, str], chief: str | None,
+            limit: int = 20) -> list[dict[str, Any]]:
     """The ticker, newest first. `by` is who gave a verdict (ceo, cli, a staff slug; `unknown` for verdicts recorded
-    before company.py named their author), and null for every other event."""
+    before company.py named their author), and null for every other event. The Chief of Staff's own work is signed
+    Master Control, as in the team feed; a hire or a pause still names the person."""
     co = company()
+    at_work = {**names, chief: approval_risks.MASTER_CONTROL} if chief else names
     events: list[tuple[float, dict[str, Any]]] = []
     for e in ledger:
         kind, name = e.get("event"), e.get("name") or names.get(str(e.get("slug")), e.get("slug") or "Someone")
@@ -592,7 +615,9 @@ def _events(ledger: list[dict[str, Any]], staff_jobs: list[dict[str, Any]], name
         by, reviewer = None, None
         if kind == "reviewed":
             by = co.review_author(e)
-            reviewer = names.get(by)  # a lead or Avery; None for ceo, cli and unknown
+            reviewer = at_work.get(by)  # a lead or Avery; None for ceo, cli and unknown
+            if chief and e.get("slug") == chief:
+                name = approval_risks.MASTER_CONTROL
             template = (REVIEWER_TEXT if reviewer else VERDICT_TEXT).get(str(e.get("verdict")))
             if reviewer and e.get("escalate"):
                 template = ESCALATED_TEXT
@@ -604,7 +629,7 @@ def _events(ledger: list[dict[str, Any]], staff_jobs: list[dict[str, Any]], name
                                reviewer=reviewer, escalate=_shown(e.get("escalate")))
         events.append((co.parse_iso(e.get("at")) or 0.0, {"at": e.get("at"), "text": text, "slug": e.get("slug"), "by": by}))
     for job in staff_jobs:
-        name = names.get(str(job.get("employee")), str(job.get("employee")))
+        name = at_work.get(str(job.get("employee")), str(job.get("employee")))
         where = job.get("project") or "a job"
         if job.get("started_at"):
             events.append((co.parse_iso(job["started_at"]) or 0.0,
@@ -617,6 +642,7 @@ def _events(ledger: list[dict[str, Any]], staff_jobs: list[dict[str, Any]], name
     return [e for _ts, e in events[:limit]]
 
 
+@read_once
 def build_office(company_dir: Path, dispatch_dir: Path, agents: dict[str, Any], *, orchestrator_busy: bool = False,
                  chat_runs: list[dict[str, Any]] | None = None, places: dict[str, dict[str, Any]] | None = None,
                  now: float | None = None, background: dict[str, int] | None = None,
@@ -683,6 +709,7 @@ def build_office(company_dir: Path, dispatch_dir: Path, agents: dict[str, Any], 
     names |= {s["slug"]: s["name"] for s in roster["staff"]}
 
     staff: list[dict[str, Any]] = []
+    verdicts = co.reviews_by_job(ledger)
     for person in roster["staff"]:
         slug = person["slug"]
         mine = [j for j in staff_jobs if j.get("employee") == slug]
@@ -716,7 +743,7 @@ def build_office(company_dir: Path, dispatch_dir: Path, agents: dict[str, Any], 
         if person.get("status") == "paused":
             # a permission prompt too: nothing is answered from a paused desk, so nothing is sent back
             status, activity = "paused", _shown(activity) or "Paused by the CEO"
-        card = co.scorecard(slug, jobs, ledger, rules["judge_after"])
+        card = co.scorecard(slug, jobs, ledger, rules["judge_after"], verdicts=verdicts)
         if view is not None and view["state"] == "blocked" and job is not None and not job.get("blocked_seen"):
             card["blocked"] += 1  # stuck right now counts, before dispatch.py has noticed it
             card["blocked_rate"] = round(card["blocked"] / card["jobs_started"], 2) if card["jobs_started"] else None
@@ -740,7 +767,7 @@ def build_office(company_dir: Path, dispatch_dir: Path, agents: dict[str, Any], 
     visitors = [{**v, "activity": _shown(v["activity"])} for v in visitors]
     return {"configured": True, "generated_at": generated, "setup_hint": None, "company": org.get("company"), "rules": rules,
             "rooms": rooms, "staff": staff, "vacancies": roster["vacancies"], "alumni": alumni, "visitors": visitors,
-            "events": _events(ledger, staff_jobs, names),
+            "events": _events(ledger, staff_jobs, names, chief),
             # what a damaged ledger still says is listed; finding nothing in one is not "nothing to decide"
             "needs_you": None if ledger_problem and not waiting else waiting, "chief_of_staff": chief, "unread": unread,
             # only the CEO knows whether a missing record was lost, unless the next change made here may start it
@@ -836,7 +863,9 @@ def read_job_report(dispatch_dir: Path, name: str, company_dir: Path | None = No
         status = "closed" if meta.get("closed_at") else "running"
     reviews, unread = _job_reviews(company_dir, dispatch_dir, name)
     unread = [*lost, *unread]
-    names, roster_unread = _roster_names(company_dir)
+    names, roster_unread, chief = _roster_names(company_dir)
+    # the page signs these Master Control
+    reviews = [{**row, "by_chief": True} if chief and row["by"] == chief else row for row in reviews]
     title = _shown_task({**meta, "dir": str(Path(dispatch_dir) / name)}, title, names)
     if roster_unread:
         unread = [*unread, "roster"]

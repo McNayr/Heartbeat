@@ -246,6 +246,8 @@ export function normalizeUsage(raw: Partial<UsageResponse> | null | undefined): 
       codex: rl.codex ? { ...rl.codex, windows: rl.codex.windows ?? [] } : null,
       raw: rl.raw ?? null,
       errors: rl.errors ?? {},
+      absent: rl.absent ?? [],
+      order: rl.order,
     },
     antigravity: normalizeAntigravityUsage(r.antigravity),
     unread: Array.isArray(r.unread) ? r.unread.filter((s) => typeof s === 'string') : [],

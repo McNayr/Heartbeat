@@ -23,6 +23,9 @@ export function createQueryClient() {
   return new QueryClient({
     defaultOptions: {
       queries: {
+        // The Console is served from this machine: a browser that is offline can still read it.
+        // Queries only: a mutation held offline would be sent later.
+        networkMode: 'always',
         staleTime: 2_000,
         refetchOnWindowFocus: true,
         retry: 1,

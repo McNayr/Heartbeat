@@ -62,7 +62,7 @@ export function RecordQuestion() {
           Put your old record back
         </h2>
         <p className="mt-1">
-          Find your old copy of the file named <strong className="text-fg">ledger.jsonl</strong>, for example in a backup. Copy it into the folder named company, where your company’s files are kept. If a file with that name is already there, it is empty: replace it. If you press Pause on someone, the refusal shows the full location.
+          Find your old copy of the file named <strong className="text-fg">ledger.jsonl</strong>, for example in a backup. Copy it into the folder named company, where your company’s files are kept. If a file with that name is already there, it is empty: replace it.
         </p>
         <p className="mt-1">
           This page checks again by itself, and this message goes away once the file is back. If you cannot find an old copy, leave things as they are and ask the person who looks after this computer.

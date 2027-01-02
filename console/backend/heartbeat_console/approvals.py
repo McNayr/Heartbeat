@@ -20,8 +20,10 @@ Its exit code becomes the HTTP status; the body is always the script's result ob
 
 Who answered: guard.py lets only the Console's own page change anything, so an answer is the CEO's (``--by=ceo``),
 unless the program at the other end of the connection is an agent's: one that sends the page's Origin itself, or a
-browser an agent started. ``calling_agent`` reads that program's environment from /proc (Linux; elsewhere the page's
-word stands). When it shows no agent's mark, its parents' are read, nearest first: Chromium blanks its own
+browser an agent started. ``calling_agent`` reads that program's environment from /proc. Without /proc (macOS) it asks
+lsof and ps (mac_caller.py), and there a caller it cannot tell about is ``untraced``, not the CEO; he can still answer
+with scripts/approve.py in his own terminal. On Windows the page's word stands. The rest of this paragraph is about
+/proc. When it shows no agent's mark, its parents' are read, nearest first: Chromium blanks its own
 environment, and the marks are on what started it. A program whose parents have ended has no agent above it any more and
 counts as the CEO's, as does every case where nothing can be told: refusing those would lock him out. A caller with no
 open socket there (it hung up before it was looked up), or whose request carries
@@ -59,8 +61,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from . import mac_caller, unixtools
 from .lane_actions import output_end
 
+PROC = Path("/proc")
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "approve.py"
 TIMEOUT_S = 20.0
 CHOICES = ("once", "deny")  # what the Console sends; approve.py's STANDING answers are refused (not_allowed)
@@ -69,6 +73,9 @@ TERMINAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,63}$")  # hc ids and n
 STATUS_BY_EXIT = {0: 200, 2: 400, 3: 409, 4: 409, 5: 409, 6: 409, 7: 502, 8: 504, 9: 403}
 VIA = "console"
 UNTRACED = "untraced"  # stands for an agent when the caller left no open socket to look at
+BROWSER_HINT = "If it happens again, open the Console in Chrome or Firefox started from the Dock"
+TERMINAL_HINT = ("An approval in a terminal can also be answered in your own: python3 scripts/approve.py <terminal> once "
+                 "(or deny), in the Console's folder")
 LOOKS = 3  # reads of the socket tables before a socket counts as gone: one read of /proc/net is not atomic
 PARENTS = 32  # how far up a caller's parents are looked at; a browser is a few processes below what started it
 
@@ -107,7 +114,15 @@ def not_allowed(choice: str, agent: str | None, hers: bool = False) -> str | Non
     refusal = script.not_allowed(choice, agent or script.CEO, hers=hers)
     if refusal is None and choice in script.STANDING:
         return f"The Console gives no standing permission, so {choice!r} was not sent. Choose once or deny."
-    return refusal
+    return refusal and refusal + _untraced_hint(agent, hers)
+
+
+def _untraced_hint(agent: str | None, hers: bool = False) -> str:
+    """What a person can do who was refused as untraced where there is no /proc; otherwise nothing. The orchestrator's
+    own prompt (`hers`) is in the chat, which approve.py cannot answer."""
+    if agent != UNTRACED or PROC.is_dir():
+        return ""
+    return f". {BROWSER_HINT}" + ("" if hers else f". {TERMINAL_HINT}")
 
 
 def _ip(host: str | bytes) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
@@ -197,6 +212,8 @@ def agent_at(client_port: int, server_port: int, client_host: str = "127.0.0.1",
     """The agent whose program holds the client's end of this loopback connection, or started the one that does, and the
     hc terminal the marked process runs in, if any. (None, None): no agent's. (UNTRACED, None): no program holds it any more."""
     client, server = (client_host, client_port), (server_host, server_port)
+    if not PROC.is_dir():
+        return _agent_at_without_proc(client, server)
     inode = _socket_inode(client, server)
     if inode is None:
         return None, None
@@ -218,11 +235,32 @@ def agent_at(client_port: int, server_port: int, client_host: str = "127.0.0.1",
     return None, None
 
 
+def _agent_at_without_proc(client: Address, server: Address) -> tuple[str | None, str | None]:
+    """``agent_at`` with lsof and ps. (None, None) only when every holder of the socket and all its parents were seen
+    and none is marked; anything that cannot be told is (UNTRACED, None)."""
+    try:
+        wanted = [(_ip(host), port) for host, port in (client, server)]
+    except ValueError:
+        return UNTRACED, None
+    ask = [unixtools.lsof(), "-nP", f"-iTCP:{client[1]}", "-sTCP:ESTABLISHED", "-Fpn"]
+    for _ in range(LOOKS):
+        pids = mac_caller.holders(unixtools.run(ask) or "", wanted, _ip)
+        if pids:
+            break
+    whole = bool(pids)
+    for pid in pids:
+        agent, terminal, seen = mac_caller.agent_above(pid, _script().trust.caller, PARENTS)
+        if agent:
+            return agent, terminal
+        whole = whole and seen
+    return (None, None) if whole else (UNTRACED, None)
+
+
 def calling_agent(request: Request) -> tuple[str | None, str | None]:
     """The agent that sent this request and its hc terminal; (None, None): the Console's page; (UNTRACED, None): a
     caller that cannot be looked up (see the module docstring)."""
     server = request.scope.get("server")
-    if not request.client or not server or not server[1] or not sys.platform.startswith("linux"):
+    if not request.client or not server or not server[1] or sys.platform == "win32":
         return None, None
     # A forwarded address is the sender's word: uvicorn puts it, port and all, in place of the caller's own, so it can
     # name the CEO's connection. The header stays on the request however the server was started.
@@ -343,4 +381,6 @@ async def answer_approval(terminal: str, request: Request, body: ApprovalRequest
         detail = output_end(done.stderr or done.stdout or "")
         message = f"approve.py gave no result (exit {done.returncode}): {detail}"
         return JSONResponse(_result(terminal, body.choice, message, "script_error"), status_code=502)
+    if done.returncode == _script().EXIT_NOT_ALLOWED:  # approve.py knows nothing of how the Console looks callers up
+        result["error"] = f"{result.get('error')}{_untraced_hint(agent)}"
     return JSONResponse(result, status_code=STATUS_BY_EXIT.get(done.returncode, 502))

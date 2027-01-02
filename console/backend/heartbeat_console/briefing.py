@@ -14,12 +14,14 @@ stays. When the masking code cannot be loaded, the route answers 503 with the re
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import re
 import subprocess
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, TypedDict
@@ -103,7 +105,7 @@ def _live_lines(settings: Settings, since: float) -> tuple[list[tuple[float, str
             continue
         except OSError as exc:
             today.log_unread(logger, f"briefing: the tick log of {masked(name)!r} could not be read", exc)
-            unread.append(f"the tick log of {name}")
+            unread.append(f"the tick log of {masked(progress._clean(name))}")
             continue
         first: float | None = None  # the oldest stamp that was read
         for raw in text.splitlines():
@@ -118,7 +120,7 @@ def _live_lines(settings: Settings, since: float) -> tuple[list[tuple[float, str
             if at is not None and said:
                 found.append((at, said, name))
         if cut and (first is None or first > since - TICK_SLACK_S):
-            unread.append(f"older lines of the tick log of {name}")
+            unread.append(f"older lines of the tick log of {masked(progress._clean(name))}")
     return found, unread
 
 
@@ -179,12 +181,16 @@ def _live(settings: Settings, repo: Path, since: float, now: float) -> Section:
     ours = sorted(at for at, _said, folder in lines if folder == CONSOLE_PLAN)
     shown: list[Item] = []
     behind: dict[float, Item] = {}  # a console LIVE line's time -> its item, which takes the merges before it
-    for index, (at, said, folder) in enumerate(lines):
+    seen: Counter[tuple[str, float]] = Counter()  # the lines so far of one folder and minute
+    for at, said, folder in lines:
+        nth = seen[folder, at]
+        seen[folder, at] += 1
         # the slack is on both edges: a repeated line is better than a lost one
         if not since - TICK_SLACK_S < at <= now + TICK_SLACK_S:
             continue
-        item = _item(f"live:{folder}:{index}", today._line(said), detail="Live", at=at,
-                     record=[f"Tick log of {folder}, {_when(at)}", said])
+        # a hash: the folder's name may hold a secret, and two names can read the same once masked
+        item = _item(f"live:{hashlib.sha256(os.fsencode(folder)).hexdigest()[:16]}:{int(at)}:{nth}", today._line(said),
+                     detail="Live", at=at, record=[f"Tick log of {masked(progress._clean(folder))}, {_when(at)}", said])
         shown.append(item)
         if folder == CONSOLE_PLAN:
             behind[at] = item
@@ -289,6 +295,16 @@ def _per_job(rows: list[Decision]) -> list[Item]:
     return list(lines.values())
 
 
+def _job_link(settings: Settings, name: str) -> str | None:
+    """The link to a job's report, none when the job's name looks like a secret: the link would hold it. A key file that
+    cannot be read says nothing about the name, so it drops no link by itself."""
+    try:
+        shown = tool_calls._mask(name)
+    except tool_calls.KeyUnreadable:
+        shown = tool_calls._mask_patterns(name)
+    return progress._job_link(settings.dispatch_dir, name) if shown == name else None
+
+
 def _verdicts(firm: _Company, since: float) -> tuple[list[Item], list[Decision], list[str]]:
     """(sent back, accepted or overruled below the CEO, what was not read), from the ledger."""
     co = office.company()
@@ -310,7 +326,8 @@ def _verdicts(firm: _Company, since: float) -> tuple[list[Item], list[Decision],
         at = co.parse_iso(event.get("at"))
         if at is not None and at <= since:
             undated = 0  # the ledger is appended to: those before this row are older too
-        name, verdict = str(event.get("job") or ""), event.get("verdict")
+        # cleaned here, not where it is shown: a link cannot carry a broken character either
+        name, verdict = progress._clean(str(event.get("job") or "")), event.get("verdict")
         if event.get("event") != "reviewed" or verdict not in co.VERDICTS or not name:
             continue
         if at is None:
@@ -320,8 +337,8 @@ def _verdicts(firm: _Company, since: float) -> tuple[list[Item], list[Decision],
             continue
         slug, by = str(event.get("slug") or ""), co.review_author(event)
         note = masked(str(event.get("note") or "").strip())
-        opens = progress._job_link(firm.settings.dispatch_dir, name)
-        record = [f"Job: {name}", f"{verdict} by {firm.who(by)}, {_when(at)}", *([note] if note else [])]
+        opens = _job_link(firm.settings, name)
+        record = [f"Job: {masked(name)}", f"{verdict} by {firm.who(by)}, {_when(at)}", *([note] if note else [])]
         if verdict == "rework":
             if event.get("stage") == co.ESCALATED:  # not sent back: it waits for him, under needs_you
                 continue
@@ -355,13 +372,13 @@ def _command_answers(firm: _Company, since: float) -> tuple[list[Decision], list
         at, verdict = co.parse_iso(event.get("at")), event.get("verdict")
         if verdict not in ("allow", "deny") or not event.get("sent") or at is None or at <= since:
             continue
-        slug, name = str(event.get("employee") or ""), str(event.get("job") or "")
+        slug, name = str(event.get("employee") or ""), progress._clean(str(event.get("job") or ""))
         reason = masked(str(event.get("reason") or "").strip())
         did = "allowed" if verdict == "allow" else "denied"
         found.append((name, 0 if verdict == "deny" else 2, _item(
             f"approval:{index}", f"{MASTER_CONTROL} {did} a command for {firm.names.get(slug, slug)}", at=at,
-            detail=today._line(reason) or None, opens=progress._job_link(firm.settings.dispatch_dir, name),
-            record=[f"Job: {name}", f"{verdict}, {_when(at)}", *([reason] if reason else [])])))
+            detail=today._line(reason) or None, opens=_job_link(firm.settings, name),
+            record=[f"Job: {masked(name)}", f"{verdict}, {_when(at)}", *([reason] if reason else [])])))
     return found, unread
 
 

@@ -15,9 +15,10 @@ sudo with packages and system units, staff changes, messages in his name, securi
 They are read off the command line, so this misses what a script does inside, what a browser or the desktop is
 driven to do, and money, which no command line names. What it could not read is logged too, beside the gates it did find:
 `unknown: folder` (a `cd`), `unknown: file` (one that is written), `unknown: command` (its name holds a variable, or it is
-nested too deep), `unknown: input` (not text) or `unknown: call` (all of it, also when reading it took over READ_SECONDS).
-Without another gate, a line with one of the last two shows `not read` and no part of the input. So does every line for text
-typed into a running program (`process_manage`), also beside another gate.
+nested too deep), `unknown: input` (not text) or `unknown: call` (all of it, also when reading it took over READ_SECONDS or
+a text is longer than MAX_READ). Without another gate, a line with one of the last two shows `not read` and no part of the
+input, except that after one of those two limits the start of a command or of code follows. Text typed into a running program
+(`process_manage`) is never shown, also not beside another gate.
 The guide lists what is not read and not logged either. Stdlib only.
 """
 
@@ -33,9 +34,14 @@ import shlex
 import signal
 import sys
 from pathlib import Path
-from typing import Any, Iterator, NoReturn
+from typing import Any, Callable, Iterator, NoReturn, TypeVar
+
+T = TypeVar("T")
 
 READ_SECONDS = 5  # for finding the gates. Hermes gives the whole hook 10, then lets the call through with no line
+PREVIEW_CHARS = 200  # of a command in the log
+PREVIEW_SECONDS = 2  # for showing the start of what was not read, after READ_SECONDS may be used up
+MAX_READ = 1_000_000  # characters of one text. The alarm cannot interrupt `ast.parse`, so a longer one is not read at all
 HERMES_READS = r"(status|config (show|path)|profile list|hooks (list|ls))"  # what anyone may run on the default profile
 
 # Each pattern is matched against one simple command, as `program argument argument`: the program without its folder.
@@ -404,9 +410,14 @@ def of_connector(tool: str) -> set[str]:
     return {"remote"} if verbs & changes else set()
 
 
+class TooLong(Exception):
+    """A text the hook would have to read is over MAX_READ characters."""
+
+
 def gates_of(payload: dict[str, Any]) -> tuple[list[str], str]:
     """(the gates a tool call falls under, what it was about to do). A part that is missing or no text is unknown, and costs
-    no gate of the other parts."""
+    no gate of the other parts. TooLong when a part is over MAX_READ; the content of a written file is not read, so its
+    length does not matter."""
     name, given = payload.get("tool_name"), payload.get("tool_input")
     tool = str(name or "")
     args = given if isinstance(given, dict) else {}
@@ -417,6 +428,8 @@ def gates_of(payload: dict[str, Any]) -> tuple[list[str], str]:
     def text(key: str, needed: bool = False) -> str:
         value = args.get(key)
         if isinstance(value, str):
+            if len(value) > MAX_READ:
+                raise TooLong(f"`{key}` is over {MAX_READ} characters")
             return value
         if needed or value is not None:
             unread.add("unknown: input")
@@ -451,21 +464,21 @@ def gates_of(payload: dict[str, Any]) -> tuple[list[str], str]:
 
 
 class OutOfTime(BaseException):
-    """Finding the gates took over READ_SECONDS. Not an Exception: `of_files` goes on after any of those."""
+    """A piece of work took longer than it may. Not an Exception: `of_files` goes on after any of those."""
 
 
 def _out_of_time(_signum: int, _frame: Any) -> NoReturn:
-    raise OutOfTime(f"the gates were not found within {READ_SECONDS} seconds")
+    raise OutOfTime("the time limit was reached")
 
 
-def _in_time(payload: dict[str, Any]) -> tuple[list[str], str]:
-    """`gates_of`, or OutOfTime. The alarm also ends a regular expression that is still searching. It goes off again every
-    second, because Python drops an exception raised while it cleans up an object."""
+def _in_time(work: Callable[[], T], seconds: float) -> T:
+    """What `work` returns, or OutOfTime. The alarm also ends a regular expression that is still searching. It goes off
+    again every second, because Python drops an exception raised while it cleans up an object."""
     signal.signal(signal.SIGALRM, _out_of_time)
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})  # whatever started the hook may have blocked it
-    signal.setitimer(signal.ITIMER_REAL, READ_SECONDS, 1)
+    signal.setitimer(signal.ITIMER_REAL, seconds, 1)
     try:
-        return gates_of(payload)
+        return work()
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, signal.SIG_IGN)  # an alarm already on its way is raised here, not while the line is written
@@ -480,12 +493,31 @@ def _writable(value: Any) -> Any:
     return value.encode("utf-8", "replace").decode() if isinstance(value, str) else value
 
 
+def _not_read(exc: BaseException, payload: dict[str, Any]) -> str:
+    """The preview of a call that was not read: the name of the error and, after a limit, the start of the command or code
+    with secrets hidden, so that padding behind a command does not keep it out of the log. Text typed into a running program
+    is never shown. Hiding can be slow too, so it has a limit of its own, and without it the line is still written."""
+    shown = f"not read: {type(exc).__name__}"
+    key = {"terminal": "command", "execute_code": "code", "browser_exec": "code"}.get(str(payload.get("tool_name")))
+    given = payload.get("tool_input")
+    text = given.get(key) if key and isinstance(given, dict) else None
+    if not isinstance(exc, (OutOfTime, TooLong)) or not isinstance(text, str):
+        return shown
+    try:
+        return f"{shown}: {_in_time(lambda: _load('trust').preview(text, PREVIEW_CHARS - len(shown) - 2), PREVIEW_SECONDS)}"
+    except (Exception, OutOfTime) as failed:  # noqa: BLE001 - the line matters more than what it shows
+        signal.setitimer(signal.ITIMER_REAL, 0)  # as in main()
+        _complain(failed)
+        return shown
+
+
 def main() -> int:
     payload: Any = None
     try:
+        unread: str | None = None  # the preview of a call that was not read
         try:
             payload = json.load(sys.stdin)
-            gates, what = _in_time(payload)
+            gates, what = _in_time(lambda: gates_of(payload), READ_SECONDS)
             # No part of what is typed into a running program, whatever its gates: it can be a bare password. Nor of an input
             # that was not text.
             if payload.get("tool_name") == "process_manage" or "unknown: input" in gates and all(gate.startswith("unknown: ") for gate in gates):
@@ -493,8 +525,8 @@ def main() -> int:
         except (Exception, OutOfTime) as exc:  # noqa: BLE001 - a call that was not read is unknown, not free of gates
             signal.setitimer(signal.ITIMER_REAL, 0)  # `_in_time` may have been cut short before it did this
             _complain(exc)
-            gates, what = ["unknown: call"], f"not read: {type(exc).__name__}"
             payload = payload if isinstance(payload, dict) else {}
+            gates, what, unread = ["unknown: call"], "", _not_read(exc, payload)
         if gates:
             trust = _load("trust")
             override = os.environ.get("HEARTBEAT_GATE_LOG")
@@ -502,9 +534,10 @@ def main() -> int:
             with trust.open_log(path) as log:
                 tool = payload.get("tool_name")
                 row = {"mode": "log", "profile": payload.get("profile"), "tool": tool if isinstance(tool, str) else None, "gates": gates,
-                       "preview": trust.preview(what, 200), "session": payload.get("session_id"), "cwd": payload.get("cwd")}
+                       "preview": trust.preview(what, PREVIEW_CHARS) if unread is None else unread, "session": payload.get("session_id"), "cwd": payload.get("cwd")}
                 trust.write_row(log, **{key: _writable(value) for key, value in row.items()})
-    except Exception as exc:  # noqa: BLE001 - it only watches: the call goes on, and Hermes keeps this in its debug log
+    except (Exception, OutOfTime) as exc:  # noqa: BLE001 - it only watches: the call goes on, and Hermes keeps this in its debug log
+        signal.setitimer(signal.ITIMER_REAL, 0)  # a repeat alarm can arrive while the first is handled: that line is lost
         _complain(exc)
     return 0
 

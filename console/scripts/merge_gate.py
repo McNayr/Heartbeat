@@ -242,7 +242,8 @@ def _may_review(by: str, reviewers: set[str | None] | None) -> bool:
 
 
 def check_job_records() -> None:
-    """company.list_jobs skips a job it cannot read, which could be the newest one on the branch; the gate refuses."""
+    """company.list_jobs skips a job it cannot read, a linked folder and one whose meta.json names another, any of which
+    could be the newest one on the branch; the gate refuses."""
     root = company.dispatch_dir()
     try:
         folders = sorted(p for p in root.iterdir() if p.is_dir())
@@ -261,6 +262,8 @@ def check_job_records() -> None:
             meta = None
         if not isinstance(meta, dict) or not meta.get("name"):
             raise refuse(f"job {folder.name} has a missing or damaged meta.json ({folder}): it cannot be judged")
+        if folder.is_symlink() or meta["name"] != folder.name:
+            raise refuse(f"job {folder.name} is a link, or its meta.json names another job ({folder}): it cannot be judged")
 
 
 def report_says(text: str, branch: str, commit: str) -> str | None:
@@ -701,7 +704,7 @@ def vite_settings(main: Path) -> dict[str, str]:
 def shown_tail(output: str) -> str:
     """The end of a failed check's output, with what looks like a secret hidden in all of it before it is cut. Output
     that cannot be hidden within the limit (trust.py's within_limit) is not shown; the check has failed all the same."""
-    return sandbox.tail(company.trust.shown_check_output(sandbox.ANSI.sub("", output)))  # colours part name from value
+    return sandbox.tail(sandbox.hidden_twice(output, company.trust.shown_check_output))
 
 
 def run_checks(wt: Path, main: Path, built: Path, run: Any, say: Callable[[str], None],

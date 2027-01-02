@@ -11,6 +11,7 @@ type ProviderId = 'anthropic' | 'codex'
 
 const PROVIDER_LABEL: Record<ProviderId, string> = { anthropic: 'Anthropic', codex: 'Codex' }
 const PROVIDERS: readonly ProviderId[] = ['anthropic', 'codex']
+const NOT_FOUND: Record<ProviderId, string> = { anthropic: 'Claude Code was not found on this machine', codex: 'not found on this machine' }
 
 function ringColor(pct: number | null): string {
   if (pct == null) return 'var(--color-unknown)'
@@ -69,20 +70,32 @@ function GaugeBlock({ id, block, onOpen }: { id: ProviderId; block: RateLimitBlo
   )
 }
 
-/** Anthropic weekly + Codex 5h/weekly windows from hermes-bag; a failed probe gets the command to run. */
+/** Anthropic weekly + Codex 5h/weekly windows from hermes-bag, the person's own plan first. A failed probe gets the
+ * command to run; a runtime whose command was not found is only said to be not found. */
 export function RateLimitGauges({ limits, onOpen }: { limits: RateLimits; onOpen: (id: ProviderId) => void }) {
+  const order = limits.order ?? PROVIDERS
+  const absent = order.filter((id) => limits.absent?.includes(id))
+  const absentLines = absent.map((id) => `${PROVIDER_LABEL[id]}: ${NOT_FOUND[id]}`)
   if (!limits.available || (!limits.anthropic && !limits.codex)) {
+    if (absent.length === PROVIDERS.length) {
+      return (
+        <div data-testid="rate-limits-unavailable">
+          <EmptyState icon={GaugeIcon} title="No plan limits to show" detail="Neither Claude Code nor Codex was found on this machine." className="max-w-none" />
+        </div>
+      )
+    }
     const reasons = Object.entries(limits.errors ?? {})
       .filter(([, v]) => v)
       .map(([k, v]) => `${k}: ${v}`)
+    const runtime = absent.includes('anthropic') ? '--runtime codex ' : ''
     return (
       <div data-testid="rate-limits-unavailable">
         <EmptyState
           icon={GaugeIcon}
           tone="warn"
           title="Rate limits unavailable"
-          detail={reasons.length ? reasons.join(' · ') : 'hermes-bag did not report any rate-limit window.'}
-          hint="python -m hermes_bag.cli usage --format json   (run in your hermes-bag checkout)"
+          detail={[...(reasons.length ? reasons : ['hermes-bag did not report any rate-limit window.']), ...absentLines].join(' · ')}
+          hint={`python -m hermes_bag.cli usage ${runtime}--format json   (run in your hermes-bag checkout)`}
           className="max-w-none"
         />
       </div>
@@ -90,9 +103,16 @@ export function RateLimitGauges({ limits, onOpen }: { limits: RateLimits; onOpen
   }
   return (
     <Section title="Rate limits" right={<span className="text-[10.5px] text-fg-4">via hermes-bag</span>} className="divide-y divide-line">
-      {PROVIDERS.map((id) => {
+      {order.map((id) => {
         const block = limits[id]
         if (block) return <GaugeBlock key={id} id={id} block={block} onOpen={onOpen} />
+        if (absent.includes(id)) {
+          return (
+            <p key={id} data-testid={`gauge-${id}-absent`} className="px-4 py-3 text-[12px] text-fg-3">
+              {PROVIDER_LABEL[id]}: {NOT_FOUND[id]}
+            </p>
+          )
+        }
         return (
           <p key={id} data-testid={`gauge-${id}-missing`} className="px-4 py-3 text-[12px] text-fg-3">
             {PROVIDER_LABEL[id]}: n/a · {limits.errors?.[id] ?? 'no window reported'}

@@ -3,21 +3,24 @@
 Read-only. Each file is read up to a size limit and never through a link, so nothing outside the plans folder is
 served. A progress.json that cannot be read or is not valid gives its own row an ``error``; ``errors`` names anything
 else that could not be read. A state that is not recorded is counted as ``not_recorded``, never guessed. Every time is
-in epoch seconds.
+in epoch seconds. Secrets in a folder's name are masked in ``errors``, and the row's ``id`` is then a hash.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import re
 import stat
 import time
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Callable, TypedDict
 
-from . import office, today
+from . import office, today, tool_calls
 from .config import Settings
+from .sources.hermes import masked
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +31,7 @@ LIVE_MARK = "LIVE:"
 STATES = ("merged", "in_review", "building", "not_started")
 PROGRESS_CAP = 256 * 1024  # a larger progress.json is not read
 TICK_LOG_CAP = 512 * 1024  # only this much of the end of TICK_LOG.md is searched for the LIVE line
+COMMIT_RE = re.compile(r"[0-9a-f]{4,40}")
 
 
 class Item(TypedDict):
@@ -75,13 +79,30 @@ def _clean(value: str) -> str:
     return value.encode("utf-8", "replace").decode("utf-8")
 
 
-def _text(value: Any) -> str | None:
-    """A non-blank string on one line, cut as on the Today page; None for anything else."""
+def _plain(value: Any) -> str | None:
+    """A non-blank string on one line, cut as on the Today page; None for anything else. Not masked: to compare only."""
     return today._line(_clean(value)) or None if isinstance(value, str) else None
 
 
-def _required(record: dict[str, Any], key: str, where: str) -> str:
-    text = _text(record.get(key))
+def _masked(text: str) -> str:
+    """``masked``, but raises tool_calls.KeyUnreadable while the chat gateway's key file cannot be read. The routes
+    keep the document for a few seconds: a "withheld" in it would still be shown once the file is back."""
+    tool_calls._key_to_hide()
+    return masked(text)
+
+
+def _text(value: Any) -> str | None:
+    """``_plain`` with its secrets masked, to show. Masked before the cut: the start of a secret alone would no longer
+    look like one. A text that was too long as written ends in "…" also when its mask made it short enough."""
+    if not isinstance(value, str):
+        return None
+    written = _clean(value)
+    shown = _masked(written.strip())
+    return _plain(f"{shown}…" if len(" ".join(written.split())) > today.TEXT_MAX else shown)
+
+
+def _required(record: dict[str, Any], key: str, where: str, read: Callable[[Any], str | None] = _text) -> str:
+    text = read(record.get(key))
     if text is None:
         raise _BadFile(f"{PROGRESS_FILE} is not valid: {where} has no {key!r} text.")
     return text
@@ -112,8 +133,9 @@ def _load(folder: int) -> dict[str, Any]:
 
 
 def _job_link(dispatch_dir: Path, job: str | None) -> str | None:
-    """The link to the report of a job whose folder is still there (a closed job has no desk to open)."""
-    if job is None or job in (".", "..") or Path(job).name != job:
+    """The link to the report of a job whose folder is still there (a closed job has no desk to open). None for a name
+    that looks like a secret: the link would hold it."""
+    if job is None or job in (".", "..") or Path(job).name != job or today.hides(job):
         return None
     try:
         mode = os.lstat(dispatch_dir / job).st_mode
@@ -127,21 +149,24 @@ def _item(record: dict[str, Any], dispatch_dir: Path) -> Item:
     # job and commit are names, so they are not cut or re-spaced like display text
     job, commit = (_clean(v) if isinstance(v := record.get(key), str) and v else None for key in ("job", "commit"))
     return {"item": _required(record, "item", "an item"), "state": state if state in STATES else None,
-            "job": job, "commit": commit, "open": _job_link(dispatch_dir, job)}
+            "job": _masked(job) if job else None,
+            # a hash is no secret, and today_overview.py dates the item by it: it stays when nothing can be masked
+            "commit": commit if commit is None or COMMIT_RE.fullmatch(commit) else _masked(commit),
+            "open": _job_link(dispatch_dir, job)}
 
 
 def _phases(document: dict[str, Any], dispatch_dir: Path) -> tuple[list[Phase], int]:
     """The phases with their items and counts, and how many items name a phase that is not listed."""
-    names: dict[str, str] = {}
+    names: dict[str, str] = {}  # by the id as written: two ids can read the same once masked
     for record in _records(document, "phases"):
-        phase_id = _required(record, "id", "a phase")
+        phase_id = _required(record, "id", "a phase", _plain)
         if phase_id in names:
-            raise _BadFile(f"{PROGRESS_FILE} is not valid: two phases have the id {phase_id!r}.")
+            raise _BadFile(f"{PROGRESS_FILE} is not valid: two phases have the id {_masked(phase_id)!r}.")
         names[phase_id] = _required(record, "name", "a phase")
     items: dict[str, list[Item]] = {phase_id: [] for phase_id in names}
     unplaced = 0
     for record in _records(document, "items"):
-        phase_id = _text(record.get("phase"))
+        phase_id = _plain(record.get("phase"))
         if phase_id in items:
             items[phase_id].append(_item(record, dispatch_dir))
         else:
@@ -153,7 +178,7 @@ def _phases(document: dict[str, Any], dispatch_dir: Path) -> tuple[list[Phase], 
         if mine:
             counts = {state: sum(i["state"] == state for i in mine) for state in STATES}
             counts["not_recorded"] = sum(i["state"] is None for i in mine)
-        phases.append({"id": phase_id, "name": name, "counts": counts, "items": mine})
+        phases.append({"id": today.shown_key(phase_id), "name": name, "counts": counts, "items": mine})
     return phases, unplaced
 
 
@@ -177,23 +202,26 @@ def _latest(folder: int) -> Latest | None:
         text = _tail(folder, TICK_LOG)
     except FileNotFoundError:
         return None
-    newest: Latest | None = None
+    newest: tuple[float, str] | None = None
     for raw in text.splitlines():
         match = today.TICK_LINE_RE.match(raw)
         if not match or not match[2].startswith(LIVE_MARK):
             continue
-        at, said = today._local_time(match[1]), _text(match[2].removeprefix(LIVE_MARK))
-        if at is not None and said and (newest is None or at >= newest["at"]):
-            newest = {"at": at, "text": said}
-    return newest
+        at, said = today._local_time(match[1]), match[2].removeprefix(LIVE_MARK)
+        if at is not None and said.strip() and (newest is None or at >= newest[0]):
+            newest = (at, said)
+    # masked only now: masking every line of a long log is slow
+    return {"at": newest[0], "text": _text(newest[1]) or ""} if newest else None
 
 
 def _project(folder: int, name: str, dispatch_dir: Path, errors: list[str]) -> Project:
-    """The row of the opened plan `folder`, which has a progress.json."""
+    """The row of the opened plan `folder`, which has a progress.json. `name` is the folder's as it may be shown."""
     row: Project = {"id": name, "project": None, "title": None, "updated_at": None, "error": None, "phases": [],
                     "latest": None}
     try:
         row["latest"] = _latest(folder)
+    except tool_calls.KeyUnreadable:  # not this row's fault: no text of any row can be shown
+        raise
     except Exception:  # noqa: BLE001 - the log is extra: without it the row still shows
         logger.exception("progress: %s/%s could not be read", name, TICK_LOG)
         errors.append(f"{name}/{TICK_LOG} could not be read.")
@@ -208,6 +236,8 @@ def _project(folder: int, name: str, dispatch_dir: Path, errors: list[str]) -> P
             errors.append(f"{name}/{PROGRESS_FILE}: {unplaced} item(s) name a phase that is not listed and are not shown.")
     except _BadFile as exc:
         row["error"] = str(exc)
+    except tool_calls.KeyUnreadable:
+        raise
     except Exception:  # noqa: BLE001 - one bad file costs its own row only
         logger.exception("progress: %s/%s could not be read", name, PROGRESS_FILE)
         row["error"] = f"{PROGRESS_FILE} could not be read."
@@ -228,7 +258,8 @@ def _read_folder(path: Path, name: str, dispatch_dir: Path, errors: list[str]) -
 
 
 def build_progress(settings: Settings, *, now: float | None = None) -> Progress:
-    """The progress document, newest ``updated_at`` first (rows without one last)."""
+    """The progress document, newest ``updated_at`` first (rows without one last). Raises tool_calls.KeyUnreadable
+    when it has a text to mask and the chat gateway's key file cannot be read."""
     projects: list[Project] = []
     errors: list[str] = []
     plans = settings.heartbeat_workspace / PLANS_DIR
@@ -242,7 +273,8 @@ def build_progress(settings: Settings, *, now: float | None = None) -> Progress:
         entries = []
         errors.append("The plans folder could not be read.")
     for entry in entries:
-        name = _clean(entry.name)
+        plain = _clean(entry.name)
+        name = masked(plain)  # alone: inside a sentence some rules would not find the secret
         try:
             if not entry.is_dir():
                 continue
@@ -257,6 +289,8 @@ def build_progress(settings: Settings, *, now: float | None = None) -> Progress:
             errors.append(f"The plan folder {name} could not be read.")
             continue
         if row is not None:
+            if name != plain:  # a hash: two names can read the same once masked
+                row["id"] = hashlib.sha256(os.fsencode(entry.name)).hexdigest()[:16]
             projects.append(row)
     projects.sort(key=lambda p: (p["updated_at"] is None, -(p["updated_at"] or 0.0)))
     return {"generated_at": time.time() if now is None else now, "projects": projects, "errors": errors}

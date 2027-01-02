@@ -11,6 +11,7 @@ import remarkGfm from 'remark-gfm'
 import { X } from 'lucide-react'
 import { ApiError, apiBase, fetchRead, fixtureResponse, usingFixtures } from '../../api/client'
 import { cn } from '../../lib/cn'
+import { MASTER_CONTROL } from '../../lib/names'
 import { absoluteTime, relativeTime } from '../../lib/time'
 import { useLive } from '../../state/live'
 import { parseStaffReport, type ParsedReport, type StaffMessage } from './ReportViewerParse'
@@ -24,7 +25,8 @@ interface JobReport {
   finished_at: string | null
   report: string | null
   truncated: boolean
-  reviews: Array<{ at: string | null; verdict: string; by: string; note: string | null }>
+  /** `by_chief`: the Chief of Staff gave it. Absent otherwise, and when the staff list was not read. */
+  reviews: Array<{ at: string | null; verdict: string; by: string; by_chief?: boolean; note: string | null }>
   /** What was not read: "ledger" (the reviews, not in full), "roster" (the staff list), "exit" (the exit file) and
    * "report" (a report file). Absent on an older backend. */
   unread?: string[]
@@ -154,7 +156,7 @@ function ReportContent({ data }: { data: JobReport }) {
           <ul className="space-y-1 text-[12.5px] text-fg-2">
             {data.reviews.map((r, i) => (
               <li key={i}>
-                <span className="font-medium text-fg">{r.verdict}</span> by {r.by}
+                <span className="font-medium text-fg">{r.verdict}</span> by {r.by_chief ? MASTER_CONTROL : r.by}
                 {r.at && ` · ${absoluteTime(r.at)}`}
                 {r.note && `: ${r.note}`}
               </li>

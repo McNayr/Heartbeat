@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the Heartbeat Console's checks inside our bwrap sandbox, against one linked worktree.
 
-  sandbox_checks.py run <worktree> [--only backend|frontend|all] [--record FOLDER] [--json]
+  sandbox_checks.py run <worktree> [--only backend|frontend|all] [--serial] [--record FOLDER] [--json]
   sandbox_checks.py ready <worktree> [--record FOLDER] [--json]
                                    what `run` would refuse before it starts anything (exit 0: nothing)
   sandbox_checks.py show <record folder> [--json]
@@ -27,11 +27,18 @@ test:run, typecheck and lint), never through npm run, so an edited package.json 
 VITEST_WORKERS test files at a time by default; the worktree's config can still raise that, and the sandbox's memory
 and task limits are the real bound.
 
+The backend tests run in parallel, by the main checkout's scripts/parallel_tests.py (never the worktree's), which is
+bound read-only into the sandbox: one scope and pytest's one memory limit for all its processes. --serial runs plain
+pytest in its place, and so does a main checkout without that file. The run says which, and the pytest row has
+parallel. A run counts (script.main_copy) only when the runner it used is as committed, like this script: before the
+checks, and again after pytest.
+
 Before the checks, a run that starts none of the worktree's code (python -I -S) proves the setup: the network
 interfaces (only lo), and the worktree and its .git pointer (not writable). A failed proof runs no check. For the
 backend a second run imports heartbeat_console, which must come from <worktree>/backend; the code under test gives
 that answer itself, so the result names it untrusted. When it answers that the import raised, the refused run says so
-in import_failed, and in import_missing names the module that was not found, if that was the error.
+in import_failed, and in import_missing names the module that was not found, if that was the error. When the proof
+passes, import_missing names the first module that a failed check's output says was not found, if there is one.
 
 The worktree must be a linked worktree of the main checkout, as `git worktree list` run in the main checkout
 says, and its .git must be a plain pointer file with one name, naming that worktree's own folder under
@@ -49,7 +56,8 @@ process that reports the result: read it beside a reviewed diff. The result says
   needs_review        true when either list has an entry; neither fails the run
   changed_during_run  what changed in the worktree, which is compared after the proof and after every check. No check
                       can write there, so something outside the sandbox did; it fails the run, and no later check starts
-  script              path and sha256 of this script; main_copy is true only for the main checkout's committed copy
+  script              path and sha256 of this script; main_copy is true only for the main checkout's committed copy,
+                      with the parallel runner, if the run used it, as committed too
 
 --record keeps the result, as --json prints it, in <folder>/<n>.json, and the whole output of a failing check beside it
 in <n>-<check>.txt. The folder must be outside the worktree, so that a builder who can only write there cannot change
@@ -76,7 +84,7 @@ What looks like a secret in a failing check's output is hidden, on the screen, i
 (trust.py; output that cannot be hidden within its limit is not shown, and says "output unknown"). --json
 prints one object instead: the fields above and ok, exit, reason, error, import_failed, import_missing, worktree, main,
 branch, started_at, finished_at, record, proof, checks [{name, group, ok, exit, seconds, summary, counts, why, tail,
-output, memory_limit, not_run, peak_memory_mib}]. A check passes only on exit 0 with no failure or error counted, a test check only with at least one passing test, and oxlint
+output, memory_limit, not_run, peak_memory_mib; the pytest row also parallel}]. A check passes only on exit 0 with no failure or error counted, a test check only with at least one passing test, and oxlint
 only with its count. A check is stopped, and fails, after 15 minutes or 64 MiB of output. The node_modules mount point,
 when the worktree lacks one, is made before the checks and removed again.
 
@@ -114,6 +122,8 @@ from typing import Any, Callable, Iterator, Sequence, TextIO
 
 SCRIPT = Path(__file__).resolve()
 OWN_PLACE = "scripts/sandbox_checks.py"  # where a checkout of the Console keeps this script
+RUNNER = "scripts/parallel_tests.py"  # and the runner of the backend tests
+KEEP_FAILED = "tmp_path_retention_policy=failed"  # /tmp is held in memory: a passing test's folder goes when it ends
 BWRAP = "/usr/bin/bwrap"
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 GIT = "/usr/bin/git"
@@ -232,6 +242,12 @@ def real_home() -> Path:
     return Path(pwd.getpwuid(os.getuid()).pw_dir)
 
 
+def parallel_runner(main: Path) -> Path | None:
+    """The main checkout's parallel runner, if it has one. Never the worktree's: a branch could edit that to pass."""
+    runner = main / RUNNER
+    return runner if runner.is_file() else None
+
+
 def sandbox_argv(wt: Path, main: Path, chdir: Path, *, frontend: bool = False, home: Path | None = None,
                  hidden: Sequence[str] = (), read_only: bool = False, dist: Path | None = None) -> list[str]:
     """bwrap's argv up to and including "--": the spike's section 1 command, plus an explicit --unshare-net and
@@ -260,6 +276,9 @@ def sandbox_argv(wt: Path, main: Path, chdir: Path, *, frontend: bool = False, h
         argv += ["--ro-bind", str(main / "frontend" / "node_modules"), str(node_modules)]
         for cache in FRONTEND_CACHES:
             argv += _tmpfs(str(node_modules / cache), CACHE_SIZE)
+    runner = parallel_runner(main)
+    if runner is not None:  # main's scripts/ is under the masked home folder: this one file of it is shown
+        argv += ["--ro-bind", str(runner), str(runner)]
     return argv + [
         "--clearenv", "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", home_s, "--setenv", "TMPDIR", "/tmp",
         "--setenv", "LANG", "C.UTF-8", "--setenv", "PYTHONPATH", str(wt / "backend"),
@@ -273,13 +292,17 @@ def _tmpfs(path: str, size: int) -> list[str]:
     return ["--size", str(size), "--tmpfs", path]
 
 
-def check_command(check: Check, wt: Path, main: Path) -> tuple[Path, list[str]]:
-    """(folder the check runs in, its argv inside the sandbox)."""
+def check_command(check: Check, wt: Path, main: Path, serial: bool = False) -> tuple[Path, list[str]]:
+    """(folder the check runs in, its argv inside the sandbox). pytest runs through parallel_runner(main) unless
+    `serial`: -I keeps the worktree's files out of the process that judges (its pytest processes still get PYTHONPATH),
+    and --memory-gb sizes the number of processes to pytest's limit."""
     if check.kind == "pytest":
         python = str(main / "backend" / ".venv" / "bin" / "python")
-        # /tmp is held in memory and counts against the limit: a passing test's folder goes when the test ends
-        return wt / "backend", [python, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",
-                                "-o", "tmp_path_retention_policy=failed"]
+        runner = None if serial else parallel_runner(main)
+        if runner is not None:
+            return wt / "backend", [python, "-I", str(runner), "--backend", str(wt / "backend"),
+                                    "--memory-gb", f"{MEMORY_LIMITS['pytest'][0] / 1024:g}", "-o", KEEP_FAILED]
+        return wt / "backend", [python, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "-o", KEEP_FAILED]
     tool, *args = FRONTEND_TOOLS[check.kind]
     return wt / "frontend", [NODE, str(wt / "frontend" / "node_modules" / ".bin" / tool), *args]
 
@@ -496,7 +519,7 @@ def sandbox_kind(argv: list[str]) -> str:
     command = argv[argv.index("--") + 1:] if "--" in argv else []
     if "-c" in command:  # the proof
         return "other"
-    if command[1:3] == ["-m", "pytest"]:
+    if command[1:3] == ["-m", "pytest"] or [Path(word).name for word in command[1:3]] == ["-I", Path(RUNNER).name]:
         return "pytest"
     tool = Path(command[1]).name if command[:1] == [NODE] and len(command) > 1 else ""
     return tool if tool in MEMORY_LIMITS else "other"
@@ -634,10 +657,10 @@ def prove(wt: Path, main: Path, backend: bool, run: Runner, hidden: Sequence[str
 def _quoted_end(output: str) -> str:
     """The last 400 characters of a proof run's output, fit for a terminal. What looks like a secret is hidden before
     the cut, by the rules of trust.py beside this script and within its limit; without them nothing of the output is
-    quoted. Colour codes go first: one between a secret's name and its value would part them."""
+    quoted. Terminal codes are removed as hidden_twice does."""
     try:
         trust = _trust()
-        shown = trust.within_limit(lambda: trust.shown_output(ANSI.sub("", output).strip()))
+        shown = hidden_twice(output, lambda text: trust.within_limit(lambda: trust.shown_output(text.strip())))
     except Exception as exc:  # noqa: BLE001 - the refusal itself must still be said
         return f"(output not shown: scripts/trust.py could not be read, {type(exc).__name__})"
     return _plain(shown[-400:])
@@ -652,6 +675,9 @@ def _trust() -> Any:
     return module
 
 
+MISSING_MODULE = re.compile(r"ModuleNotFoundError: No module named '([\w.]{1,100})'")
+
+
 def _import_failure(found: dict[str, Any], message: str) -> Refused:
     """The refusal of an import proof whose last line gave ``found``: ImportFailed when that says the import raised. The
     quoted output may have lost that line, so the result says it in fields of their own (handoff.py reads them). A
@@ -660,12 +686,28 @@ def _import_failure(found: dict[str, Any], message: str) -> Refused:
     if "error" not in found:
         return Refused(message)
     try:
-        named = re.match(r"ModuleNotFoundError: No module named '([\w.]{1,100})'", str(found["error"]))
+        named = MISSING_MODULE.match(str(found["error"]))
         trust = _trust()
     except Exception:  # noqa: BLE001 - the refusal itself must still be said
         return Refused(message)
     missing = named[1] if named and trust.shown_output(named[1]) == named[1] else None
     return ImportFailed(message, missing)
+
+
+def _check_missing(output: str) -> str | None:
+    """The first module that a failed check's output says was not found, read from all of it, before anything is hidden
+    or cut (handoff.py reads the field). The tested code chose it, so it is named only as _import_failure's is. The
+    Console's own package and Python's are passed over: no install brings those. Without trust.py none is named."""
+    try:
+        trust = _trust()
+        for name in islice(dict.fromkeys(MISSING_MODULE.findall(ANSI.sub("", output))), LISTED):
+            top = name.split(".")[0]
+            if top and top != "heartbeat_console" and top not in sys.stdlib_module_names \
+                    and trust.shown_output(name) == name:
+                return name
+    except Exception:  # noqa: BLE001 - the check's result must still be said, and its tail says what failed
+        return None
+    return None
 
 
 def _last_object(output: str) -> dict[str, Any] | None:
@@ -684,7 +726,19 @@ def _plain(text: str) -> str:
 
 # --------------------------------------------------------------------------- reading the output
 
-ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# The terminal codes that are removed, so that none parts a secret's name from its value: ESC [ ones (with colons too),
+# strings (ESC ] and ESC P, X, ^, _, ended on their own line) and the short ones. It takes only known forms: whatever
+# follows a stray ESC could be the start of a secret's name, and removing that would show the secret. For the same
+# reason a string stays when it ends where a value could follow or names a private key. So does ESC ] 52, which writes
+# the clipboard: it is shown spelled out. A string can still hold a label, and any code can keep two words apart, so
+# output is never hidden with these removed at once: see hidden_twice.
+CSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # the plain ESC [ codes, colours among them
+ANSI = re.compile(
+    r"\x1b(?:"
+    r"\[(?:[<=>](?=\d))?[0-9;?]*(?:(?<=\d):[0-9;:]*)?(?:[A-Za-z@~]|(?<=\d) q|!p)"
+    r"|\](?!52;)(?![^\x07\x1b\n]*PRIVATE KEY)[^\x07\x1b\n]*(?<![=:\s])(?:\x07|\x1b\\)"
+    r"|[PX^_](?![^\x07\x1b\n]*PRIVATE KEY)[^\x07\x1b\n]*(?<![=:\s])\x1b\\"
+    r"|[()*+][AB012]|#[3-8]|%[G@]|[78=>]|[DEHMc](?![A-Za-z]))")
 PYTEST_FINAL = re.compile(r"(?P<counts>\d+ \w+(?:, \d+ \w+)*) in [\d.]+s(?: \([\d:]+\))?")
 PYTEST_WORDS = {"error": "errors", "warning": "warnings"}
 
@@ -795,11 +849,23 @@ def tail(output: str, lines: int = TAIL_LINES) -> str:
     return "\n".join(_plain(line.expandtabs()) for line in ANSI.sub("", output).rstrip().splitlines()[-lines:])
 
 
+def hidden_twice(output: str, hide: Callable[[str], str]) -> str:
+    """``output`` as ``hide`` shows it, read so that a code ANSI knows does not part a secret's name from its value
+    (merge_gate.py uses it too). It is hidden with only the CSI codes removed, and only then are the other codes removed
+    and it is hidden again: what a rule finds while those codes are there is gone before they are."""
+    first = hide(CSI.sub("", output))
+    bare = ANSI.sub("", first)
+    if bare == first:
+        return first
+    # a line that was cut is still long, so the second reading can cut inside its mark and leave a piece of it
+    return re.sub(r"(?: \[rest(?: not)?)+(?= \[rest not read\])", "", hide(bare))
+
+
 def _hidden_check_output(output: str) -> str:
     """All of a check's output with what looks like a secret hidden, to be cut by `tail` and never before. By the rules
     of trust.py beside this script, within its limit; without them none of the output is shown."""
     try:
-        return _trust().shown_check_output(ANSI.sub("", output))
+        return hidden_twice(output, _trust().shown_check_output)
     except Exception as exc:  # noqa: BLE001 - never the output; the check's result must still be said
         return f"(output unknown, not shown: scripts/trust.py failed, {type(exc).__name__})"
 
@@ -1154,11 +1220,25 @@ def cmd_run(args: argparse.Namespace, run: Runner, say: Callable[[str], None], r
     main_commit, commit = main_entry["HEAD"], next(e["HEAD"] for e in others if Path(e["worktree"]).resolve() == wt)
     algorithm = "sha1" if len(commit) == 40 else "sha256"
     script = result["script"]
-    script["main_copy"] = SCRIPT == main / OWN_PLACE and committed(main, main_commit).get(OWN_PLACE, ("", ""))[1] \
-        == _digests(str(SCRIPT), os.lstat(SCRIPT), algorithm)[1]
+    parallel = "backend" in groups and not args.serial and parallel_runner(main) is not None
+    in_main = committed(main, main_commit)
+
+    def as_committed(path: Path, rel: str) -> bool:
+        mode, blob = in_main.get(rel, ("", ""))  # a link is not taken: its target could be anything
+        return mode.startswith("100") and not path.is_symlink() and path.is_file() \
+            and blob == _digests(str(path), os.lstat(path), algorithm)[1]
+
+    own = SCRIPT == main / OWN_PLACE and as_committed(SCRIPT, OWN_PLACE)
+    runner_own = not parallel or as_committed(main / RUNNER, RUNNER)
+    script["main_copy"] = own and runner_own
     say(f"script: {SCRIPT}, " + ("the main checkout's committed copy" if script["main_copy"] else
                                  "NOT the main checkout's committed copy, so this run is not evidence")
+        + ("" if runner_own else f" ({RUNNER} in the main checkout is not as committed)")
         + f"; sha256 {script['sha256']}")
+    if "backend" in groups:
+        say("backend pytest runs " + (f"in parallel, by the main checkout's {RUNNER}" if parallel else
+                                      "serially: --serial" if args.serial else
+                                      f"serially: no {RUNNER} could be read in the main checkout"))
     with _mount_point(wt, "frontend" in groups) as made:
         before = read_tree(wt, algorithm)
         found = {rel: item for rel, item in before.items() if not (made and rel == MOUNT_POINT)}
@@ -1191,11 +1271,13 @@ def cmd_run(args: argparse.Namespace, run: Runner, say: Callable[[str], None], r
             row: dict[str, Any] = {"name": check.name, "group": check.group, "ok": False, "exit": None, "seconds": 0.0,
                                    "summary": "", "counts": {}, "why": blocked, "tail": "", "output": None,
                                    "memory_limit": None, "not_run": False, "peak_memory_mib": None}
+            if check.kind == "pytest":
+                row["parallel"] = parallel
             result["checks"].append(row)
             if blocked:
                 say(f"FAIL  {check.name:<16} {blocked}")
                 continue
-            chdir, command = check_command(check, wt, main)
+            chdir, command = check_command(check, wt, main, serial=not parallel)
             argv = sandbox_argv(wt, main, chdir, frontend=check.group == "frontend", hidden=hidden, read_only=True)
             try:
                 ran = run(argv + command, CHECK_TIMEOUT)
@@ -1204,6 +1286,10 @@ def cmd_run(args: argparse.Namespace, run: Runner, say: Callable[[str], None], r
                 say(f"NOT RUN  {check.name:<16} {exc}")
                 blocked = changed_during("the wait for memory")
                 continue
+            # each pytest process read the runner from disk again: compare it once more
+            if check.kind == "pytest" and parallel and runner_own and not as_committed(main / RUNNER, RUNNER):
+                script["main_copy"] = False
+                say(f"script: {RUNNER} in the main checkout is no longer as committed, so this run is not evidence")
             counts, summary = PARSERS[check.kind](ran.output)
             ok, why = judge(check.kind, ran, counts)
             counts, summary = shown_counts(counts, summary)
@@ -1220,6 +1306,7 @@ def cmd_run(args: argparse.Namespace, run: Runner, say: Callable[[str], None], r
             say(f"{_verdict(row)}  {check.name:<16} {summary or '(no counts)':<40} {ran.seconds:6.1f} s"
                 + ("" if ok else f"  ({why})"))
             if not ok:
+                result["import_missing"] = result["import_missing"] or _check_missing(ran.output)
                 say(f"--- {check.name}: last {TAIL_LINES} lines ---\n{row['tail']}\n---")
                 if result["record"]:
                     row["output"] = _keep_output(Path(result["record"]), check, hidden_output)
@@ -1306,7 +1393,9 @@ def why_not(rec: dict[str, Any], tree: str | None) -> list[str]:
     if missing:
         reasons.append(f"not run: {', '.join(missing)}")
     if rec["script"]["main_copy"] is not True:
-        reasons.append(f"it was made by {rec['script']['path']}, which is not the main checkout's committed copy")
+        runner = any(row.get("parallel") for row in rec["checks"])
+        reasons.append(f"it was made by {rec['script']['path']}, which is not the main checkout's committed copy"
+                       + (f", or {RUNNER} there was not as committed" if runner else ""))
     if any(row["change"] == NOT_LISTED for row in [*rec["uncommitted"], *rec["changed_config"]]):
         reasons.append(f"it names only the first {LISTED} files that a reviewer has to read")
     if tree is None:
@@ -1376,6 +1465,7 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     run = sub.add_parser("run", help="run the checks against one linked worktree")
     run.add_argument("worktree")
     run.add_argument("--only", choices=("backend", "frontend", "all"), default="all")
+    run.add_argument("--serial", action="store_true", help="run the backend tests with plain pytest, one at a time")
     run.add_argument("--record", metavar="FOLDER", help="keep the result there, outside the worktree")
     run.add_argument("--json", action="store_true")
     ready = sub.add_parser("ready", help="say what a run would refuse, and start nothing")

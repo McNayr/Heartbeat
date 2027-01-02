@@ -1,6 +1,7 @@
 /**
  * The team feed: what the staff said and did, newest first, with a filter by person. A page mounts <TeamFeed />; it
- * needs only the router and the query client. No replies in this version.
+ * needs only the router and the query client. "Reply" opens the ask drawer (the shell's), so the message goes to
+ * Master Control and only when he presses Send.
  */
 import { useState } from 'react'
 import { Link } from 'react-router'
@@ -12,6 +13,7 @@ import { Freshness, useReadingOld } from '../page/Freshness'
 import { OfflineLine } from '../page/OfflineLine'
 import { LoadingState } from '../ui/EmptyState'
 import { useFeed, type FeedPage, type FeedPerson, type FeedPost } from './api'
+import { replyTo } from './reply'
 
 /**
  * When each first page was received, and whether a refresh of it has failed since. Loading older posts keeps the first
@@ -79,6 +81,9 @@ function Post({ post }: { post: FeedPost }) {
               {post.record.open.startsWith('/vault') ? 'Open note' : 'Open report'}
             </Link>
           )}
+          <button type="button" onClick={() => replyTo(post)} aria-label={post.person ? `Reply to ${who}` : 'Reply to this post'} className="self-start text-[12px] text-accent hover:underline">
+            Reply
+          </button>
           {post.record.details && (
             <details className="text-[11px] text-fg-3">
               <summary className="cursor-pointer">Details</summary>

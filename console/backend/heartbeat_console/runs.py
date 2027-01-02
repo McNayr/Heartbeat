@@ -116,15 +116,15 @@ def absent(path: Path) -> bool:
     return False
 
 
-def _installed(program: str) -> bool:
-    """On PATH, or where per-user installs go (a service's PATH often leaves those out)."""
-    return shutil.which(program) is not None or any(
+def installed(program: str, which: Callable[[str], str | None] | None = None) -> bool:
+    """On PATH, or where per-user installs go (a service's PATH often leaves those out). sources/usage.py asks too."""
+    return (which or shutil.which)(program) is not None or any(
         not absent(Path.home() / folder / program) for folder in (".local/bin", ".cargo/bin"))
 
 
 def herdr_never_set_up() -> bool:
     """Herdr: no hc, herdr or herdr-app program, none of HERDR_ENV set, and no config or runtime folder of theirs."""
-    if any(os.environ.get(key) for key in HERDR_ENV) or any(_installed(name) for name in HERDR_PROGRAMS):
+    if any(os.environ.get(key) for key in HERDR_ENV) or any(installed(name) for name in HERDR_PROGRAMS):
         return False
     configs = {Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"), Path.home() / ".config"}
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
@@ -135,7 +135,7 @@ def herdr_never_set_up() -> bool:
 def hermes_never_set_up(home: Path) -> bool:
     """Hermes (kanban and delegation): no hermes program, HERMES_HOME unset, and the default home is not there or
     holds nothing but ``cache`` (where dispatch.py keeps its job folders, with or without Hermes)."""
-    if os.environ.get("HERMES_HOME") or home != Path.home() / ".hermes" or _installed("hermes"):
+    if os.environ.get("HERMES_HOME") or home != Path.home() / ".hermes" or installed("hermes"):
         return False
     if absent(home):
         return True
@@ -187,6 +187,7 @@ class _Context:
         return self.chief if profile == CHIEF_PROFILE else profile
 
 
+@office.read_once
 def build_runs(company_dir: Path, dispatch_dir: Path, hermes_home: Path, agents: dict[str, Any],
                chat_runs: list[dict[str, Any]] | None = None, *, now: float | None = None,
                pid_of: Callable[[str], int | None] = background_agents.hc_pid,
@@ -298,8 +299,7 @@ def _read_company(ctx: _Context, company_dir: Path) -> set[str]:
         if chief:
             ctx.chief = ctx.names.get(chief, chief)
     try:
-        with open(company_dir / "ledger.jsonl", "rb"):
-            pass
+        co.ledger_bytes(company_dir / "ledger.jsonl")
     except FileNotFoundError:
         pass
     except OSError as exc:
@@ -362,9 +362,9 @@ def _dispatch_jobs(ctx: _Context, root: Path) -> Iterable[tuple[Path, dict[str, 
         meta_file = folder / "meta.json"
         if folder.is_symlink() or not folder.is_dir() or not os.path.lexists(meta_file):
             continue  # not a job, or one that is still being written
-        found = office._read_regular(meta_file, office.META_CAP)
+        text = _record(meta_file, office.META_CAP)
         try:
-            meta = json.loads(found[0]) if found is not None else None
+            meta = json.loads(text) if text is not None else None
         except (ValueError, RecursionError):  # RecursionError: nested too deep
             meta = None
         if not isinstance(meta, dict) or meta.get("name") != folder.name:
@@ -383,13 +383,27 @@ def _stat_mtime(path: Path) -> float | None:
 def _exit_code(folder: Path) -> tuple[int | None, bool]:
     """(the exit code, whether an ``exit`` file is there and was not read)."""
     there = os.path.lexists(folder / "exit")  # before the read: one written in between is not a failure
-    found = office._read_regular(folder / "exit", 64)
-    if found is None:
+    text = _record(folder / "exit", 64)
+    if text is None:
         return None, there
     try:
-        return int(found[0].decode("ascii", "replace").strip()), False
+        return int(text.strip()), False
     except ValueError:
         return None, False
+
+
+def _record(path: Path, cap: int) -> str | None:
+    """A job record through company.read_text, which reads it once per request; None when it is a link, not a regular
+    file of UTF-8 text, larger than `cap` bytes, or cannot be read."""
+    if path.is_symlink():
+        return None
+    try:
+        text = office.company().read_text(path)
+    except UnicodeDecodeError:
+        return ""  # read, and no record: the caller's parse fails on it
+    except OSError:
+        return None
+    return text if len(text.encode("utf-8")) <= cap else None
 
 
 def _job_pane(ctx: _Context, meta: dict[str, Any], ended: bool) -> dict[str, Any] | None:

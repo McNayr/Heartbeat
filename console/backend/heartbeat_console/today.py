@@ -22,12 +22,14 @@ was one (``_Today.company_was_set_up``).
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import importlib.util
 import json
 import logging
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -56,6 +58,8 @@ NEEDS_YOU_RUN_SOURCES = ("dispatch", "company", "chat", "herdr")
 ORCHESTRATOR_ENV = ("HEARTBEAT_CONSOLE_BRIDGE", "ORCHESTRATOR_PROFILE", "ORCHESTRATOR_API_URL",
                     "ORCHESTRATOR_API_KEY_FILE")
 TEXT_MAX = 200
+BRIEF_CAP = 1024 * 1024  # a job's task.md larger than this is not read
+FILE_CAP = 1024 * 1024  # nor a plan file or the cron store; of a longer tick log, only this much of its end
 TICKER_MAX = 30
 GIT_TIMEOUT_S = 2.0
 TICK_LINE_RE = re.compile(r"^-\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\s+(.*\S)")
@@ -92,7 +96,7 @@ class Working(TypedDict):
     project: str | None
     state: str
     since: float | None
-    open: str
+    open: str | None
 
 
 class Finished(TypedDict):
@@ -232,15 +236,85 @@ def _link(path: str, **params: str) -> str:
     return f"{path}?{query}" if query else path
 
 
-def _source_text(path: Path) -> str | None:
-    """The file's text, "" when there is no such file, None when it is there and cannot be read."""
+def hides(name: str) -> bool:
+    """Whether a name, such as a job's, looks like it holds a secret: then it goes into no id and no link. Ask about the
+    name alone: some rules only match at the start of a text. Of a terminal's <server>/<name>, the name is tested alone
+    too. A key file that cannot be read says nothing about a name; without the masking code every name counts."""
+    texts = {name, name.rpartition("/")[2]}
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        return any(tool_calls._mask(text) != text for text in texts)
+    except tool_calls.KeyUnreadable:
+        return any(tool_calls._mask_patterns(text) != text for text in texts)
+    except Exception:  # noqa: BLE001 - a name that cannot be checked must not go out
+        return True
+
+
+def shown_key(name: str) -> str:
+    """`name`, or a hash of one that `hides`: two names can read the same once masked."""
+    return hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()[:16] if hides(name) else name
+
+
+def shown_id(item_id: str) -> str:
+    """The id ``<kind>:<name>`` with ``shown_key`` of its name."""
+    kind, _, name = item_id.partition(":")
+    return f"{kind}:{shown_key(name)}"
+
+
+def _regular_bytes(path: Path, *, tail: bool = False) -> bytes:
+    """A regular file of at most FILE_CAP bytes, through a link if there is one, never waiting on a pipe. With `tail`, a
+    longer file gives the whole lines of its last FILE_CAP bytes. Raises OSError for anything else (EFBIG: too long)."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+    try:
+        info = os.fstat(fd)
+        if stat.S_ISDIR(info.st_mode):
+            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(errno.EINVAL, "Not a regular file", str(path))
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            if tail and info.st_size > FILE_CAP:
+                fh.seek(info.st_size - FILE_CAP - 1)
+                fh.readline(FILE_CAP + 1)  # up to the line break that ends what is left out
+                return fh.read(FILE_CAP)
+            data = fh.read(FILE_CAP + 1)
+        if len(data) > FILE_CAP and not tail:
+            raise OSError(errno.EFBIG, os.strerror(errno.EFBIG), str(path))
+        return data
+    finally:
+        os.close(fd)
+
+
+def _decoded(data: bytes) -> str:
+    """The text with its line ends as read_text gives them, so that a task file's text is still found in a task.md."""
+    return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _too_long(exc: OSError) -> str:
+    return ": it is larger than 1 MiB" if exc.errno == errno.EFBIG else ""
+
+
+def _source_text(path: Path, *, tail: bool = False) -> str | None:
+    """The file's text (`_regular_bytes`), "" when there is no such file, None when it is there and was not read."""
+    try:
+        return _decoded(_regular_bytes(path, tail=tail))
     except FileNotFoundError:
         return ""
     except OSError as exc:
-        log_unread(logger, f"today: {masked(path.name)!r} could not be read", exc)
+        log_unread(logger, f"today: {masked(path.name)!r} could not be read{_too_long(exc)}", exc)
         return None
+
+
+def _brief_text(path: Path) -> str | None:
+    """A job's task.md, as ``_source_text``, but never through a link and never waiting on a pipe: anything there that
+    is not a regular file of at most BRIEF_CAP bytes is not read."""
+    there = office._is_there(path)  # asked first, so that a file just written is not one
+    found = office._read_regular(path, BRIEF_CAP)
+    if found is None or len(found[0]) > BRIEF_CAP:
+        if found is None and not there:
+            return ""
+        logger.warning("today: %r of job %r %s", path.name, masked(path.parent.name),
+                       "could not be read" if found is None else "is larger than 1 MiB")
+        return None
+    return _decoded(found[0])
 
 
 def read_tick_job(hermes_home: Path) -> dict[str, Any] | None:
@@ -248,11 +322,11 @@ def read_tick_job(hermes_home: Path) -> dict[str, Any] | None:
     when the store cannot be read (GET /api/office shows that as unknown)."""
     path = hermes_home / "profiles" / office.CHIEF_PROFILE / "cron" / "jobs.json"
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = _decoded(_regular_bytes(path))
     except FileNotFoundError:
         return {}
     except OSError as exc:
-        log_unread(logger, "today: the cron store could not be opened", exc)
+        log_unread(logger, f"today: the cron store could not be opened{_too_long(exc)}", exc)
         return None
     return _guard("the cron store", None, lambda: next(
         (j for j in json.loads(text)["jobs"] if j.get("name") == TICK_JOB), {}))
@@ -363,7 +437,7 @@ class _Today:
     @cached_property
     def tick_lines(self) -> list[tuple[float | None, str]]:
         """(time, text) of each entry of TICK_LOG.md, in file order."""
-        text = _source_text(self.settings.heartbeat_workspace / PLAN_DIR / "TICK_LOG.md")
+        text = _source_text(self.settings.heartbeat_workspace / PLAN_DIR / "TICK_LOG.md", tail=True)
         if text is None:
             self.failed.add("tick log")
             text = ""
@@ -382,6 +456,10 @@ class _Today:
             self.failed.add("cron store")
         return record or {}
 
+    def signed(self, slug: object, name: str) -> str:
+        """MASTER_CONTROL for the Chief of Staff's own work, as the team feed signs it; else `name`."""
+        return MASTER_CONTROL if slug and slug == self.office_doc.get("chief_of_staff") else name
+
     def job_who(self, job: dict[str, Any]) -> str:
         slug = job.get("employee")
         if slug:
@@ -393,8 +471,8 @@ class _Today:
         names = {slug: person.get("name") for slug, person in self.people.items()}
         return board_jobs.shown_title(Path(str(job.get("dir", ""))), job, title, names)
 
-    def run_open(self, row: runs.Run) -> str:
-        """The Console view where this run can be looked at and acted on."""
+    def run_open(self, row: runs.Run) -> str | None:
+        """The Console view where this run can be looked at and acted on. No link holds a job's name that ``hides``."""
         kind, target, terminal = row["drilldown"]["kind"], row["drilldown"]["target"], row["terminal"]
         if row["source"] == "dispatch":
             name = row["id"].removeprefix("dispatch:")
@@ -402,11 +480,12 @@ class _Today:
             if slug:
                 return _link("/office", staff=str(slug))
             if not terminal:
-                return _link("/office", job=name)
+                return None if hides(name) else _link("/office", job=name)
         if kind == "chat":
             return _link("/activity", session=target, run=row["id"].removeprefix("chat:"))
         if terminal:
-            return _link("/agents", agent=f"herdr:{terminal}")
+            # a job's terminal has the job's name: then the page opens without that terminal picked
+            return "/agents" if hides(terminal) else _link("/agents", agent=f"herdr:{terminal}")
         if row["source"] == "kanban":
             return "/board"
         if kind == "activity" and target.startswith("console-"):
@@ -463,10 +542,10 @@ class _Today:
 
     def escalated_reviews(self) -> list[dict[str, Any]]:
         """The Office's ``needs_you``: jobs a reviewer escalated to him (absent until the review chain is merged)."""
-        return [_need(f"review:{item['job']}", "escalation", f"{item['name']}'s job was escalated to you",
+        return [_need(f"review:{shown_key(item['job'])}", "escalation", f"{item['name']}'s job was escalated to you",
                       _line(item["reason"]) if item.get("reason") else None,
                       "It stays unreviewed until you give a verdict.", str(item["by_name"]),
-                      _link("/office", job=item["job"], report="1"))
+                      _link("/office", job=item["job"], report="1") if masked(item["job"]) == item["job"] else None)
                 for item in self.office_doc.get("needs_you") or []]
 
     def approvals(self) -> list[dict[str, Any]]:
@@ -504,7 +583,7 @@ class _Today:
                 title = "Your own session is waiting for your OK" if who == "You" else f"{who} is waiting for your OK"
                 if_nothing = "It stays stopped at this prompt."
             why = reason or detail
-            found.append(_need(f"approval:{row['id']}", "escalation" if reason else "approval", title,
+            found.append(_need(f"approval:{shown_id(row['id'])}", "escalation" if reason else "approval", title,
                                _line(why) if why else None, if_nothing, who, opens))
         return found
 
@@ -557,17 +636,18 @@ class _Today:
             if not person and chief and row["who"] == chief.get("name"):
                 person = chief
             what = self.job_what(job, short_title(row["what"], str(job["name"]))) if job else row["what"]
-            found.append({"id": row["id"], "who": row["who"], "role": person.get("title"), "what": what,
+            who = MASTER_CONTROL if chief and person is chief else row["who"]
+            found.append({"id": row["id"], "who": who, "role": person.get("title"), "what": what,
                           "project": job.get("project") or None, "state": state, "since": _epoch(row["since"]),
                           "open": self.run_open(row)})
         # her tick is a cron run, not a session in the runs list
         if (chief and chief.get("status") != "paused" and office._tick_state(self.tick_job, self.now) == "working"
-                and not any(w["who"] == chief.get("name") for w in found)):
-            found.append({"id": f"tick:{self.tick_job.get('id') or TICK_JOB}", "who": str(chief["name"]),
+                and not any(w["who"] == MASTER_CONTROL for w in found)):
+            found.append({"id": f"tick:{self.tick_job.get('id') or TICK_JOB}", "who": MASTER_CONTROL,
                           "role": chief.get("title"), "what": office.TICK_WORKING, "project": None, "state": "working",
                           "since": None,  # the claim's time is refreshed every minute: it is not when the run began
                           "open": _link("/office", staff=str(self.office_doc.get("chief_of_staff")))})
-        return found
+        return [{**row, "id": shown_id(row["id"])} for row in found]
 
     # ---------------------------------------------------------------- finished_today
 
@@ -639,16 +719,16 @@ class _Today:
                 # first: a key that was cut short is only known where the text ends
                 what = f"{tool_calls.without_gateway_key(what)} (stopped with an error)"
             found.append((finished, {
-                "id": f"job:{name}", "who": self.job_who(job), "what": _line(what),
+                "id": f"job:{name}", "who": self.signed(job.get("employee"), self.job_who(job)), "what": _line(what),
                 "verdict": str(review["verdict"]) if review else "none",
-                "reviewed_by": None if by in (None, "unknown") else str(self.people.get(by, {}).get("name") or by),
-                "merged": merged, "open": _link("/office", job=name, report="1")}))
+                "reviewed_by": None if by in (None, "unknown") else self.signed(by, str(self.people.get(by, {}).get("name") or by)),
+                "merged": merged, "open": _link("/office", job=name, report="1") if masked(name) == name else None}))
         for commit, at, subject in merges:
             if commit not in claimed:
                 found.append((at, {"id": f"merge:{commit}", "who": None, "what": _line(subject), "verdict": "none",
                                    "reviewed_by": None, "merged": commit, "open": None}))
         found.sort(key=lambda pair: pair[0], reverse=True)
-        return [item for _at, item in found]
+        return [{**item, "id": shown_id(item["id"])} for _at, item in found]
 
     # ---------------------------------------------------------------- next_up
 
@@ -717,7 +797,7 @@ class _Today:
         folder = self.settings.heartbeat_workspace / PLAN_DIR
         briefs: dict[str, str] = {}
         for name, job in self.jobs.items():
-            brief = _source_text(Path(job.get("dir", "")) / "task.md")
+            brief = _brief_text(Path(job.get("dir", "")) / "task.md")
             if brief is None:  # the text may be all that links this job to a task
                 self.brief_unread = True
             briefs[name] = brief or ""
@@ -842,7 +922,7 @@ class _Today:
 
 
 def _need(item_id: str, kind: str, title: str, why: str | None, if_nothing: str | None, who: str,
-          opens: str) -> dict[str, Any]:
+          opens: str | None) -> dict[str, Any]:
     return {"id": item_id, "kind": kind, "title": title, "why": why, "if_nothing": if_nothing, "from": who,
             "open": opens}
 
@@ -907,6 +987,7 @@ def _vault_brain(workspace: Path) -> ModuleType | None:
     return _vault_modules[script]
 
 
+@office.read_once
 def build_today(settings: Settings, herdr: dict[str, Any], *, chat_runs: list[dict[str, Any]] | None,
                 rate_limits: dict[str, Any] | None, gateway: bool | None, repo: Path, now: float | None = None,
                 pid_of: Callable[[str], int | None] = background_agents.hc_pid,

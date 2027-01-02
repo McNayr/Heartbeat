@@ -8,6 +8,16 @@ import { useSyncExternalStore } from 'react'
 export interface AskAbout {
   title: string
   link?: string
+  /** Someone else's text that goes with the message, marked as a quote. It is never put in the box. */
+  quote?: AskQuote
+}
+
+export interface AskQuote {
+  /** Tells one record from another, so that words written about one are not sent with another's text. */
+  id: string
+  from: string
+  /** Already masked by the server. `openAsk` makes each one a single line of limited length. */
+  lines: string[]
 }
 
 /** A ready-written message needs the item it is about, so a `draft` cannot be given without `about`. */
@@ -33,7 +43,7 @@ export interface AskSent {
 }
 
 /** What words are about: an item, or only the page (its name) when no item was on screen. */
-export type Subject = (AskAbout & { page?: never }) | { page: string; title?: never; link?: never }
+export type Subject = (AskAbout & { page?: never }) | { page: string; title?: never; link?: never; quote?: never }
 
 /** `fromScreen`: taken from the page when he began the text, not named by `openAsk`. */
 export type PinnedAbout = Subject & { at: string | null; fromScreen?: boolean }
@@ -110,9 +120,32 @@ function fill(text: string): Partial<AskState> {
 const TITLE_MAX = 120
 /** A title as it is written into a message: one short line that cannot close the quotes around it. */
 export const quoted = (title: string): string => {
-  const line = title.replace(/\s+/g, ' ').replace(/["“”]/g, "'").trim()
+  const line = title.replace(/\s+/g, ' ').replace(/["“”]/g, "'").replace(/@/g, '\uFF20').trim()
   return `“${line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1)}…` : line}”`
 }
+
+const QUOTE_LINE_MAX = 300
+const QUOTE_LINES_MAX = 3
+export const NAME_MAX = 80
+
+/** In `from` of a quote whose record names nobody. */
+export const NO_NAME = 'n/a'
+
+/**
+ * Someone else's text as one short line: it cannot start a line of its own or reorder the text around it. Every "@"
+ * becomes the fullwidth one, because the gateway fetches or attaches what `@url:`, `@file:` or `@diff` name wherever
+ * it stands in a message.
+ */
+export const quoteLine = (text: string, max = QUOTE_LINE_MAX): string => {
+  const line = [...text.replace(/[\s\p{Cc}]+/gu, ' ').replace(/\p{Cf}/gu, '').replace(/@/g, '\uFF20').trim()]
+  return line.length > max ? `${line.slice(0, max - 1).join('')}…` : line.join('')
+}
+
+const cleanQuote = ({ id, from, lines }: AskQuote): AskQuote => ({
+  id,
+  from: quoteLine(from, NAME_MAX),
+  lines: lines.map((line) => quoteLine(line)).filter(Boolean).slice(0, QUOTE_LINES_MAX),
+})
 
 export const pageSubject = (page: string): string => (page === 'this page' ? page : `the ${page} page`)
 
@@ -122,7 +155,10 @@ export function safeLink(link: string | undefined): string | undefined {
   return path && path.startsWith('/') && !path.startsWith('//') && !/\s/.test(path) ? `#${path}` : undefined
 }
 
-export const sameItem = (a: Subject | null, b: Subject | null): boolean => a?.title === b?.title && a?.page === b?.page && sameLink(a?.link, b?.link)
+export const sameItem = (a: Subject | null, b: Subject | null): boolean =>
+  a?.title === b?.title && a?.page === b?.page && sameLink(a?.link, b?.link) && quoteId(a) === quoteId(b)
+
+const quoteId = (on: Subject | null): string | undefined => (on?.page === undefined ? on?.quote?.id : undefined)
 
 /** One item can be open on two pages (Map, Projects): links with a query are compared by it, others whole. */
 function sameLink(a: string | undefined, b: string | undefined): boolean {
@@ -139,7 +175,7 @@ export function openAsk({ about, draft }: AskRequest = {}): void {
   const show = { open: true, focusTick: state.focusTick + 1 }
   // A bare open keeps the draft and the item it was written for.
   if (!about) return set(show)
-  const next: PinnedAbout = { ...about, at: null }
+  const next: PinnedAbout = { ...about, ...(about.quote ? { quote: cleanQuote(about.quote) } : {}), at: null }
   // His words were written for something else: they stay as they are, and the new message is only offered.
   if (ownWords() && !sameItem(state.about, next)) return set({ ...show, offer: { text: draft ?? '', about: next } })
   // Untouched ready-written text belonged to the old item: it must not be sent about the new one.

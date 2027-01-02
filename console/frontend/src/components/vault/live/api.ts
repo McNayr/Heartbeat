@@ -1,4 +1,5 @@
-/** GET /api/obsidian/* (backend vault_views.py): the vault's live views. Read-only. */
+/** GET /api/obsidian/* (backend vault_views.py): the vault's live views, read-only; and /api/vault/task* (backend
+ * vault_write.py): a task's status and undo, the one write. */
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, apiBase, fetchRead } from '../../../api/client'
 
@@ -67,6 +68,58 @@ async function get<T>(path: string): Promise<T> {
 
 const query = (params: Record<string, string | null | undefined>) =>
   new URLSearchParams(Object.entries(params).filter((p): p is [string, string] => p[1] != null)).toString()
+
+export interface TaskInfo {
+  status: string | null
+  default_status: string | null
+  version: string | null
+  writable: boolean
+  reason: string | null
+  message: string | null
+  choices: { value: string; label: string; done: boolean }[]
+}
+
+export interface TaskSaved {
+  status: string
+  version: string
+  undo_id?: string | null
+}
+
+export const taskKey = (path: string) => ['vault', 'task', path]
+export const useTask = (path: string) => useQuery({ queryKey: taskKey(path), queryFn: () => get<TaskInfo>(`/api/vault/task?${query({ path })}`) })
+
+const UNCONFIRMED = 'The change could not be confirmed. Open the note and check it.'
+
+/** A refusal the server gave a reason for. */
+export class TaskRefused extends Error {
+  reason: string | undefined
+  constructor(message: string, reason?: string) {
+    super(message)
+    this.reason = reason
+  }
+}
+
+/** Throws an Error whose message may be shown. Never retried: a second POST could undo what the person did next. */
+async function post(path: string, payload: object): Promise<TaskSaved> {
+  let res: Response
+  let body: (Partial<TaskSaved> & { reason?: string; message?: string }) | null
+  try {
+    res = await fetch(apiBase() + path, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    body = await res.json()
+  } catch {
+    throw new Error(UNCONFIRMED)
+  }
+  if (res.status === 403) throw new Error('Only the Console page can change a task.')
+  if (!res.ok || typeof body?.status !== 'string') throw new TaskRefused(body?.message ?? UNCONFIRMED, body?.reason)
+  return body as TaskSaved
+}
+
+export const saveTaskStatus = (path: string, status: string, version: string) => post('/api/vault/task/status', { path, status, version })
+export const undoTaskStatus = (undo_id: string) => post('/api/vault/task/undo', { undo_id })
 
 export const useViews = () => useQuery({ queryKey: ['vault', 'views'], queryFn: () => get<VaultViews>('/api/obsidian/views') })
 

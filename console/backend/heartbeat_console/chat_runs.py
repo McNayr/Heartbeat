@@ -32,7 +32,7 @@ from typing import Any, Callable, TypeGuard
 
 from .chat_store import RunStore
 from .orchestrator import BridgeUnavailable, RunRefused, _approval, _one_line
-from .sources.hermes import log_error
+from .sources.hermes import log_error, masked
 
 logger = logging.getLogger(__name__)
 
@@ -558,7 +558,7 @@ class RunHub:
                 try:
                     restored.append(_restore(header, records))
                 except (KeyError, TypeError, ValueError) as exc:
-                    log_error(logger, f"chat run {header.get('run_id')}: its saved state is unreadable", exc)
+                    log_error(logger, f"chat run {masked(str(header.get('run_id')))!r}: its saved state is unreadable", exc)
             # what cannot be loaded would never expire: delete it by age, with a crash's temporary files
             self.store.purge({run.state.run_id for run in restored}, older_than=self.clock() - self.keep_s)
             for run in sorted(restored, key=lambda run: run.state.started_at):
@@ -568,7 +568,7 @@ class RunHub:
         can_follow = callable(getattr(self.bridge, "run_events", None))
         for run_id in active:
             if can_follow:
-                logger.info("chat run %s: following it again after a restart", run_id)
+                logger.info("chat run %r: following it again after a restart", masked(run_id))
                 self.start_thread(lambda run_id=run_id: self._consume(run_id))
             else:
                 self._end(run_id, "lost", NO_BRIDGE_ERROR)
@@ -692,7 +692,7 @@ class RunHub:
             if not self._follow(run_id):
                 self._poll(run_id)
         except Exception as exc:  # noqa: BLE001
-            log_error(logger, f"chat run {run_id}: the consumer failed", exc)
+            log_error(logger, f"chat run {masked(run_id)!r}: the consumer failed", exc)
             self._end(run_id, "lost", "the Console stopped following this run after an internal error")
 
     def _follow(self, run_id: str) -> bool:
@@ -708,11 +708,11 @@ class RunHub:
                     if self._apply(run_id, raw):
                         return True
             except RunRefused as exc:
-                logger.info("chat run %s: the gateway refused its stream: %s", run_id, exc)
+                logger.info("chat run %r: the gateway refused its stream: %s", masked(run_id), exc.status)
                 if exc.status == 404:
                     return False
             except BridgeUnavailable as exc:
-                logger.info("chat run %s: its stream broke: %s", run_id, exc)
+                logger.info("chat run %r: its stream broke: %s", masked(run_id), type(exc).__name__)
             finally:
                 if callable(close := getattr(stream, "close", None)):
                     close()

@@ -29,7 +29,12 @@ from . import usage_value
 from . import checks
 from . import briefing
 from . import feed
+from . import replay
+from . import handoffs
 from . import vault_views
+from . import wake_budget
+from . import vault_write
+from . import goals
 from .cache import TTLCache
 from .chat_runs import ChatBusy, RunFinished, RunHub, RunsUnsupported
 from .chat_store import RunStore
@@ -256,6 +261,7 @@ def create_app(
         return {**shown, "herdr": {**shown["herdr"], "agents": rows}}
 
     @app.get("/api/office")
+    @office.read_once
     def office_view() -> dict[str, Any]:
         """The company's office: the roster joined with staff jobs, live agents, the Console's chat runs and where
         each Herdr pane belongs (the cached lanes join), in office.py."""
@@ -642,6 +648,7 @@ def create_app(
     # /api/voice/*: talk with the Chief of Staff (listen with Whisper here, answer with a free voice); see voice.py.
     app.include_router(voice.router)
     app.include_router(vault.router)  # GET /api/vault/*: read-only; see vault.py
+    app.include_router(vault_write.router)  # /api/vault/task*: a task's status and undo, off by default; see vault_write.py
     app.include_router(themes.router)  # /api/themes: saved, imported and generated theme files; see themes.py
     app.include_router(vault_views.router)  # GET /api/obsidian/*: the vault's live views; see vault_views.py
     app.include_router(today_overview.router(settings, cache, today_repo))  # GET /api/today/overview
@@ -649,6 +656,10 @@ def create_app(
     app.include_router(checks.router(settings))  # GET /api/health/checks: the standing checks' results
     app.include_router(briefing.router(settings, today_repo, today_view))  # GET /api/briefing
     app.include_router(feed.router(settings, cache, today_repo))  # GET /api/feed: the team feed; see feed.py
+    app.include_router(wake_budget.router(settings, cache, today_repo))  # GET /api/wake-budget: the alert trial, read-only
+    app.include_router(goals.router(settings))  # GET /api/goals: the private goals file, read-only; see goals.py
+    app.include_router(replay.router(settings, cache, lambda: sources.herdr.agents(limit=200, screens=False), chat_runs.list))  # GET /api/replay
+    app.include_router(handoffs.router(settings, cache, today_repo))  # GET /api/handoffs: who handed work to whom
 
     # ------------------------------------------------------------------ root / static (mounted last)
     dist = Path(settings.frontend_dist)
@@ -663,7 +674,7 @@ def create_app(
             if full_path.startswith("api/"):
                 return _error(404, "not found")
             candidate = (dist / full_path).resolve() if full_path else index
-            if full_path and candidate.is_file() and str(candidate).startswith(str(dist.resolve())):
+            if full_path and candidate.is_file() and candidate.is_relative_to(dist.resolve()):
                 return FileResponse(str(candidate))
             return FileResponse(str(index))
 

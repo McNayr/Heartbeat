@@ -20,7 +20,7 @@ import { Activity, Maximize2 } from 'lucide-react'
 import type { BoardTask, Portfolio, Project } from '../../api/types'
 import { buildGraph, HUB_ID, HUB_SIZE, nodeSize } from '../../lib/layout'
 import { matchesSearch } from '../../lib/search'
-import { projectUnread, registryUnread, statusUnknownTone, type ProjectUnread } from '../../lib/projectUnread'
+import { autonomyUnread, projectUnread, registryUnread, statusUnknownTone, type ProjectUnread } from '../../lib/projectUnread'
 import { autonomyLabel, projectTone } from '../../lib/status'
 import { cn } from '../../lib/cn'
 import { relativeTime } from '../../lib/time'
@@ -136,6 +136,7 @@ function NodeTooltip({ project: p, attention, unknown, unread }: { project: Proj
           <span className="font-mono">
             {p.git.branch}
             {p.git.dirty === null ? ' · clean or dirty unknown: git status could not be read' : p.git.dirty ? ' ●' : ''}
+            {unread.unconfirmed ? ' · unconfirmed' : ''}
           </span>
         )}
         {attention > 0 ? (
@@ -257,8 +258,8 @@ function useFitOnResize(container: RefObject<HTMLDivElement | null>, nodeCount: 
   }, [rf, container, nodeCount])
 }
 
-/** `counts` is null when PROJECTS.md, which holds every status, was not read. */
-function Legend({ counts }: { counts: Record<Project['status'], number> | null }) {
+/** `counts` is null when PROJECTS.md, which holds every status and priority, was not read. */
+function Legend({ counts, ringUnknown }: { counts: Record<Project['status'], number> | null; ringUnknown: boolean }) {
   return (
     <div data-testid="map-legend" className="glass pointer-events-none absolute bottom-3 left-3 z-10 rounded-card px-3 py-2 text-[11px] text-fg-3">
       <div className="flex items-center gap-3">
@@ -271,8 +272,8 @@ function Legend({ counts }: { counts: Record<Project['status'], number> | null }
         ))}
       </div>
       <div className="mt-1 flex items-center gap-3 text-fg-4">
-        <span>size = priority</span>
-        <span>ring = autonomy</span>
+        <span>{counts ? 'size = priority' : 'size unknown'}</span>
+        <span>{ringUnknown ? 'ring unknown' : 'ring = autonomy'}</span>
         <span className="flex items-center gap-1">
           <span className="size-2 rounded-full bg-attention" aria-hidden /> blocked
         </span>
@@ -390,7 +391,7 @@ function ProjectMapInner({ portfolio, tasks = [], cardsUnknown = false, selected
       <div className="absolute top-3 right-3 z-10 flex items-center gap-2">
         <FitButton />
       </div>
-      <Legend counts={registryUnread(portfolio.errors) ? null : counts} />
+      <Legend counts={registryUnread(portfolio.errors) ? null : counts} ringUnknown={!!autonomyUnread(portfolio.errors)} />
     </div>
   )
 }
