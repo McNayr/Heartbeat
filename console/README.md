@@ -50,8 +50,8 @@ are not typing to jump to it.
 | --- | --- | --- | --- |
 | Today | `/` | 0 | the home page: what needs you, who is working, what got done, what is next |
 | Projects | `/projects` | 2 | your projects, in three tabs: List; Map (`/projects?pane=map`, key 1); Lanes (`/projects?pane=lanes`, key 7) |
-| Team | `/team` | 3 | who is doing what, in four tabs: Office floor (`/team?pane=office`, key 9); Sessions; Tool calls; History |
-| Work | `/work` | 4 | what is being built and what got done, in three tabs: Board; Finished today; Next up |
+| Team | `/team` | 3 | who is doing what, in six tabs: Now; Office floor (`/team?pane=office`, key 9); Sessions; Tool calls; History; Alerts |
+| Work | `/work` | 4 | what is being built and what got done, in four tabs: Now; Board (`/work?pane=board`); Finished today; Next up |
 | Master Control | `/chat` | 5 | chat with the orchestrator, by typing or by voice |
 | Usage | `/usage` | 6 | how much of your AI plan's limits you have used |
 | Vault | `/vault` | v | read and search your Obsidian notes (read-only) |

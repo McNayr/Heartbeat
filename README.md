@@ -12,6 +12,69 @@ what they want.
 
 It runs on Windows, Mac and Linux.
 
+## Quick start
+
+You need a ChatGPT plan or a paid Claude plan, and about half an hour. In
+steps 1 and 2, each gray box is one command: copy it, paste it into the
+terminal, and press Enter. To paste: right-click in the Ubuntu window on
+Windows, `Cmd + V` on a Mac, `Ctrl + Shift + V` on Linux. The same keys paste
+into the agent in step 3.
+
+**1. Open a terminal.**
+
+- **Mac:** press `Cmd + Space`, type **Terminal**, press Enter.
+- **Linux:** open **Terminal** from your apps. On Ubuntu or Debian, run this
+  once (it asks for your password, and nothing shows as you type it):
+
+  ```bash
+  sudo apt update && sudo apt install -y git curl
+  ```
+
+- **Windows:** Heartbeat runs inside Ubuntu, a Linux that Windows installs for
+  you. If you do not have Ubuntu yet, follow
+  [Windows, step by step](#windows-step-by-step) up to the end of step W3, then
+  come back here. Open **Ubuntu** from Start, use that window for everything
+  below, and run this once (it asks for your Ubuntu password, and nothing shows
+  as you type it):
+
+  ```bash
+  sudo apt update && sudo apt install -y git curl
+  ```
+
+**2. Install one AI agent.** With a ChatGPT plan, install Codex:
+
+```bash
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+```
+
+With a Claude plan, install Claude Code:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
+Close the terminal and open a new one. Type `codex` or `claude`, press Enter,
+and sign in.
+
+**3. Paste this into the agent:**
+
+```text
+Set up Heartbeat from https://github.com/McNayr/Heartbeat by following its SETUP.md. Only the Console; skip the other extras for now. Keep any Hermes, Herdr or Obsidian I already have.
+```
+
+It explains each step and asks before it installs anything. Say no to anything
+it did not explain.
+
+**4. Start.** Open a new terminal and type `hb`. Tell the agent what you want to
+make. Say "close out" when you are done, and it remembers where you stopped.
+`hb console` opens the Console in your browser.
+
+Stuck? The same steps with more help are in [Get started](#get-started), and
+fixes are in [Troubleshooting](#troubleshooting). Already have Heartbeat? Type
+`hb update`.
+
+## Contents
+
 - [What you can do with it](#what-you-can-do-with-it)
 - [How it works](#how-it-works)
 - [What's in the box](#whats-in-the-box)
@@ -99,6 +162,8 @@ checks your setup, and `hb update` gets the latest Heartbeat.
 A web app that runs on your own computer, at http://127.0.0.1:8787 (on
 Windows, open that address in Edge or Chrome). It opens on **Today**, the
 home page: what needs you, who is working, what got done, and what is next.
+**Start a project** on that page helps you describe a new project in plain
+words; sending it needs the orchestrator (below).
 
 The menu on the left lists these pages, in this order. Press a page's key
 when you are not typing to jump to it:
@@ -108,13 +173,17 @@ when you are not typing to jump to it:
   is your project list. **Map** (key 1) shows your projects; click one to see
   where it stands. **Lanes** (key 7) shows your work lanes by project
   priority, with the ones that need you listed first.
-- **Team** (`/team`, key 3): who is doing what, in four tabs. **Office floor**
-  (key 9) shows your agents as a company, once you name your company. **Sessions**
+- **Team** (`/team`, key 3): who is doing what, in six tabs. It opens on
+  **Now**: who needs your OK, who is running, and who has finished. **Office
+  floor** (key 9) shows your agents as a company, once you name your company. **Sessions**
   shows every agent session running on your computer, live. For agents
   running in Herdr you can answer their permission questions there. **Tool
-  calls** and **History** are the other two tabs.
-- **Work** (`/work`, key 4): what is being built and what got done, in three
-  tabs. **Board** is your kanban board, the cards agents are working on.
+  calls** shows each step they take. **History** lets you look back at any
+  moment of a day and see who handed work to whom. **Alerts** is a trial: it
+  counts what would have been worth an alert, and changes nothing.
+- **Work** (`/work`, key 4): what is being built and what got done, in four
+  tabs. It opens on **Now**: what is blocked, being built, or waiting to be
+  checked. **Board** is your kanban board, the cards agents are working on.
   **Finished today** and **Next up** are the other two tabs.
 - **Master Control** (`/chat`, key 5): talk to the orchestrator, by typing or
   by voice.
