@@ -5,6 +5,7 @@ import { cn } from '../../lib/cn'
 import { absoluteTime, relativeTime } from '../../lib/time'
 import { POLL_INTERVAL_MS } from '../../state/live'
 import { hasAgent, laneStateText, laneTone, resumeLabel, useLaneActions } from '../lanes/lanes'
+import { Freshness } from '../page/Freshness'
 import { Chip } from '../ui/Chip'
 import { checkAgent, laneQueryKey } from './autoCheck'
 
@@ -50,6 +51,9 @@ export function SubjectCard({ subject }: { subject: ChatSubject }) {
     )
   }
 
+  const paused = query.fetchStatus === 'paused'
+  // A failed or paused reading is not what is there now: it does not say that nothing runs or is saved.
+  const notCurrent = query.isError || paused
   const agent = checkAgent(lane)
   const action = lane.resume.action
   const cp = lane.checkpoint
@@ -59,7 +63,7 @@ export function SubjectCard({ subject }: { subject: ChatSubject }) {
   const outcome = outcomes[key]
 
   return (
-    <section aria-label={`${subject.name} in Herdr`} data-testid="chat-subject" data-lane={key} data-state={lane.state} className="mx-auto max-w-[860px] rounded-card border border-line bg-white/[0.02] px-3.5 py-2.5 anim-fade-up">
+    <section aria-label={`${subject.name} in Herdr`} data-testid="chat-subject" data-lane={key} data-state={lane.state} className="mx-auto max-w-[860px] rounded-card border border-line bg-tint/[0.02] px-3.5 py-2.5 anim-fade-up">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -77,7 +81,7 @@ export function SubjectCard({ subject }: { subject: ChatSubject }) {
               </>
             ) : (
               <span data-testid="chat-subject-no-hermes" className="text-[12px] text-fg-3">
-                No Hermes running
+                {notCurrent ? 'Hermes unknown' : 'No Hermes running'}
               </span>
             )}
           </div>
@@ -98,7 +102,7 @@ export function SubjectCard({ subject }: { subject: ChatSubject }) {
               title={[cp?.next_step, cp ? `Checkpoint saved ${absoluteTime(cp.created_at)}` : null].filter(Boolean).join('\n') || undefined}
               className="mt-1 clamp-2 text-[12px] leading-relaxed text-fg-2"
             >
-              {cp ? (cp.next_step ? `Next step: ${cp.next_step}` : 'Its checkpoint names no next step.') : 'No checkpoint saved for this lane.'}
+              {cp ? (cp.next_step ? `Next step: ${cp.next_step}` : 'Its checkpoint names no next step.') : notCurrent ? 'Checkpoint unknown.' : 'No checkpoint saved for this lane.'}
             </p>
           )}
         </div>
@@ -131,6 +135,7 @@ export function SubjectCard({ subject }: { subject: ChatSubject }) {
           </span>
         </div>
       </div>
+      {notCurrent && <Freshness at={query.data?.generated_at ?? null} failed={query.isError} paused={paused} what="this lane" nameWhenOld quiet />}
       {outcome && (
         <p
           data-testid="chat-subject-result"

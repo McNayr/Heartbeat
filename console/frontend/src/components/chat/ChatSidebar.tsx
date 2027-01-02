@@ -1,6 +1,8 @@
 import { MessageSquarePlus } from 'lucide-react'
 import { cn } from '../../lib/cn'
+import { MASTER_CONTROL } from '../../lib/names'
 import { relativeTime } from '../../lib/time'
+import { Freshness } from '../page/Freshness'
 import type { RunSignal } from './chatState'
 
 export interface SidebarChat {
@@ -11,19 +13,21 @@ export interface SidebarChat {
   signal: RunSignal | null
 }
 
-export type SidebarState = { kind: 'loading' } | { kind: 'ready' } | { kind: 'unavailable' } | { kind: 'error'; message: string }
+/** `ready` with `failed` or `paused`: the chats shown are from an earlier read. */
+export type SidebarState = { kind: 'loading' } | { kind: 'ready'; failed?: boolean; paused?: boolean } | { kind: 'unavailable' } | { kind: 'error'; message: string }
 
 const when = (startedAt: number | null) => (startedAt != null ? relativeTime(new Date(startedAt * 1000).toISOString()) : 'just now')
 
 /** New chat, then the chats: working ones first, then the newest. The open one is highlighted. */
 export function ChatSidebar({ chats, openId, state, onOpen, onNew }: { chats: SidebarChat[]; openId: string | null; state: SidebarState; onOpen: (id: string) => void; onNew: () => void }) {
+  const notCurrent = state.kind === 'ready' && !!(state.failed || state.paused)
   return (
     <aside aria-label="Chats" data-testid="chat-sidebar" className="flex w-[240px] shrink-0 flex-col border-r border-line bg-panel/40">
       <div className="p-2">
         <button
           type="button"
           onClick={onNew}
-          className="flex w-full items-center gap-2 rounded-md border border-line-strong bg-white/[0.03] px-2.5 py-1.5 text-[12.5px] font-medium text-fg-2 transition-colors duration-150 hover:border-accent/50 hover:text-fg"
+          className="flex w-full items-center gap-2 rounded-md border border-line-strong bg-tint/[0.03] px-2.5 py-1.5 text-[12.5px] font-medium text-fg-2 transition-colors duration-150 hover:border-accent/50 hover:text-fg"
         >
           <MessageSquarePlus className="size-3.5" aria-hidden />
           New chat
@@ -43,7 +47,7 @@ export function ChatSidebar({ chats, openId, state, onOpen, onNew }: { chats: Si
                 title={c.title}
                 className={cn(
                   'flex w-full flex-col gap-0.5 rounded-md border px-2.5 py-1.5 text-left transition-colors duration-150',
-                  open ? 'border-accent/40 bg-accent-soft' : 'border-transparent hover:bg-white/[0.04]',
+                  open ? 'border-accent/40 bg-accent-soft' : 'border-transparent hover:bg-tint/[0.04]',
                 )}
               >
                 <span className="flex w-full min-w-0 items-center gap-1.5">
@@ -70,13 +74,18 @@ export function ChatSidebar({ chats, openId, state, onOpen, onNew }: { chats: Si
       {state.kind !== 'ready' && (
         <p role="status" data-testid="chat-sidebar-state" className="px-4 pb-3 text-[11.5px] leading-relaxed text-fg-4">
           {state.kind === 'loading' && 'Reading your chats…'}
-          {state.kind === 'unavailable' && 'Past chats need the orchestrator’s run support, which this Console server does not have. This chat still works.'}
+          {state.kind === 'unavailable' && `Past chats need ${MASTER_CONTROL}’s run support, which this Console server does not have. This chat still works.`}
           {state.kind === 'error' && `Could not read your chats: ${state.message}`}
         </p>
       )}
+      {state.kind === 'ready' && notCurrent && (
+        <div className="px-4 pb-3">
+          <Freshness at={null} failed={state.failed} paused={state.paused} what="your chats" nameWhenOld quiet />
+        </div>
+      )}
       {state.kind === 'ready' && chats.length === 0 && (
         <p role="status" data-testid="chat-sidebar-state" className="px-4 pb-3 text-[11.5px] leading-relaxed text-fg-4">
-          No chats yet. Send a message and it shows up here.
+          {notCurrent ? 'Chats unknown.' : 'No chats yet. Send a message and it shows up here.'}
         </p>
       )}
     </aside>

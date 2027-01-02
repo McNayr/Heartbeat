@@ -41,7 +41,7 @@ export function LaneRow({
   const busy = pending || startingUp
 
   return (
-    <li data-testid="lane-row" data-lane={lane.lane} data-state={lane.state} className="rounded-md border border-transparent px-3 py-2 transition-colors duration-150 hover:border-line hover:bg-white/[0.025]">
+    <li data-testid="lane-row" data-lane={lane.lane} data-state={lane.state} className="rounded-md border border-transparent px-3 py-2 transition-colors duration-150 hover:border-line hover:bg-tint/[0.025]">
       <div className="flex items-start gap-3">
         <span data-testid="lane-state" title={laneStateText(lane.state)} className={cn('mt-[5px] size-2 shrink-0 rounded-full', lane.state === 'working' && 'anim-pulse')} style={{ background: tone.color }}>
           <span className="sr-only">{laneStateText(lane.state)}</span>
@@ -65,7 +65,7 @@ export function LaneRow({
             <span
               data-testid="lane-space"
               title={spaceTitle(lane)}
-              className={cn('rounded-[4px] border px-1.5 text-[11px] leading-[18px] whitespace-nowrap', lane.space ? 'border-line-strong bg-white/5 text-fg-2' : 'border-dashed border-line text-fg-4')}
+              className={cn('rounded-[4px] border px-1.5 text-[11px] leading-[18px] whitespace-nowrap', lane.space ? 'border-line-strong bg-tint/5 text-fg-2' : 'border-dashed border-line text-fg-4')}
             >
               {lane.space ? (lane.space.tab ? `${lane.space.name} / ${lane.space.tab.name}` : lane.space.name) : 'no space'}
             </span>
@@ -142,7 +142,7 @@ export function LaneRow({
                 disabled={busy}
                 onClick={() => onResume({ new: true })}
                 title={`Start another Hermes session in ${lane.space?.name ?? lane.name}, next to the running agent`}
-                className="rounded-md border border-transparent px-1.5 py-0.5 text-[11px] transition-colors duration-150 enabled:hover:border-line-strong enabled:hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-md border border-transparent px-1.5 py-0.5 text-[11px] transition-colors duration-150 enabled:hover:border-line-strong enabled:hover:bg-tint/5 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 New session
               </button>

@@ -1,19 +1,23 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { HashRouter, Navigate, Route, Routes } from 'react-router'
+import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router'
+import { QueueDrain } from './components/chat/QueueDrain'
+import { Redirect } from './components/page/Redirect'
 import { Shell } from './components/shell/Shell'
+import { VerdictProvider } from './components/work/VerdictList'
 import { ChatProvider } from './state/chat'
 import { LiveProvider } from './state/live'
 import { UiProvider } from './state/ui'
+import { ReactiveBackground } from './themes/fx/ReactiveBackground'
 import { ActivityView } from './views/ActivityView'
-import { AgentsView } from './views/AgentsView'
-import { BoardView } from './views/BoardView'
 import { ChatView } from './views/ChatView'
-import { LanesView } from './views/LanesView'
-import { MapView } from './views/MapView'
-import { OfficeView } from './views/OfficeView'
-import { ProjectsView } from './views/ProjectsView'
+import { HelpView } from './views/HelpView'
+import { ProjectsPage } from './views/ProjectsPage'
+import { TeamPage } from './views/TeamPage'
+import { TodayView } from './views/TodayView'
 import { UsageView } from './views/UsageView'
+import { VaultView } from './views/VaultView'
+import { WorkPage } from './views/WorkPage'
 
 export function createQueryClient() {
   return new QueryClient({
@@ -34,7 +38,10 @@ export function Providers({ children, client }: { children: ReactNode; client?: 
     <QueryClientProvider client={qc}>
       <LiveProvider>
         <ChatProvider>
-          <UiProvider>{children}</UiProvider>
+          <QueueDrain />
+          <UiProvider>
+            <VerdictProvider>{children}</VerdictProvider>
+          </UiProvider>
         </ChatProvider>
       </LiveProvider>
     </QueryClientProvider>
@@ -42,20 +49,30 @@ export function Providers({ children, client }: { children: ReactNode; client?: 
 }
 
 export function AppRoutes() {
+  const { pathname, search } = useLocation()
+  // The router ignores case and a trailing slash, but the pages compare the exact path: correct the address here, once.
+  const clean = pathname.replace(/\/+$/, '').toLowerCase() || '/'
+  if (clean !== pathname) return <Navigate to={{ pathname: clean, search }} replace />
   return (
     <Shell>
       <Routes>
-        <Route path="/" element={<Navigate to="/map" replace />} />
-        <Route path="/map" element={<MapView />} />
-        <Route path="/projects" element={<ProjectsView />} />
-        <Route path="/agents" element={<AgentsView />} />
-        <Route path="/office" element={<OfficeView />} />
-        <Route path="/board" element={<BoardView />} />
+        <Route path="/" element={<TodayView />} />
+        <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/team" element={<TeamPage />} />
+        <Route path="/work" element={<WorkPage />} />
         <Route path="/chat" element={<ChatView />} />
+        <Route path="/chat/steps" element={<ActivityView />} />
         <Route path="/usage" element={<UsageView />} />
-        <Route path="/lanes" element={<LanesView />} />
-        <Route path="/activity" element={<ActivityView />} />
-        <Route path="*" element={<Navigate to="/map" replace />} />
+        <Route path="/vault" element={<VaultView />} />
+        <Route path="/help" element={<HelpView />} />
+        {/* Addresses from before Projects, Work and Team (bookmarks, and links the backend still sends). */}
+        <Route path="/map" element={<Redirect />} />
+        <Route path="/lanes" element={<Redirect />} />
+        <Route path="/agents" element={<Redirect />} />
+        <Route path="/office" element={<Redirect />} />
+        <Route path="/board" element={<Redirect />} />
+        <Route path="/activity" element={<Redirect />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Shell>
   )
@@ -64,6 +81,7 @@ export function AppRoutes() {
 export default function App() {
   return (
     <Providers>
+      <ReactiveBackground />
       <HashRouter>
         <AppRoutes />
       </HashRouter>

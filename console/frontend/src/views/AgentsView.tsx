@@ -1,16 +1,22 @@
-import { useMemo, useState } from 'react'
-import { Bot, Cpu, Orbit, Radio, Terminal, type LucideIcon } from 'lucide-react'
+import { useEffect, useMemo } from 'react'
+import { Bot, Cpu, ListTree, Orbit, Radio, Terminal, type LucideIcon } from 'lucide-react'
+import { useSearchParams } from 'react-router'
 import { useAgents } from '../api/queries'
 import type { AgentSource, AgentsResponse, AntigravitySession, ClaudeCodeSession, CodexSession, HerdrAgent, HermesSession } from '../api/types'
 import { AgentDetailPanel } from '../components/agents/AgentDetailPanel'
-import { ApprovalControls } from '../components/agents/ApprovalControls'
+import { ApprovalControls, waitsForApproval } from '../components/agents/ApprovalControls'
 import { agyStateTitle, agyTone } from '../components/agents/agyTone'
+import { Freshness, useReadingOld } from '../components/page/Freshness'
+import { OfflineLine } from '../components/page/OfflineLine'
+import { RunsTab } from '../components/runs/RunsTab'
+import { useRuns } from '../components/runs/useRuns'
 import { Chip } from '../components/ui/Chip'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/EmptyState'
-import { Tabs } from '../components/ui/Tabs'
+import { Tabs, type TabItem } from '../components/ui/Tabs'
 import { cn } from '../lib/cn'
 import { herdrTone, lifecycleTone, sessionTone } from '../lib/status'
 import { absoluteTime, relativeTime } from '../lib/time'
+import { useUrlPatch } from '../lib/urlState'
 import { useUi } from '../state/ui'
 
 const SOURCE_META: Record<AgentSource, { label: string; icon: LucideIcon }> = {
@@ -21,6 +27,9 @@ const SOURCE_META: Record<AgentSource, { label: string; icon: LucideIcon }> = {
   antigravity: { label: 'Antigravity', icon: Orbit },
 }
 const SOURCE_ORDER: AgentSource[] = ['herdr', 'hermes', 'claude_code', 'codex', 'antigravity']
+/** `runs` is every run from every door; the others are one store each. */
+type AgentsTab = AgentSource | 'runs'
+const TAB_ORDER: AgentsTab[] = ['runs', ...SOURCE_ORDER]
 
 function countFor(data: AgentsResponse | undefined, src: AgentSource): number | null {
   if (!data) return null
@@ -40,7 +49,11 @@ function q(s: string, needle: string): boolean {
 
 // ---------------------------------------------------------- row helpers
 
-function Row({ onClick, selected, children, testId, label, role, backend, lifecycle, after }: { onClick: () => void; selected: boolean; children: React.ReactNode; testId: string; label: string; role?: string; backend?: string; lifecycle?: string; after?: React.ReactNode }) {
+/* The headings and every row are separate grids, so no column may be sized by its content. */
+const HERDR_COLUMNS = 'minmax(0,1.5fr) 6.5rem minmax(0,1fr) 6.5rem minmax(0,1.2fr)'
+const SESSION_COLUMNS = 'minmax(0,1.1fr) 6.5rem minmax(0,1fr) 5rem 7rem'
+
+function Row({ onClick, selected, children, testId, label, role, backend, lifecycle, after, columns = SESSION_COLUMNS }: { onClick: () => void; selected: boolean; children: React.ReactNode; testId: string; label: string; role?: string; backend?: string; lifecycle?: string; after?: React.ReactNode; columns?: string }) {
   return (
     <li>
       <button
@@ -53,11 +66,11 @@ function Row({ onClick, selected, children, testId, label, role, backend, lifecy
         data-backend={backend}
         data-lifecycle={lifecycle}
         className={cn(
-          'grid w-full items-center gap-3 rounded-md border border-transparent px-3 py-2 text-left transition-colors duration-150 hover:border-line hover:bg-white/[0.035]',
+          'grid w-full items-center gap-3 rounded-md border border-transparent px-3 py-2 text-left transition-colors duration-150 hover:border-line hover:bg-tint/[0.035]',
           selected && 'border-accent/50 bg-accent-soft',
           lifecycle === 'finished' && 'opacity-60',
         )}
-        style={{ gridTemplateColumns: 'minmax(0,1.1fr) max-content minmax(0,1fr) max-content max-content' }}
+        style={{ gridTemplateColumns: columns }}
       >
         {children}
       </button>
@@ -66,11 +79,12 @@ function Row({ onClick, selected, children, testId, label, role, backend, lifecy
   )
 }
 
-function Head({ cols }: { cols: string[] }) {
+function Head({ cols, columns = SESSION_COLUMNS }: { cols: string[]; columns?: string }) {
   return (
     <div
-      className="grid gap-3 px-3 pb-1 text-micro text-fg-4"
-      style={{ gridTemplateColumns: 'minmax(0,1.1fr) max-content minmax(0,1fr) max-content max-content' }}
+      data-testid="list-head"
+      className="grid gap-3 border border-transparent px-3 pb-1 text-micro text-fg-4"
+      style={{ gridTemplateColumns: columns }}
       aria-hidden
     >
       {cols.map((c) => (
@@ -106,21 +120,22 @@ function Count({ n }: { n: number }) {
 
 // ------------------------------------------------------------ per-source
 
-function HerdrList({ agents, search }: { agents: HerdrAgent[]; search: string }) {
+function HerdrList({ agents, search, actionsOff }: { agents: HerdrAgent[]; search: string; actionsOff: boolean }) {
   const { selectedAgent, selectAgent } = useUi()
   const rows = agents.filter((a) => !search || [a.name, a.kind, a.workspace, a.cwd, a.state, a.role ?? '', a.program ?? '', a.where ?? '', a.lifecycle ?? '', a.activity ?? '', ...a.last_output].some((v) => q(v, search)))
   if (!rows.length) return <EmptyState icon={Radio} title={search ? 'No Herdr terminals match' : 'No Herdr terminals'} detail={search ? undefined : 'Herdr is running but has no open terminals yet.'} hint="hc run --bg --name helper --cwd $HEARTBEAT_HOME/console hermes" />
   return (
     <>
-      <Head cols={['terminal', 'status', 'where · pane · cwd', 'program', 'last output · active']} />
+      {actionsOff && rows.some(waitsForApproval) && <p className="px-3 pb-2 text-[12px] text-attention">Approval answers are off until the sessions can be read again.</p>}
+      <Head columns={HERDR_COLUMNS} cols={['terminal', 'status', 'where · pane · cwd', 'program', 'last output · active']} />
       <ul className="space-y-0.5">
         {rows.map((a) => {
           const role = a.role ?? 'agent'
           const lifecycle = a.lifecycle
           return (
-            <Row key={a.id} testId="agent-row" role={role} backend={a.backend} lifecycle={lifecycle} label={`${a.name} (${role}, ${a.state}${lifecycle ? `, ${lifecycle}` : ''})`} selected={selectedAgent?.id === a.id && selectedAgent.source === 'herdr'} onClick={() => selectAgent({ source: 'herdr', id: a.id })} after={<ApprovalControls agent={a} />}>
+            <Row key={a.id} columns={HERDR_COLUMNS} testId="agent-row" role={role} backend={a.backend} lifecycle={lifecycle} label={`${a.name} (${role}, ${a.state}${lifecycle ? `, ${lifecycle}` : ''})`} selected={selectedAgent?.id === a.id && selectedAgent.source === 'herdr'} onClick={() => selectAgent({ source: 'herdr', id: a.id })} after={<ApprovalControls agent={a} disabled={actionsOff} />}>
               <span className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 truncate text-[13px] font-medium text-fg">{a.name}</span>
+                <span data-testid="herdr-name" className="min-w-0 text-[13px] font-medium break-words text-fg">{a.name}</span>
                 <Chip dot={false} data-testid="herdr-role" className={cn('shrink-0 font-mono', role === 'pane' && 'text-fg-3 border-dashed')} title={role === 'pane' ? 'Plain terminal/pane: no coding agent detected' : 'A coding agent runs here'}>
                   {role}
                 </Chip>
@@ -132,10 +147,10 @@ function HerdrList({ agents, search }: { agents: HerdrAgent[]; search: string })
               <Meta mono title={`${a.where ?? `${a.workspace} · ${a.tab}`} · ${a.pane} · ${a.cwd}`}>
                 {a.where ?? ([a.workspace, a.tab].filter(Boolean).join(' · ') || '—')} · {a.pane} · {shortPath(a.cwd)}
               </Meta>
-              <Chip dot={false} title={a.program && a.program !== a.kind ? `${a.program} (${a.kind})` : a.kind}>
-                {a.program ?? a.kind}
+              <Chip dot={false} className="max-w-full justify-self-start" title={a.program && a.program !== a.kind ? `${a.program} (${a.kind})` : a.kind}>
+                <span className="truncate">{a.program ?? a.kind}</span>
               </Chip>
-              <span className="flex min-w-0 max-w-[38ch] items-center gap-2">
+              <span className="flex min-w-0 items-center gap-2">
                 <Meta mono title={a.last_output.join('\n')}>
                   {a.last_output.at(-1) ?? '—'}
                 </Meta>
@@ -165,7 +180,7 @@ function HermesList({ sessions, search }: { sessions: HermesSession[]; search: s
                 {s.source}
               </Chip>
             </span>
-            <Chip tone={s.active ? sessionTone.active : sessionTone.ended} pulse={s.active} />
+            <Chip tone={s.active ? sessionTone.active : sessionTone.ended} pulse={s.active} className="justify-self-start" />
             <Meta mono title={`${s.profile} · ${s.model} · ${s.cwd ?? ''}`}>
               {s.profile} · {s.model.replace(/^.*\//, '')} · {shortPath(s.cwd)}
             </Meta>
@@ -189,7 +204,7 @@ function ClaudeList({ sessions, search }: { sessions: ClaudeCodeSession[]; searc
         {rows.map((s) => (
           <Row key={s.id} testId="agent-row" label={`${s.first_prompt} (${s.running ? 'running' : 'stopped'})`} selected={selectedAgent?.id === s.id && selectedAgent.source === 'claude_code'} onClick={() => selectAgent({ source: 'claude_code', id: s.id })}>
             <span className="min-w-0 truncate text-[13px] font-medium text-fg">{s.first_prompt || s.id}</span>
-            <Chip tone={s.running ? sessionTone.running : sessionTone.stopped} pulse={s.running} />
+            <Chip tone={s.running ? sessionTone.running : sessionTone.stopped} pulse={s.running} className="justify-self-start" />
             <Meta mono title={s.cwd ?? s.project_dir}>
               {shortPath(s.cwd ?? s.project_dir)}
             </Meta>
@@ -213,7 +228,7 @@ function CodexList({ sessions, search }: { sessions: CodexSession[]; search: str
         {rows.map((s) => (
           <Row key={s.id} testId="agent-row" label={`${s.first_prompt} (${s.running ? 'running' : 'stopped'})`} selected={selectedAgent?.id === s.id && selectedAgent.source === 'codex'} onClick={() => selectAgent({ source: 'codex', id: s.id })}>
             <span className="min-w-0 truncate text-[13px] font-medium text-fg">{s.first_prompt || s.id}</span>
-            <Chip tone={s.running ? sessionTone.running : sessionTone.stopped} pulse={s.running} />
+            <Chip tone={s.running ? sessionTone.running : sessionTone.stopped} pulse={s.running} className="justify-self-start" />
             <Meta mono title={`${s.model ?? ''} · ${s.cwd ?? ''}`}>
               {s.model ?? '—'} · {shortPath(s.cwd)}
             </Meta>
@@ -256,7 +271,7 @@ function AntigravityList({ sessions, search }: { sessions: AntigravitySession[];
                   </Chip>
                 )}
               </span>
-              <Chip tone={tone} pulse={s.active} title={agyStateTitle(s)} />
+              <Chip tone={tone} pulse={s.active} className="justify-self-start" title={agyStateTitle(s)} />
               <Meta mono title={s.workspaces.join('\n') || undefined}>
                 {shortPath(s.cwd)}
                 {s.workspaces.length > 1 ? ` +${s.workspaces.length - 1}` : ''}
@@ -317,10 +332,22 @@ function Unavailable({ source, error }: { source: AgentSource; error?: string | 
 export function AgentsView() {
   const agents = useAgents()
   const { search, selectedAgent, selectAgent } = useUi()
-  const [tab, setTab] = useState<AgentSource>('hermes')
+  const [params] = useSearchParams()
+  const patch = useUrlPatch()
+  const urlTab = TAB_ORDER.find((s) => s === params.get('tab'))
+  const tab: AgentsTab = urlTab ?? selectedAgent?.source ?? 'hermes'
+  const runs = useRuns({ enabled: tab === 'runs' })
+  // An agent opened from a link without `tab`: pin its tab, so closing the panel does not jump to another one.
+  useEffect(() => {
+    if (!urlTab && selectedAgent) patch({ tab: selectedAgent.source })
+  }, [urlTab, selectedAgent, patch])
   const needle = search.trim().toLowerCase()
+  const sessionsAge = useReadingOld(agents.dataUpdatedAt, { paused: agents.fetchStatus === 'paused' })
+  const runsAge = useReadingOld(runs.dataUpdatedAt, { paused: runs.fetchStatus === 'paused' })
+  // A failed, old or paused reading is not what is there now: its zeros and green dots say nothing.
+  const sessionsNotCurrent = agents.isError || sessionsAge.old
 
-  const tabs = useMemo(
+  const sourceTabs = useMemo(
     () =>
       SOURCE_ORDER.map((src) => {
         const Icon = SOURCE_META[src].icon
@@ -343,38 +370,78 @@ export function AgentsView() {
               )}
             </span>
           ),
-          count: countFor(agents.data, src),
-          dotColor: available == null ? undefined : available ? 'var(--color-active)' : 'var(--color-attention)',
+          // An old zero is not a zero, and an old green dot is not an all-clear.
+          count: sessionsNotCurrent ? countFor(agents.data, src) || null : countFor(agents.data, src),
+          dotColor: available == null || (available && sessionsNotCurrent) ? undefined : available ? 'var(--color-active)' : 'var(--color-attention)',
         }
       }),
-    [agents.data],
+    [agents.data, sessionsNotCurrent],
   )
+  const runCount = tab === 'runs' ? (runs.data?.runs.length ?? null) : null
+  const tabs: TabItem<AgentsTab>[] = [
+    {
+      key: 'runs',
+      label: (
+        <span className="flex items-center gap-1.5">
+          <ListTree className="size-3.5" aria-hidden />
+          All runs
+        </span>
+      ),
+      // No count off the tab: a cached one would go stale unseen.
+      count: runs.isError || runsAge.old ? runCount || null : runCount,
+    },
+    ...sourceTabs,
+  ]
 
   const data = agents.data
+  // The tab's last reading held nothing and is not current, so what is there now is not known.
+  const unknown = tab !== 'runs' && sessionsNotCurrent && countFor(data, tab) === 0
 
   return (
     <section aria-label="Agents view" className="flex size-full flex-col">
       <div className="flex items-center gap-3 border-b border-line px-5 py-2.5">
-        <h1 className="text-[14px] font-semibold tracking-[-0.01em] text-fg">Agents</h1>
+        <h1 className="text-[14px] font-semibold tracking-[-0.01em] text-fg">Sessions</h1>
+        {/* All runs has its own stamp; the counts on these tabs still need this one, once it has something to warn of. */}
         {data && (
-          <span className="text-[12px] text-fg-3" title={absoluteTime(data.generated_at)}>
-            snapshot {relativeTime(data.generated_at)}
-          </span>
+          <Freshness
+            at={data.generated_at}
+            received={agents.dataUpdatedAt}
+            failed={agents.isError}
+            paused={agents.fetchStatus === 'paused'}
+            old={sessionsAge.old}
+            quiet={tab === 'runs'}
+            what={tab === 'runs' ? 'the sessions' : undefined}
+            nameWhenOld
+            onRetry={() => void agents.refetch()}
+            retryLabel={tab === 'runs' ? 'Try reading the sessions again' : undefined}
+          />
         )}
         <div className="ml-auto">
-          <Tabs<AgentSource> label="Agent sources" value={tab} onChange={(k) => { setTab(k); if (selectedAgent && selectedAgent.source !== k) selectAgent(null) }} items={tabs} />
+          <Tabs<AgentsTab> label="Agent sources" value={tab} onChange={(k) => {
+            const other = selectedAgent != null && selectedAgent.source !== k
+            patch({ tab: k, record: null, ...(other ? { agent: null } : {}) })
+            if (other) selectAgent(null)
+          }} items={tabs} />
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4" role="tabpanel" aria-label={`${SOURCE_META[tab].label} agents`} data-testid={`agents-panel-${tab}`}>
-        {agents.isLoading && <LoadingState label="Reading agent stores…" />}
-        {agents.isError && <ErrorState error={agents.error} what="agents" />}
-        {data && !data[tab].available && <Unavailable source={tab} error={data[tab].error} />}
-        {data && data[tab].available && tab === 'herdr' && <HerdrList agents={data.herdr.agents} search={needle} />}
-        {data && data[tab].available && tab === 'hermes' && <HermesList sessions={data.hermes.sessions} search={needle} />}
-        {data && data[tab].available && tab === 'claude_code' && <ClaudeList sessions={data.claude_code.sessions} search={needle} />}
-        {data && data[tab].available && tab === 'codex' && <CodexList sessions={data.codex.sessions} search={needle} />}
-        {data && data[tab].available && tab === 'antigravity' && <AntigravityList sessions={data.antigravity.sessions} search={needle} />}
+      <div className="min-h-0 flex-1 overflow-y-auto p-4" role="tabpanel" aria-label={tab === 'runs' ? 'All runs' : `${SOURCE_META[tab].label} agents`} data-testid={`agents-panel-${tab}`}>
+        {tab === 'runs' ? (
+          <RunsTab search={needle} />
+        ) : (
+          <>
+            {agents.isLoading && <LoadingState label="Reading agent stores…" />}
+            {!data && agents.fetchStatus === 'paused' && <OfflineLine />}
+            {agents.isError && !data && <ErrorState error={agents.error} what="agents" />}
+            {data && !data[tab].available && <Unavailable source={tab} error={data[tab].error} />}
+            {unknown && <EmptyState icon={SOURCE_META[tab].icon} tone="warn" title={`${SOURCE_META[tab].label} unknown`} detail={agents.isError ? 'The last reading had nothing here, but it could not be refreshed.' : 'The last reading had nothing here, and it is old.'} />}
+            {!unknown && data && data[tab].available && tab === 'herdr' && <HerdrList agents={data.herdr.agents} search={needle} actionsOff={agents.isError} />}
+            {!unknown && data && data[tab].available && tab === 'hermes' && <HermesList sessions={data.hermes.sessions} search={needle} />}
+            {!unknown && data && data[tab].available && tab === 'claude_code' && <ClaudeList sessions={data.claude_code.sessions} search={needle} />}
+            {!unknown && data && data[tab].available && tab === 'codex' && <CodexList sessions={data.codex.sessions} search={needle} />}
+            {!unknown && data && data[tab].available && tab === 'antigravity' && <AntigravityList sessions={data.antigravity.sessions} search={needle} />}
+          </>
+        )}
       </div>
 
       <AgentDetailPanel />

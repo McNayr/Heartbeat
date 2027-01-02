@@ -10,7 +10,7 @@ hash router so no server-side routing is needed.
 | --- | --- | --- |
 | Build | Vite 8 + `@vitejs/plugin-react`, TypeScript 7 (`tsc -b`) | create-vite default; fast HMR |
 | UI | React 19, Tailwind v4 (`@tailwindcss/vite`, `@theme` tokens in `src/index.css`) | no config file, tokens as CSS vars |
-| Routing | `react-router` 8, `HashRouter` (`#/map`, `#/projects`, `#/agents`, `#/board`, `#/chat`, `#/usage`, `#/lanes`, `#/activity`) | works from `file://`-style static hosting |
+| Routing | `react-router` 8, `HashRouter` (routes in `src/App.tsx`) | works from `file://`-style static hosting |
 | Data | `@tanstack/react-query` 5 — 5 s polling, SSE invalidation | contract says poll ≥ 5 s when Herdr events are unavailable |
 | Map | `@xyflow/react` 12 (canvas, custom nodes/edges) + `d3-force` (radial layout, computed once, deterministic) | one graph lib, no runtime layout thrash |
 | Markdown | `react-markdown` + `remark-gfm` | handoff files use GFM tables/checkboxes |
@@ -27,7 +27,7 @@ Mono → ui-monospace). No network fonts, no analytics, no external requests.
 npm install
 npm run dev            # http://127.0.0.1:5173, /api proxied to 127.0.0.1:8787
 npm run dev:fixtures   # same, but VITE_USE_FIXTURES=1 → served from src/fixtures
-npm test -- --run      # vitest (49 tests, jsdom)
+npm test -- --run      # vitest (jsdom)
 npm run typecheck      # tsc -b
 npm run lint           # oxlint
 npm run build          # tsc -b && vite build → frontend/dist (served by the backend)
@@ -79,11 +79,13 @@ frontend/
 
 ## Views
 
+An address with capitals or a trailing slash (`#/Map`, `#/team/`) is replaced by its clean form, keeping the query.
+
 1. **Map** (`1`) — centre hub "Heartbeat" (mode + project count); one node per
    project on rings by priority tier (P1–3 inner, P4–8, P9+, unranked, paused
    outer). Node size = priority, colour = status (active green / unranked amber
-   / paused slate), outer ring thickness = autonomy level, red badge = blocked
-   kanban tasks on the board whose `board` slug equals the project slug. Hover →
+   / paused slate), outer ring thickness = autonomy level, red badge = the
+   project's blocked cards on any board, without staff jobs (`N+` or `?` while a board is unread). Hover →
    tooltip (mission, autonomy, review age, branch); click → Context Drawer.
    Search dims non-matching nodes. Pan on drag/scroll, pinch to zoom, fit button.
    `useFitOnResize` (in `ProjectMap.tsx`) calls React Flow `fitView({ padding: 0.12 })`
@@ -93,7 +95,10 @@ frontend/
    1440×900. Node positions (radial layout) are never recomputed by a fit.
 2. **Projects** (`2`) — card grid sorted by priority (unranked after ranked,
    paused last); filter tabs All/Active/Unranked/Paused; global search; same drawer.
-3. **Agents** (`3`) — tabs Herdr | Hermes | Claude Code | Codex with counts and an
+3. **Team** (`3`, `#/team?pane=`) — who is doing what. Sections **Office floor** (`office`, the first one; see 9),
+   **Sessions** (`sessions`), **Tool calls** (`tools`) and **History** (`history`: system checks, check-ins and tests, and the team feed).
+   `#/agents`, `#/office` and `#/activity?view=agents` redirect here and keep their query.
+   **Sessions** has tabs All runs | Herdr | Hermes | Claude Code | Codex | Antigravity, with counts and an
    availability dot; rows with state chips (`working/blocked/done/idle/unknown/error`,
    `active/ended`, `running/stopped`), relative times (absolute on hover); click →
    detail panel with facts + transcript tail (monospace, role-coloured: user
@@ -107,12 +112,15 @@ frontend/
    `data-role` (`agent` = a coding agent runs there, `pane` = anything else, shown as
    a chip), `data-backend` and `data-lifecycle` (`finished` hc terminals are dimmed
    with a `finished` chip); the status chip (`data-testid="herdr-state"`) is hc's
-   reported OSC 7501 status or `unknown` (the Hermes TUI reports none — the tooltip
-   says so; nothing is guessed from the screen). The detail panel shows Row,
+   reported OSC 7501 status or `unknown` when none is reported (nothing is guessed
+   from the screen). The detail panel shows Row,
    Backend, Kind, Program, Status, Lifecycle, Where, Parent, Children, Started /
    Last active, Cwd, Terminal id (hc) or Workspace / Pane id (legacy); the
    transcript tail is the visible screen (hc) or the recent pane output (legacy).
-4. **Board** (`4`) — columns todo/ready/running/blocked/review/done (extra
+4. **Work** (`4`, `#/work?pane=`) — what is being built and what got done. Jobs that need your verdict sit on top
+   (the only list of them; the office floor links to it). Sections **Board** (`board`, the first one),
+   **Finished today** (`finished`) and **Next up** (`next`). `#/board` redirects here and keeps its query.
+   The **Board** section has columns todo/ready/running/blocked/review/done (extra
    statuses such as scheduled/triage/archived are appended as dimmed columns);
    cards show title, summary, assignee, P-level, board slug, updated. Blocked
    column and cards use the attention colour; the rail badge shows the blocked count.
@@ -131,20 +139,20 @@ frontend/
    - **Sidebar:** New chat, then every chat from `GET /api/chat/sessions`, working chats first.
    - **Working bar:** Idle; Working (an animated bar, "Working · N s · Command: …", and Stop); "Waiting for your
      approval" in amber; "Stopping…".
-   - **Live bubble:** the last 3 steps, then "N earlier steps · See all", which links to Activity.
+   - **Live bubble:** the last 3 steps, then "N earlier steps · See all", which links to the chat's steps (see 8).
    - **State:** turns go through `POST /api/chat/runs` and live in `ChatProvider` (`state/chat.tsx`, above the
      routes). Leaving the page or reloading keeps the chat; the open chat is in `localStorage` `hb.chat.session`,
      and a running turn re-attaches through `GET /api/chat/runs/{id}/events?after=N`.
-   - **Busy chat:** Send is disabled while the chat works.
+   - **Busy chat:** a message sent while the chat works joins its queue (`QueuePanel`) and waits its turn.
    - **Fallback:** a backend without the Runs API (501/404/405) falls back to `POST /api/chat/stream`.
-   - **Rail and title:** while any turn runs, the browser title starts with "● ", and the rail marks Chat and
-     Activity (accent, or amber while waiting for an approval).
+   - **Rail and title:** while any turn runs, the browser title starts with "● ", and the rail marks Chat
+     (accent, or amber while waiting for an approval).
    - **Auto check:** only a click on a chat in the sidebar (`openFromSidebar`) starts it.
      - It reads the chat's `subject` and lane, and shows `SubjectCard` above the messages.
      - It sends one "Auto check: …" turn through `send`, unless the chat is working, was checked in the last
        5 minutes, or has no project or no Hermes running (`components/chat/autoCheck.ts`).
      - Such turns render as an "Auto check · time" chip that expands to the full text.
-8. **Activity** (`8`, `#/activity?session=&run=`) shows each step the orchestrator took in a chat:
+8. **Chat steps** (`8`, `#/chat/steps?session=&run=`; `#/activity` redirects here) shows each step the orchestrator took in a chat:
    - A chat picker and the run's status sit on top; the page opens on the active run, else the open chat.
    - There is one block per turn, with the user's message and its steps. A step row shows the time, the plain tool
      name, the label, the duration and an ok / error / running mark.
@@ -165,14 +173,15 @@ frontend/
    `data-pct`, `data-band`; bar colour green → amber ≥ 75 % → attention ≥ 95 %); hermes-bag
    failure → "Rate limits unavailable" with the command to run (`data-testid="rate-limits-unavailable"`).
    Table by model × provider × store (`data-testid="usage-model-row"`, `data-source`) with
-   sessions, calls, in/out/cache/reasoning/total, est. cost (`n/a` for Claude Code / Codex —
-   never invented) and share bar; then "By source" (store chip + Hermes platform, e.g.
-   `Hermes · subagent`) and "By Hermes profile" lists (`data-testid="usage-by-source|profile"`,
+   the last 7 days against the week before and tokens per result (both per model, over all stores),
+   sessions, total, est. cost (`n/a` for Claude Code / Codex —
+   never invented) and share bar; calls and tokens by kind are in the records the stat tiles open; then "By source" (store chip + Hermes platform, e.g.
+   `Hermes · subagent`) and "By Hermes profile" lists, both titled with the window's dates (`data-testid="usage-by-source|profile"`,
    rows `breakdown-row`). Designed states: no stores found (`stores` all false, names the three
    paths), empty window (names the stores found, selector stays reachable), loading, error.
    Model colours come from the console tokens (accent, cyan, green, amber, violet…) in share
    order; the hot attention red is reserved for exhausted rate limits.
-7. **Lanes** (`7`, `#/lanes`, added 2026-11-19) — `GET /api/lanes` (`useLanes` in
+7. **Lanes** (`7`, `#/projects?pane=lanes`, added 2026-11-19) — `GET /api/lanes` (`useLanes` in
    `components/lanes/lanes.ts`, 5 s polling: no live event refreshes lanes yet). Header counts
    (lanes shown · need you · working); sections **Needs you** (state blocked or error), **Lanes**
    (by portfolio priority, side lanes under their project), **Other lanes** (unattached
@@ -186,18 +195,20 @@ frontend/
    `/api/lanes/{key}/resume` and returns the script's result object for every status; its
    `message` stays on the row (error styling when `ok` is false). In fixture mode resume answers
    a canned dry-run result.
-9. **Office** (`9`, `#/office`, added 2026-12-26; on the rail right after Agents, key 9 so the older keys keep their
-   meaning) — the operator's company, McNayr Industries, as an office floor seen from above. Data: `GET /api/office`
+9. **Office floor** (`9`, `#/team?pane=office`, added 2026-12-26; a section of Team with no rail item of its own;
+   `#/office` redirects here) — the operator's company, Your Company, as an office floor seen from above. Data: `GET /api/office`
    (`useOffice`, polled like the other live views and invalidated by the `agents` and `board` events, because the
    office joins the live agents and the dispatch jobs). Drawn with DOM, `components/office/office.css` and inline SVG
    (`Figure.tsx`): no canvas, no image files, no new dependency. Header: company name, plain counts (people on staff,
    working, waiting for you, to review, with a problem, paused, empty seats), tabs **Floor | Org chart | Former staff**.
+   Under it, one link to Work when jobs need your decision, and a note when that could not be checked. If the office
+   cannot be read at all, it says so and offers **Try again**.
    - **Floor** (`OfficeFloor.tsx`): the rooms in API order as walled areas on a tiled floor (`flex-wrap`, so the Tab
      order follows the rooms): Boardroom (one long table), Office of the CEO (the "CEO (you)" desk and the Chief of
      Staff), the departments, the Breakroom (coffee machine, sofa) and a **Lobby** strip for `visitors`. A room sign
      shows the name, "Led by …" and, on hover or focus of its info button, `room.description` (`role="tooltip"`);
      project chips fold after three. Every person is a `<button data-testid="office-character">` labelled with name,
-     title, status in words and activity ("Kai Nakamura, Frontend Developer: working. Editing …"). Poses by `status`:
+     title, status in words and activity ("Parker Reed, Frontend Developer: working. Editing …"). Poses by `status`:
      working types (hands and screen move), blocked raises a hand under a bouncing amber "!" (a button of its own that
      opens the approval panel), done leans back under a blue check, error gets a red flag, idle sits dimmed, paused
      sits on the breakroom sofa while their desk shows a "Paused" plate. Vacancies are dashed desks ("Vacant: <title>";
@@ -210,7 +221,8 @@ frontend/
      `POST /api/agents/{terminal}/approval` with the activity as `expect`; a question or a sign-in only says what they
      wait for); Current job (task, project, state, runtime, mode, started, finished) with the verdict on a `done` job
      ("Accept the result", "Send back for rework" with an optional note; an `error` job offers only the rework;
-     `POST /api/office/jobs/{name}/review`; no override button) and the job's live screen through
+     `POST /api/office/jobs/{name}/review`; no override button; when `unread` names `ledger`, the words above the
+     buttons only warn that the verdict may be refused until the records are repaired) and the job's live screen through
      `useAgentDetail('herdr', agent_id)`; Scorecard ("X of N finished jobs", "Too early to judge: about N finished jobs
      are needed." until `judge_after`, rates or "—", tokens "not measured yet", "This informs your judgment; nothing
      happens automatically."); Your decisions (Pause or Resume, Fire…); About (title, level, department, reports to,
@@ -224,11 +236,14 @@ frontend/
      CEO)". Each person has a status dot and opens the same card.
    - **Former staff**: alumni newest first with title, date left, reason and persona file; "Nobody has been let go."
      when there are none.
-   - `configured: false` → "No company yet" with the `setup_hint` (its `commands` shown as code). In fixture mode
+   - `configured: false` → the "Start my company" form, unless `can_start` is `false` (the roster could not be read):
+     then "Could not read your company" with the `setup_hint` (its `commands` shown as code). In fixture mode
      `GET /api/office` answers `fixtures/office.json` and the fire / pause / resume / review POSTs answer canned
      "Fixture mode: nothing was changed." results (or the usual 400 / 404 / 409).
 
-Shell: left rail nav (`aria-label="Primary"`, keys 1–9), top status strip with
+**Today** (`0`, `#/`) and **Vault** (`v`, `#/vault`) are on the rail (`components/shell/LeftRail.tsx`); this file has no section for them yet.
+
+Shell: left rail nav (`aria-label="Primary"`, keys 0–7 and v; 8 and 9 open the chat steps and the office floor), top status strip with
 one health dot per source from `/api/health` (`data-state` ok/down/pending/offline),
 mode chip, live/poll/fixtures indicator, search (`/` focuses, Esc clears).
 Esc also closes open panels. Drawer widths 480/520 px, clamped on small screens;
@@ -250,7 +265,7 @@ layout holds down to ~900 px (source labels collapse to dots below `lg`).
   `docs/reference/fixtures/` and are cross-checked by
   `src/api/contract-fixtures.test.tsx` (counts are not hard-coded).
 - **Live updates**: `LiveProvider` opens `EventSource('/api/events')` and on
-  `agents|board|portfolio` events invalidates the matching query key (`agents` and `board` also invalidate
+  `agents|board|portfolio|chat` events invalidates the matching query key (`agents` and `board` also invalidate
   `['office']`). While the
   stream is open polling relaxes to 30 s; otherwise every query polls at 5 s
   (`portfolio` at 15 s). No EventSource in fixture mode.
@@ -259,20 +274,9 @@ layout holds down to ~900 px (source labels collapse to dots below `lg`).
   `['usage', days]` (`useUsage` in `components/usage/useUsage.ts`; 30 s stale time and a
   ≥ 30 s refetch, matching the backend's 30 s cache; not SSE-invalidated).
 
-## Design tokens (`src/index.css` `@theme`)
+## Design tokens
 
-| Token | Value | Use |
-| --- | --- | --- |
-| `--color-canvas` | `#07080a` | page background (+ two faint radial glows) |
-| `--color-panel` / `--color-elevated` / `--color-hover` | `#0e1013` / `#15181d` / `#1b1f26` | luminance steps instead of shadows |
-| `--color-line` / `--color-line-strong` | white 7 % / 13 % | borders |
-| `--color-fg` … `--color-fg-4` | `#f2f4f7` `#aeb6c2` `#717a88` `#4b515c` | text hierarchy |
-| `--color-accent` / `-strong` / `-soft` | `#7c8cff` / `#9aa6ff` / 14 % | selection, links, hub, user bubbles |
-| `--color-active` / `--color-unranked` / `--color-paused` | `#34d399` / `#fbbf24` / `#64748b` | project status |
-| `--color-attention` (+ `-soft`) | `#ff4d6d` | blocked — the only hot colour; pulses (`.anim-attention`) |
-| `--color-running` / `-ready` / `-review` / `-done` / `-idle` / `-unknown` / `-tool` | cyan / sky / violet / indigo / slate / zinc / amber | agent + board states |
-| `--font-sans` / `--font-mono` | system stacks | 13.5 px base, `cv01 ss03 tnum` features |
-| `--radius-panel` / `--radius-card` | 12 / 10 px | |
+Colour values per theme and mode are in `src/themes/themes.css`; `src/index.css` `@theme` names them (`transparent` there) and sets the fonts and radii.
 
 Utilities: `glass`, `glass-strong` (translucent panels with blur), `text-micro`
 (uppercase 10.5 px labels), `clamp-2/3`. Motion: 150–250 ms, `hb-slide-in-right`
@@ -281,7 +285,7 @@ disabled under `prefers-reduced-motion`. Focus: 2 px accent `:focus-visible` rin
 
 ## Tests
 
-`npm run test:run` → 18 files / 241 tests (jsdom, 2026-12-26; the list below names the main files):
+`npm run test:run` → 65 test files at the batch15 merge (`9fa71e9`; the number moves as tests are added; jsdom; the list below names the main files):
 
 - `api/client.test.ts` — portfolio parse + sort, 503 `ApiError`, fixture mode bypasses fetch, `VITE_API_BASE` prefix, agents/board normalisers, transcript parse, stable sort.
 - `api/usage-client.test.ts` — `api.usage(days)` hits `/api/usage?days=N` (default 7) and parses the fixture; `normalizeUsage` fills missing lists, derives `tokens_total`, keeps unknown costs `null`.
@@ -291,8 +295,8 @@ disabled under `prefers-reduced-motion`. Focus: 2 px accent `:focus-visible` rin
 - `views/AgentsBoardChat.test.tsx` — tab switching + rows per source, Herdr unavailable state (both backends down, `hc server status` hint, no backend chip), Herdr live rows (state chips per row, `agent`/`pane` role chips, `data-backend`/`data-lifecycle`, `hc` backend chip in the tab, finished terminal dimmed, hc facts in the detail panel incl. "no status reported" and children), plain-pane detail, detail panel transcript roles + close, board column grouping/extra columns/attention, board unavailable, chat gated by `health.sources.orchestrator` (false → banner + disabled composer before any send; true → enabled), chat 503 banner + disabled composer, chat success path.
 - `components/shell/Shell.test.tsx` — health dots per source, hotkeys 1–5, `/` focus, typing does not switch views, Esc clears.
 - `views/Usage.test.tsx` — KPI cards + model table from `fixtures/usage.json` (Codex cost `n/a`), source/profile breakdowns, chart has one column per window day + legend, window selector refetches `?days=30` and marks the active radio, "No usage stores found" / "No usage in the last 7 days" states, rate-limit gauges (`data-pct`, reset text, `stale`, `data-band`), unavailable rate limits name the hermes-bag command, rail key `6` reaches `#/usage`.
-- `views/Office.test.tsx` — the eight rooms, 29 people, the empty seat, the CEO desk and the lobby from `fixtures/office.json`; the button label per status (working, waiting, finished, problem, paused, idle, vacant, the raised hand) and Leo's sofa seat plus "Paused" desk; Tab order by room, the room tooltip, the project fold; legend and ticker order; the card (job, live screen, scorecard with "Too early to judge" and dashes; Esc closes it and the focus goes back to the person); Fire (confirm disabled until a reason, then `{reason, stop_live: false}` to `/api/office/staff/kai-nakamura/fire`; `stop_live: true` and the orchestrator note for Iris; a 502 stays in the dialog); Pause / Resume POSTs; a 409 as an alert; Accept on Owen Mercer's done job (`{verdict: 'accept'}` to `/api/office/jobs/owen-bag-review-77d1/review`, no override button) and rework-only with a note on June's error job; the raised hand's command and four answers (posted with the activity) and a question without answers; the vacancy panel; the org chart nesting (Kai under Owen under Daniel under the CEO, the vacancy under Nadia, the Board apart); former staff and its empty state; `configured: false`; rail key `9`. `api/contract-fixtures.test.tsx` checks the office fixture's shapes and fixture routes too, and any `docs/reference/fixtures/office*.json` the backend captures.
-- `views/Lanes.test.tsx` — rail key `7` reaches `#/lanes`; sections and their order, header counts (exact text), quiet collapse/expand, spaces with no lane (ambiguous ones name their candidates), row chips and counts, the next-step clamp (`clamp-2` without `block`) and its expansion, Resume / New session bodies and result messages (409/503 as errors, unreachable backend), disabled Resume for a null action, empty / error / Herdr-window-down states.
+- `views/Office.test.tsx` — the eight rooms, 29 people, the empty seat, the CEO desk and the lobby from `fixtures/office.json`; the button label per status (working, waiting, finished, problem, paused, idle, vacant, the raised hand) and Robin's sofa seat plus "Paused" desk; Tab order by room, the room tooltip, the project fold; legend and ticker order; the card (job, live screen, scorecard with "Too early to judge" and dashes; Esc closes it and the focus goes back to the person); Fire (confirm disabled until a reason, then `{reason, stop_live: false}` to `/api/office/staff/parker-reed/fire`; `stop_live: true` and the orchestrator note for Avery; a 502 stays in the dialog); Pause / Resume POSTs; a 409 as an alert; Accept on Morgan Hale's done job (`{verdict: 'accept'}` to `/api/office/jobs/bag-review-77d1/review`, no override button) and rework-only with a note on Shiloh's error job; the raised hand's command and four answers (posted with the activity) and a question without answers; the vacancy panel; the org chart nesting (Parker under Morgan under Logan under the CEO, the vacancy under Cameron, the Board apart); former staff and its empty state; `configured: false`; rail key `9`. `api/contract-fixtures.test.tsx` checks the office fixture's shapes and fixture routes too, and any `docs/reference/fixtures/office*.json` the backend captures.
+- `views/Lanes.test.tsx` — rail key `7` reaches `#/projects?pane=lanes`; sections and their order, header counts (exact text), quiet collapse/expand, spaces with no lane (ambiguous ones name their candidates), row chips and counts, the next-step clamp (`clamp-2` without `block`) and its expansion, Resume / New session bodies and result messages (409/503 as errors, unreachable backend), disabled Resume for a null action, empty / error / Herdr-window-down states.
 - `test/debug.test.ts` — guards the jsdom shims xyflow needs (`ResizeObserver`, `DOMMatrixReadOnly`, `UIEvent.view`).
 
 `src/test/setup.ts` holds the xyflow jsdom shims; nodes are not draggable and
@@ -305,11 +309,8 @@ carry the `nopan` class, so clicking a node never starts a d3 pan gesture.
   `lifecycle`, `where`, `parent`, `children` on rows and `backend` / `backends` on the block — implemented
   (additive, see `docs/API_CONTRACT.md` "Implementation notes"); `HerdrAgent` / `HerdrBlock` in
   `src/api/types.ts` mirror them as optional fields.
-- `GET /api/board`: a way to map tasks to projects that does not rely on
-  `task.board === project.slug` (e.g. `project_slug` on the task). The Map/cards
-  currently use the board slug for the blocked badge.
-- `GET /api/events`: a `hello`/heartbeat event on connect so the UI can show
-  "live" immediately (today `onopen` is used).
+- ✅ `GET /api/board`: tasks carry `project_slug` (set in `_kanban_board`, `backend/heartbeat_console/app.py`). The Map and Projects blocked badges count by `project_slug` on any board, leaving staff jobs out, and show `N+` (a known count) or `?` (none known) while a board is unread (`boardUnread.ts`).
+- ✅ `GET /api/events`: a `hello` event on connect (`events.py:72`).
 
 ## Verification captured on 2026-11-06
 
@@ -338,8 +339,6 @@ rollout). The 90-day window was checked too (90 columns, labels every 10th day).
 
 - Bundle: ~790 kB JS (245 kB gzip) split into `vendor`, `flow`, `markdown`, app chunks; the Usage view added
   no dependency (~30 kB raw in the app chunk).
-- Herdr rows from hc show `unknown` for Hermes terminals whose profile lacks the
-  `program-status` plugin (the Hermes TUI emits no OSC 7501 itself); with the plugin
-  (worker-a since 2026-11-06, see `docs/HERDR.md`) the rows carry working/blocked/done.
+- Herdr rows from hc show `unknown` when a terminal reports no OSC 7501 status. `backend/heartbeat_console/background_agents.py` says Hermes reports its own status; that comes from a code comment, not a live test.
 - `docs/HERDR.md` now covers herdr-core (`hc`) as primary with the legacy `herdr`
   server as an appendix; `docs/BACKEND.md` and `docs/API_CONTRACT.md` hold the contract.

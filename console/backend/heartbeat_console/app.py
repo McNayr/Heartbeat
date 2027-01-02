@@ -8,8 +8,10 @@ polls are memoised for ``Settings.cache_ttl`` seconds.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Callable
@@ -21,13 +23,21 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from . import __version__, approvals, chat_sessions, lane_actions, lanes, office, util, voice
+from . import __version__, approvals, background_agents, board_jobs, chat_sessions, lane_actions, lanes, office, progress, runs, themes, today, tool_calls, util, vault, voice
+from . import today_overview
+from . import usage_value
+from . import checks
+from . import briefing
+from . import feed
+from . import vault_views
 from .cache import TTLCache
 from .chat_runs import ChatBusy, RunFinished, RunHub, RunsUnsupported
-from .config import Settings
+from .chat_store import RunStore
+from .config import REPO_ROOT, Settings
 from .events import EventHub, HerdrListener
+from .guard import AgentGuard, HostOriginGuard, SecurityHeaders
 from .orchestrator import (
-    APPROVAL_CHOICES,
+    REDACTED,
     ApprovalNotPending,
     ApprovalUnsupported,
     BridgeUnavailable,
@@ -37,6 +47,7 @@ from .orchestrator import (
     astream_chat,
     load_bridge,
 )
+from .sources.hermes import log_error, masked
 from .sources.registry import SOURCE_NAMES, Sources, build_sources
 from .sources.usage import USAGE_CACHE_TTL, UsageSource
 
@@ -87,6 +98,19 @@ def _event_id(value: str | None) -> int:
         return -1
 
 
+def _masked_row(row: dict[str, Any]) -> dict[str, Any]:
+    """A copy of an agent's row with the secrets in its terminal's last rows and its status line masked. The status line
+    of a prompt the page may answer stays as it is: the page sends it back as `expect`, and approve.py answers only the
+    prompt the terminal shows. That is a blocked row of kind `permission` or of no kind (ApprovalControls.tsx)."""
+    shown = dict(row)
+    if row.get("last_output"):
+        shown["last_output"] = [masked(line) for line in row["last_output"]]
+    answerable = row.get("state") == "blocked" and (row.get("blocked_kind") or "permission") == "permission"
+    if row.get("activity") and not answerable:
+        shown["activity"] = masked(row["activity"])
+    return shown
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -94,6 +118,7 @@ def create_app(
     bridge: OrchestratorBridge | None = None,
     usage: UsageSource | None = None,
     herdr_app_ls: Callable[[], str] | None = None,
+    today_repo: Path = REPO_ROOT,  # whose merges on main GET /api/today lists
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     sources = sources or build_sources(settings)
@@ -105,23 +130,32 @@ def create_app(
     herdr_app_ls = herdr_app_ls or lanes.herdr_app_ls_runner(settings.herdr_app_bin)
     cache = TTLCache(ttl=settings.cache_ttl)
     usage_cache = TTLCache(ttl=USAGE_CACHE_TTL)
+    # the limits shell out for up to 10 s, so Today takes the last reading and refreshes it behind the request
+    today_limits = today.LastKnown(lambda: usage.rate_limits())
     hub = EventHub(poll_interval=settings.poll_interval)
     listener = HerdrListener(hub, sources.herdr.events) if settings.herdr_events else None
     # the chat turns run through the orchestrator gateway's Runs API; their events live here (chat_runs.py)
-    chat_runs = RunHub(bridge, hub)
+    chat_runs = RunHub(bridge, hub, store=RunStore(settings.chat_runs_dir) if settings.chat_runs_dir else None)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         hub.bind_loop(asyncio.get_running_loop())
         if listener:
             listener.start()
+        chat_runs.recover()  # the turns of before a restart (here, not on import: it writes and starts threads)
         try:
             yield
         finally:
+            chat_runs.close()
             if listener:
                 listener.stop()
 
-    app = FastAPI(title="Heartbeat Console", version=__version__, lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
+    app = FastAPI(title="Heartbeat Console", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
+    # Host and Origin checks before anything else (guard.py): a web page in his browser can neither drive the Console
+    # with a cross-site POST nor read it through DNS rebinding. The lists come from the settings.
+    app.add_middleware(AgentGuard)  # runs after the Host and Origin checks: the last one added runs first
+    app.add_middleware(HostOriginGuard, hosts=settings.host_allowlist(), origins=settings.origin_allowlist())
+    app.add_middleware(SecurityHeaders)  # outermost, so a refusal carries the header too
     app.state.settings = settings
     app.state.sources = sources
     app.state.bridge = bridge
@@ -134,11 +168,29 @@ def create_app(
     def cached(key: str, compute):
         return cache.get_or_compute(key, compute)
 
+    # Texts of sessions, terminals and projects leave through tool_calls.without_gateway_key, at each route's return: the cached
+    # snapshots stay as read, because the Office knows an escalated prompt by its hash. When the key's file is there but
+    # cannot be read, any field may hold the key, so the whole answer is withheld and the page shows this reason. Only the
+    # briefing and the checks stay, without their records' texts, and so does what became of an approval's answer.
+    @app.exception_handler(tool_calls.RedactionUnavailable)
+    def _withheld(_request: Request, exc: tool_calls.RedactionUnavailable) -> JSONResponse:
+        return _error(503, str(exc))
+
     # ------------------------------------------------------------------ health
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        availability = cached("health", lambda: {**sources.availability(), "orchestrator": _bridge_available()})
+        availability = cached("health", lambda: {
+            **sources.availability(), "heartbeat": _heartbeat_read(), "orchestrator": _bridge_available()})
         return {"ok": True, "version": __version__, "time": util.now_iso(), "sources": availability}
+
+    def _heartbeat_read() -> bool:
+        """True only when the projects folder was listed and PROJECTS.md read: a file being there is not enough."""
+        try:
+            listed, errors = sources.heartbeat._read_check()
+        except Exception as exc:  # noqa: BLE001 - health answers whatever a source does
+            log_error(logger, "health: the Heartbeat workspace could not be checked", exc)
+            return False
+        return listed and not any(e.startswith("PROJECTS.md:") for e in errors)
 
     def _bridge_available() -> bool:
         try:
@@ -149,27 +201,47 @@ def create_app(
     # ------------------------------------------------------------------ portfolio / projects
     @app.get("/api/portfolio")
     def portfolio() -> dict[str, Any]:
-        return cached("portfolio", sources.heartbeat.portfolio)
+        return tool_calls.without_gateway_key(cached("portfolio", sources.heartbeat.portfolio))
+
+    def _no_project():
+        """A slug that was not found is a 404 only when the list could be read; else nobody can say (503)."""
+        listed, errors = sources.heartbeat._read_check()
+        if listed:
+            return _error(404, "project not found")
+        return _error(503, tool_calls.without_gateway_key(f"the project list could not be read: {'; '.join(errors)}"))
 
     @app.get("/api/projects/{slug}")
     def project(slug: str):
         detail = sources.heartbeat.project(slug)
         if detail is None:
-            return _error(404, "project not found")
-        return detail
+            return _no_project()
+        return tool_calls.without_gateway_key(detail)
 
     @app.get("/api/projects/{slug}/context")
     def project_context(slug: str):
-        ctx = sources.heartbeat.context(slug)
+        ctx = sources.heartbeat.context(slug, cached("portfolio", sources.heartbeat.portfolio)["projects"])
+        if ctx is None:  # the cached list can be a few seconds old: look once more before the 404
+            ctx = sources.heartbeat.context(slug)
         if ctx is None:
-            return _error(404, "project not found")
-        return ctx
+            return _no_project()
+        return tool_calls.without_gateway_key(ctx)
 
     # ------------------------------------------------------------------ agents
     def _agents_payload(limit: int) -> dict[str, Any]:
+        herdr = sources.herdr.agents(limit=limit)
+        # the rule the Today page uses: a Herdr that was never set up is not a failure to read it
+        never_set_up = not herdr.get("available") and runs.herdr_never_set_up()
+        # a session job's viewer tab is the job again, so it is not listed; without the job folders, nothing is dropped
+        try:
+            rows = [r for r in herdr.get("agents") or [] if isinstance(r, dict) and r.get("id")]
+            viewers = office.viewer_terminals(office.company().list_jobs(settings.dispatch_dir), rows)
+            if viewers:
+                herdr = {**herdr, "agents": [r for r in herdr["agents"] if str(r.get("id")) not in viewers]}
+        except Exception as exc:  # noqa: BLE001 - the list matters more than the tidying
+            log_error(logger, "agents: the viewer tabs could not be told apart", exc)
         return {
             "generated_at": util.now_iso(),
-            "herdr": sources.herdr.agents(limit=limit),
+            "herdr": {**herdr, "never_set_up": never_set_up},
             "hermes": {"available": sources.hermes.available(), "sessions": sources.hermes.sessions(limit=limit)},
             "claude_code": {"available": sources.claude_code.available(), "sessions": sources.claude_code.sessions(limit=limit)},
             "codex": {"available": sources.codex.available(), "sessions": sources.codex.sessions(limit=limit)},
@@ -178,7 +250,10 @@ def create_app(
 
     @app.get("/api/agents")
     def agents(limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
-        return cached(f"agents:{limit}", lambda: _agents_payload(limit))
+        shown = tool_calls.without_gateway_key(cached(f"agents:{limit}", lambda: _agents_payload(limit)))
+        # masked as in the detail below; on copies, because without a key `shown` is the snapshot
+        rows = [_masked_row(row) if isinstance(row, dict) else row for row in shown["herdr"].get("agents") or []]
+        return {**shown, "herdr": {**shown["herdr"], "agents": rows}}
 
     @app.get("/api/office")
     def office_view() -> dict[str, Any]:
@@ -187,11 +262,45 @@ def create_app(
         snapshot = cached("agents:200", lambda: _agents_payload(200))
         try:
             places = office.pane_places(_lanes(False))
-        except Exception:  # noqa: BLE001 - without the join, panes are simply not placed
-            logger.exception("office: the lanes join failed")
+        except Exception as exc:  # noqa: BLE001 - without the join, panes are simply not placed
+            log_error(logger, "office: the lanes join failed", exc)
             places = {}
-        return office.build_office(settings.company_dir, settings.dispatch_dir, snapshot, orchestrator_busy=chat_runs.any_active(),
-                                   chat_runs=chat_runs.list(active_only=True), places=places)
+        merges = cached("office:merges", lambda: today.read_merges(today_repo))
+        return tool_calls.without_gateway_key(office.build_office(
+            settings.company_dir, settings.dispatch_dir, snapshot, orchestrator_busy=chat_runs.any_active(),
+            chat_runs=chat_runs.list(active_only=True), places=places,
+            background=_background_subagents(snapshot), tick_job=today.read_tick_job(settings.hermes_home),
+            merged=lambda job: today.merged_into_main(job, merges)))
+
+    @app.get("/api/runs")
+    def runs_list() -> dict[str, Any]:
+        """Every agent run in one list (runs.py)."""
+        def compute():
+            try:
+                chats = [chat_runs.detail(r["run_id"]) or r if r["status"] in office.CHAT_ACTIVE else r
+                         for r in chat_runs.list()]  # a running turn's detail carries its helper steps
+            except Exception as exc:  # noqa: BLE001 - runs.py reports the chat source as unread
+                log_error(logger, "runs: the chat runs could not be read", exc)
+                chats = None
+            return runs.build_runs(settings.company_dir, settings.dispatch_dir, settings.hermes_home,
+                                   cached("agents:200", lambda: _agents_payload(200)), chats)
+
+        return tool_calls.without_gateway_key(cached("runs", compute))
+
+    def _background_subagents(snapshot: dict[str, Any]) -> dict[str, int]:
+        """Terminal -> running background subagents, for Hermes panes whose turn has ended (cached briefly)."""
+        block = snapshot.get("herdr") if isinstance(snapshot, dict) else None
+        rows = block.get("agents") if isinstance(block, dict) else None
+        ids = sorted(str(r["id"]) for r in rows or [] if isinstance(r, dict) and r.get("id")
+                     and (r.get("program") or r.get("kind")) == "hermes" and r.get("state") in ("done", "idle", "unknown"))
+        if not ids:
+            return {}
+        try:
+            return cached("office:background:" + ",".join(ids),
+                          lambda: background_agents.background_counts(ids, settings.hermes_home))
+        except Exception as exc:  # noqa: BLE001 - background work is a hint, never an Office failure
+            log_error(logger, "office: background subagent lookup failed", exc)
+            return {}
 
     @app.get("/api/agents/{source}/{agent_id:path}")
     def agent_detail(source: str, agent_id: str):
@@ -204,14 +313,64 @@ def create_app(
             "codex": sources.codex.session,
             "antigravity": sources.antigravity.session,
         }[source]
-        detail = lookup(agent_id)
+        try:
+            detail = tool_calls.without_gateway_key(lookup(agent_id))
+        except tool_calls.RedactionUnavailable as exc:
+            return _error(503, str(exc))
         if detail is None:
             return _error(404, "agent not found")
-        return detail
+        if tail := detail.get("transcript_tail"):
+            detail = {**detail, "transcript_tail": [{**entry, "text": masked(entry["text"])} for entry in tail]}
+        return _masked_row(detail)  # a terminal's last rows and status line, which the panel shows beside the tail
+
+    @app.get("/api/tool-calls")
+    def tool_call_lanes(minutes: int = Query(15, ge=1, le=tool_calls.MAX_MINUTES), lane: str | None = None, call: str | None = None):
+        """Every agent's recent tool calls, one lane each; with `lane` and `call`, that call with its input and output."""
+        try:
+            if lane is None and call is None:
+                found = cached(f"tool-calls:{minutes}", lambda: tool_calls.build_tool_calls(sources, minutes, time.time()))
+            else:
+                found = tool_calls.find_tool_call(sources, lane or "", call or "", time.time())
+            answer = JSONResponse(found) if found is not None else _error(404, "tool call not found")
+        except tool_calls.RedactionUnavailable as exc:
+            answer = _error(503, str(exc))
+        answer.headers["Cache-Control"] = "no-store"  # transcripts stay out of the browser's cache
+        return answer
+
+    # ------------------------------------------------------------------ today
+    @app.get("/api/today")
+    def today_view() -> dict[str, Any]:
+        """The home page: what needs the CEO, who is working, what got done and what is next (today.py)."""
+        return tool_calls.without_gateway_key(cached("today", lambda: today.build_today(
+            settings, sources.herdr.agents(limit=200, screens=False), chat_runs=chat_runs.list(), rate_limits=today_limits.get(),
+            gateway=_bridge_available(), repo=today_repo)))
+
+    # ------------------------------------------------------------------ progress
+    @app.get("/api/progress")
+    def progress_view() -> dict[str, Any]:
+        """How each project moves, from the plan folders' progress.json (progress.py)."""
+        return tool_calls.without_gateway_key(cached("progress", lambda: progress.build_progress(settings)))
 
     # ------------------------------------------------------------------ board
     @app.get("/api/board")
     def board() -> dict[str, Any]:
+        # staff dispatch jobs are joined on each read (board_jobs.py); lanes take _kanban_board(), without them
+        kanban = _kanban_board()
+        joined = board_jobs.join_board(kanban, settings.company_dir, settings.dispatch_dir,
+                                       agents=lambda: cached("agents:200", lambda: _agents_payload(200)))
+        # the join starts its own errors list, so the unreadable boards are added after it
+        # the `named-boards` entry stands for a folder, not for one board
+        unread = []
+        for b in kanban.get("boards", []):
+            if "reason" in b:  # a name from board.json need not be text, so it is formatted, not added
+                what = "the named boards" if b["slug"] == "named-boards" else f"the {b['name']} board"
+                unread.append(f"kanban: {what} could not be read: {b['reason']}")
+        # a staff card makes the board available, and then the page does not show `error`: it goes with the notes
+        if joined["available"] and not kanban.get("boards") and kanban.get("error"):
+            unread.append(f"board: {kanban['error']}")
+        return tool_calls.without_gateway_key({**joined, "errors": [*unread, *joined["errors"]]})
+
+    def _kanban_board() -> dict[str, Any]:
         def compute():
             payload = sources.hermes.board()
             homes = _project_homes()
@@ -255,7 +414,7 @@ def create_app(
         the checkpoints, the pins and the dispatch jobs are read now. A bug in the join is an errors note, not a 500."""
         inputs = lanes.gather(
             portfolio=lambda: cached("portfolio", sources.heartbeat.portfolio),
-            board=board,  # the /api/board payload: tasks carry project_slug
+            board=_kanban_board,  # kanban tasks only (they carry project_slug): lanes count dispatch jobs themselves
             herdr_app_ls=herdr_app_ls,
             # when herdr-app is down: herdr-core's terminal list (terminal.list only; agents() would read every screen)
             hc_rows=getattr(sources.herdr, "_hc_rows", None),
@@ -266,8 +425,8 @@ def create_app(
         try:
             return lanes.build_lanes(inputs)
         except Exception as exc:  # noqa: BLE001
-            logger.exception("lanes join failed")
-            errors = [*inputs.errors, f"lanes: {type(exc).__name__}: {exc}"]
+            log_error(logger, "lanes join failed", exc)
+            errors = [*inputs.errors, f"lanes: {util.safe_reason(exc)}"]
             return {"generated_at": util.now_iso(), "available": inputs.available, "errors": errors, "lanes": [], "spaces_unmatched": []}
 
     def _lanes(fresh: bool) -> dict[str, Any]:
@@ -278,12 +437,12 @@ def create_app(
     @app.get("/api/lanes")
     def lanes_overview(fresh: bool = Query(False)) -> dict[str, Any]:
         """Every lane joined to its Herdr space, checkpoint, open cards and open dispatch jobs."""
-        return _lanes(fresh)
+        return tool_calls.without_gateway_key(_lanes(fresh))
 
     @app.get("/api/lanes/{key}")
     def lane_detail(key: str, fresh: bool = Query(False)):
         """One lane by lane slug, project slug or name, or space name (``lanes.resolve_lane``)."""
-        payload = _lanes(fresh)
+        payload = tool_calls.without_gateway_key(_lanes(fresh))
         found = lanes.resolve_lane(payload["lanes"], key)
         if found.reason == "ambiguous":
             return JSONResponse({"error": "ambiguous lane", "reason": "ambiguous", "candidates": found.candidates}, status_code=409)
@@ -344,22 +503,29 @@ def create_app(
         return EventSourceResponse(generator(), ping=15)
 
     @app.post("/api/chat/approval")
-    def chat_approval(body: ApprovalRequest):
+    def chat_approval(body: ApprovalRequest, request: Request):
         """Answer the orchestrator's pending approval. A plain ``def``: the bridge call runs in the
-        threadpool while the turn's ``POST /api/chat/stream`` keeps streaming."""
-        if body.choice not in APPROVAL_CHOICES:
-            return _error(400, "choice must be one of: " + ", ".join(APPROVAL_CHOICES))
+        threadpool while the turn's ``POST /api/chat/stream`` keeps streaming. Who answered goes on record, and an
+        agent may only deny, and nobody gets a standing yes here (approvals.record_chat_answer)."""
+        if not approvals.is_answer(body.choice):
+            return _error(400, approvals.BAD_CHOICE)
         approve = getattr(bridge, "approve", None)
         if not callable(approve):
             return _error(503, "this chat bridge cannot answer approvals")
+        answer = {"run_id": body.run_id, "request_id": body.request_id, "choice": body.choice}
         try:
-            return approve(body.run_id, body.choice, request_id=body.request_id, execution_generation=body.execution_generation)
+            return approvals.record_chat_answer(request, answer, lambda: approve(
+                body.run_id, body.choice, request_id=body.request_id, execution_generation=body.execution_generation))
+        except approvals.NotAllowed as exc:
+            return _error(403, str(exc))
         except ApprovalNotPending:
             return _error(409, "no pending approval (already answered or expired)")
         except ApprovalUnsupported as exc:
             return _error(503, str(exc) or "orchestrator not configured")
         except BridgeUnavailable as exc:
             return _error(502, str(exc) or "orchestrator unreachable")
+        except OSError as exc:
+            return _error(500, str(exc))
 
     # ------------------------------------------------------------------ chat runs and history
     # The turns run on the gateway's Runs API and the hub keeps their events, so a reload or a second tab
@@ -454,12 +620,35 @@ def create_app(
             return _error(502, str(exc) or "orchestrator unreachable")
         return detail if detail is not None else _error(404, "chat not found")
 
-    # POST /api/agents/{terminal}/approval: answer a session's Hermes approval prompt in its hc
-    # terminal via scripts/approve.py (the script the orchestrator runs too); see approvals.py.
-    app.include_router(approvals.router)
+    @app.post("/api/agents/{terminal}/approval")
+    async def agent_approval(terminal: str, request: Request, body: approvals.ApprovalRequest | None = None,
+                             runner: approvals.Runner = Depends(approvals.get_runner)) -> JSONResponse:
+        """Answer a session's Hermes approval prompt in its hc terminal via scripts/approve.py (the script the orchestrator
+        runs too; see approvals.py, whose router this stands for). Its result goes out without the chat gateway's key."""
+        answer = await approvals.answer_approval(terminal, request, body, runner)
+        result = json.loads(answer.body)
+        if result.get("reason") == "expect_mismatch" and REDACTED in ((body and body.expect) or ""):
+            # the page shows the prompt without the key, and sends that back: it never matches the one on the screen
+            result["error"] = ("This prompt seems to hold the chat gateway's key, which the Console does not show, so it could "
+                               "not be matched with the one on the screen. Nothing was sent: answer it in the terminal.")
+        try:
+            result = tool_calls.without_gateway_key(result)
+        except tool_calls.KeyUnreadable:  # whether an answer went out is still said; only the error is free text
+            if result.get("error"):
+                result["error"] = f"The reason is withheld: {tool_calls.KEY_UNREADABLE}. Check the terminal."
+        return JSONResponse(result, status_code=answer.status_code)
+
     app.include_router(office.router)
     # /api/voice/*: talk with the Chief of Staff (listen with Whisper here, answer with a free voice); see voice.py.
     app.include_router(voice.router)
+    app.include_router(vault.router)  # GET /api/vault/*: read-only; see vault.py
+    app.include_router(themes.router)  # /api/themes: saved, imported and generated theme files; see themes.py
+    app.include_router(vault_views.router)  # GET /api/obsidian/*: the vault's live views; see vault_views.py
+    app.include_router(today_overview.router(settings, cache, today_repo))  # GET /api/today/overview
+    app.include_router(usage_value.router(settings, usage, today_repo))  # GET /api/usage/value
+    app.include_router(checks.router(settings))  # GET /api/health/checks: the standing checks' results
+    app.include_router(briefing.router(settings, today_repo, today_view))  # GET /api/briefing
+    app.include_router(feed.router(settings, cache, today_repo))  # GET /api/feed: the team feed; see feed.py
 
     # ------------------------------------------------------------------ root / static (mounted last)
     dist = Path(settings.frontend_dist)
@@ -486,7 +675,7 @@ def create_app(
                 "ok": True,
                 "message": f"Heartbeat Console backend is running; frontend build not found at {dist}. Build it with `cd frontend && npm run build`.",
                 "api": "/api/health",
-                "docs": "/api/docs",
+                "docs": "/api/openapi.json",
             }
 
     return app

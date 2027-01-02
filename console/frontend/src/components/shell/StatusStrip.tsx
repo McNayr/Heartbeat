@@ -4,7 +4,13 @@ import type { SourceKey } from '../../api/types'
 import { useLive } from '../../state/live'
 import { useUi } from '../../state/ui'
 import { cn } from '../../lib/cn'
+import { useUiUrlSync } from '../../lib/urlState'
+import { LivePill } from './LivePill'
+import { AskButton } from '../ask/AskButton'
 import { Kbd } from '../ui/Chip'
+import { ThemeDropdown } from '../../themes/ThemeDropdown'
+import { EffectsToggle } from '../../themes/fx/EffectsToggle'
+import { FeedbackButton } from '../feedback/FeedbackButton'
 
 const SOURCE_LABELS: Record<SourceKey, string> = {
   heartbeat: 'Heartbeat',
@@ -36,13 +42,13 @@ export function SourceDots() {
               aria-hidden
               className={cn(
                 'inline-block size-2 rounded-full ring-2 ring-canvas',
-                state === 'ok' && 'bg-active shadow-[0_0_8px_rgba(52,211,153,0.6)]',
+                state === 'ok' && 'bg-active shadow-[0_0_8px_color-mix(in_srgb,var(--color-active)_60%,transparent)]',
                 state === 'down' && 'bg-attention/80',
                 state === 'pending' && 'bg-fg-4',
                 state === 'offline' && 'bg-fg-4 outline outline-1 outline-attention/60',
               )}
             />
-            <span className={cn('hidden lg:inline', state === 'ok' ? 'text-fg-2' : 'text-fg-3')}>{SOURCE_LABELS[key]}</span>
+            <span className={cn('sr-only min-[1800px]:not-sr-only', state === 'ok' ? 'text-fg-2' : 'text-fg-3')}>{SOURCE_LABELS[key]}</span>
             <span className="sr-only">{state}</span>
           </li>
         )
@@ -56,11 +62,14 @@ export function StatusStrip() {
   const live = useLive()
   const portfolio = usePortfolio()
   const health = useHealth()
+  useUiUrlSync()
 
   return (
-    <header className="flex h-[46px] shrink-0 items-center gap-4 border-b border-line bg-panel/60 px-4 backdrop-blur-md">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span className="text-[13px] font-semibold tracking-[-0.01em] text-fg">Heartbeat Console</span>
+    // Its blur makes the bar a layer of its own, so the bar itself is raised for what opens from it to lie on the
+    // page: over the Ask drawer (z-40), under the command palette (z-60).
+    <header className="relative z-[45] flex h-[46px] shrink-0 items-center gap-4 border-b border-line bg-panel/60 px-4 backdrop-blur-md">
+      <div className="flex shrink-0 items-center gap-2.5">
+        <span className="text-[13px] font-semibold tracking-[-0.01em] whitespace-nowrap text-fg">Heartbeat Console</span>
         {portfolio.data && (
           <span
             title={`Workspace: ${portfolio.data.workspace}`}
@@ -72,10 +81,12 @@ export function StatusStrip() {
             {portfolio.data.mode}
           </span>
         )}
-        {health.data?.version && <span className="hidden font-mono text-[10.5px] text-fg-4 xl:inline">v{health.data.version}</span>}
+        {health.data?.version && <span className="hidden font-mono text-[10.5px] text-fg-4 2xl:inline">v{health.data.version}</span>}
       </div>
 
-      <div className="hidden md:block">
+      <LivePill />
+
+      <div className="hidden xl:block">
         <SourceDots />
       </div>
 
@@ -102,6 +113,11 @@ export function StatusStrip() {
           )}
         </div>
 
+        <AskButton />
+        <FeedbackButton />
+        <ThemeDropdown />
+        <EffectsToggle />
+
         <label className="relative flex items-center">
           <Search className="pointer-events-none absolute left-2 size-3.5 text-fg-3" aria-hidden />
           <input
@@ -118,7 +134,7 @@ export function StatusStrip() {
             placeholder="Search projects, agents, tasks"
             aria-label="Search"
             aria-keyshortcuts="/"
-            className="h-[30px] w-[200px] rounded-md border border-line bg-white/[0.03] pr-8 pl-7 text-[12.5px] text-fg placeholder:text-fg-4 transition-[width,border-color] duration-200 focus:w-[280px] focus:border-accent/60 focus:outline-none lg:w-[240px]"
+            className="h-[30px] w-[120px] rounded-md border border-line bg-tint/[0.03] pr-8 pl-7 text-[12.5px] text-fg placeholder:text-fg-4 transition-[width,border-color] duration-200 focus:border-accent/60 focus:outline-none xl:w-[200px] 2xl:w-[240px] 2xl:focus:w-[280px]"
           />
           <Kbd className="pointer-events-none absolute right-1.5">/</Kbd>
         </label>

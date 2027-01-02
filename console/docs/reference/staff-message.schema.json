@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Staff message v1",
+  "description": "The one JSON object in the heartbeat-message block that ends every staff report. scripts/staff_message.py reads it and also checks what a schema cannot say: option ids are unique, recommended names one of them, and no key appears twice. Optional fields may be left out or null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "status", "headline", "risk_class"],
+  "properties": {
+    "kind": {
+      "description": "blocked: work stopped until someone acts. approval: a gated action is waiting. decision: a choice, with a recommendation. fyi: nothing is needed. Case is ignored, and review and report are read as fyi. No other name is accepted.",
+      "type": "string",
+      "pattern": "^(?:[Bb][Ll][Oo][Cc][Kk][Ee][Dd]|[Aa][Pp][Pp][Rr][Oo][Vv][Aa][Ll]|[Dd][Ee][Cc][Ii][Ss][Ii][Oo][Nn]|[Ff][Yy][Ii]|[Rr][Ee][Vv][Ii][Ee][Ww]|[Rr][Ee][Pp][Oo][Rr][Tt])(?![\\s\\S])"
+    },
+    "status": {
+      "description": "How the job itself ended. partial and failed can never be accepted.",
+      "enum": ["done", "partial", "failed"]
+    },
+    "headline": {
+      "description": "One line: what the reader needs to know.",
+      "type": "string",
+      "maxLength": 120,
+      "pattern": "\\S",
+      "not": { "pattern": "[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]" }
+    },
+    "risk_class": {
+      "description": "R0 read only. R1 reversible edit in one project. R2 local but wider. R3 trust files. R4 CEO gate. The sender's own claim until code derives it.",
+      "enum": ["R0", "R1", "R2", "R3", "R4"]
+    },
+    "want": {
+      "description": "What the sender wants someone to do. Needed unless kind is fyi.",
+      "type": ["string", "null"]
+    },
+    "why": {
+      "description": "Why it is wanted. Needed unless kind is fyi.",
+      "type": ["string", "null"]
+    },
+    "if_nothing": {
+      "description": "What happens if nobody answers. Reads \"not stated\" when left out.",
+      "type": ["string", "null"]
+    },
+    "needs": {
+      "description": "Who the work goes to next: a name or slug, optionally with what they should do, or a list of those. Not checked against the staff list. One text is read as a list of one. The sender's own claim; it does not change who the message is routed to.",
+      "type": ["string", "array", "null"],
+      "items": { "type": "string", "pattern": "\\S" }
+    },
+    "options": {
+      "description": "The choices. A decision has at least two. Ids are unique.",
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "effect"],
+        "properties": {
+          "id": { "type": "string", "pattern": "\\S" },
+          "label": { "type": "string", "pattern": "\\S" },
+          "effect": { "type": "string", "pattern": "\\S" }
+        }
+      }
+    },
+    "recommended": {
+      "description": "The id of the option the sender would pick. Needed when kind is decision.",
+      "type": ["string", "null"]
+    },
+    "evidence": {
+      "description": "Files, commands and results the claim rests on, as the sender states them.",
+      "type": ["array", "null"],
+      "items": { "type": "string", "pattern": "\\S" }
+    },
+    "undo": {
+      "description": "How to take the work back.",
+      "type": ["string", "null"]
+    },
+    "not_verified": {
+      "description": "What the sender did not check. An empty list says everything was checked; leaving it out says nothing. One text is read as a list of one.",
+      "type": ["string", "array", "null"],
+      "pattern": "\\S",
+      "items": { "type": "string", "pattern": "\\S" }
+    },
+    "log_line": {
+      "description": "A line for the project's chronology, which the lead writes at merge.",
+      "type": ["string", "null"]
+    },
+    "doc_notes": {
+      "description": "What the shared docs should say, which the lead writes at merge.",
+      "type": ["string", "null"]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "pattern": "^(?:[Bb][Ll][Oo][Cc][Kk][Ee][Dd]|[Aa][Pp][Pp][Rr][Oo][Vv][Aa][Ll]|[Dd][Ee][Cc][Ii][Ss][Ii][Oo][Nn])(?![\\s\\S])" } } },
+      "then": {
+        "required": ["want", "why"],
+        "properties": {
+          "want": { "type": "string", "pattern": "\\S" },
+          "why": { "type": "string", "pattern": "\\S" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "pattern": "^[Bb][Ll][Oo][Cc][Kk][Ee][Dd](?![\\s\\S])" } } },
+      "then": { "properties": { "status": { "enum": ["partial", "failed"] } } }
+    },
+    {
+      "if": { "properties": { "kind": { "pattern": "^[Dd][Ee][Cc][Ii][Ss][Ii][Oo][Nn](?![\\s\\S])" } } },
+      "then": {
+        "required": ["options", "recommended"],
+        "properties": {
+          "options": { "type": "array", "minItems": 2 },
+          "recommended": { "type": "string", "pattern": "\\S" }
+        }
+      }
+    }
+  ]
+}

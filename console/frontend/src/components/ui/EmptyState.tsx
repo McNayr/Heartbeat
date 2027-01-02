@@ -1,6 +1,8 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Loader2, type LucideIcon } from 'lucide-react'
 import { cn } from '../../lib/cn'
+import { MASTER_CONTROL } from '../../lib/names'
 import { isApiError } from '../../api/queries'
 
 interface EmptyStateProps {
@@ -50,18 +52,88 @@ export function LoadingState({ label = 'Loading…', className }: { label?: stri
   )
 }
 
+// Relative on purpose: it is run from the Heartbeat folder, and the kit export rewrites absolute paths.
+const START = 'scripts/console_up.sh'
+
+/** Headlines for each `what` a caller passes; anything else reads "Could not read <what>." */
+const HEADLINES: Record<string, string> = {
+  'the board': 'Could not read the board.',
+  usage: 'Could not read usage.',
+  'the search': 'Could not search the vault.',
+  'the portfolio': 'Could not read the projects.',
+  project: 'Could not read this project.',
+  'project context': 'Could not read the project notes.',
+  'git history': 'Could not read the change history.',
+  agents: 'Could not read the agents.',
+  'agent detail': 'Could not read this agent.',
+  'agent runs': 'Could not read the runs.',
+  lanes: 'Could not read the lanes.',
+  'tool calls': 'Could not read the tool calls.',
+}
+
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState<boolean | null>(null)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+  return (
+    <>
+      <button type="button" onClick={() => void copy()} className="mt-1 underline underline-offset-2 hover:text-fg">
+        {copied ? 'Copied' : label}
+      </button>
+      {copied === false && <span className="ml-2">Could not copy. Select the text instead.</span>}
+    </>
+  )
+}
+
+/**
+ * A failed read: what failed in plain words, the fix when the cause is known, Try again, and the raw message and any
+ * command under Details. Try again repeats every failed read on screen, so callers pass no handler.
+ */
 export function ErrorState({ error, what, className }: { error: unknown; what: string; className?: string }) {
-  const status = isApiError(error) ? error.status : null
+  const client = useQueryClient()
+  // `fetch` rejects with a TypeError when nothing answers.
+  const offline = error instanceof TypeError
   const message = error instanceof Error ? error.message : String(error)
-  const offline = !isApiError(error)
+  // A missing or refused route gets no fix; only a server failure on the board does.
+  const boardFailed = what === 'the board' && isApiError(error) && error.status >= 500
+  const fix = offline
+    ? 'Check that the Console is running, then press Try again.'
+    : boardFailed
+      ? `Try again. If it keeps failing, tell ${MASTER_CONTROL}.`
+      : undefined
   return (
     <EmptyState
       icon={AlertTriangle}
       tone="error"
-      title={offline ? `Backend unreachable while loading ${what}` : `Could not load ${what}${status ? ` (${status})` : ''}`}
-      detail={offline ? 'The API did not answer. Start the backend and this view will recover on the next poll.' : message}
-      hint={offline ? 'cd $HEARTBEAT_HOME/console && scripts/dev.sh' : undefined}
+      title={offline ? 'The Console did not answer.' : (HEADLINES[what] ?? `Could not read ${what}.`)}
+      detail={fix}
       className={className}
-    />
+    >
+      <button
+        type="button"
+        onClick={() => void client.refetchQueries({ type: 'active', predicate: (query) => query.state.status === 'error' })}
+        className="rounded-md border border-line-strong bg-tint/5 px-2.5 py-1 text-[12px] text-fg-2 hover:text-fg"
+      >
+        Try again
+      </button>
+      <details className="w-full text-[11.5px] text-fg-3">
+        <summary className="cursor-pointer">Details</summary>
+        <pre className="mt-1 font-mono break-words whitespace-pre-wrap">{message}</pre>
+        <CopyButton text={message} label="Copy message" />
+        {offline && (
+          <>
+            <p className="mt-2">In your Heartbeat folder, run:</p>
+            <pre className="font-mono break-words whitespace-pre-wrap">{START}</pre>
+            <CopyButton text={START} label="Copy command" />
+          </>
+        )}
+      </details>
+    </EmptyState>
   )
 }

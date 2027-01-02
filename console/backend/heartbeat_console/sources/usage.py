@@ -23,7 +23,9 @@ Read-only aggregation of three stores plus one CLI:
   the day of its ``last_modified_time`` (cumulative, like Hermes rows on ``last_seen``).
 
 Dates are bucketed in the laptop's local timezone (``tz`` injectable). Nothing here raises into
-the API: missing stores, unreadable DBs, malformed lines and failing commands degrade to zeros/null.
+the API. A store that is there but cannot be read, wholly or in part (database, folder, transcript, or a
+transcript over ``MAX_FILE_BYTES``), is named in ``unread``: its totals are incomplete, not zero. Missing
+stores are not unread; malformed lines are skipped and failing commands give null.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import stat
 import sys
 import time
 from collections import defaultdict
@@ -38,7 +41,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .. import util
@@ -53,6 +56,7 @@ RATE_LIMIT_TIMEOUT_S = 10.0
 RATE_LIMIT_TTL_S = 30.0
 MAX_FILE_BYTES = 200 * 1024 * 1024
 KNOWN_COST_STATUSES = {"estimated", "included", "actual", "exact", "reported"}
+TOKEN_STORES = ("hermes", "claude_code", "codex")  # the names `unread` can hold
 
 Runner = Callable[[list[str]], str | None]
 
@@ -101,13 +105,60 @@ def _hermes_cost(status: Any, value: Any) -> float | None:
     return amount if amount > 0 else None  # legacy rows without a status: trust a positive estimate only
 
 
-def _fresh_enough(path: Path, since: float) -> bool:
-    """A transcript whose mtime predates the window (minus a day of slack) cannot hold usage inside it."""
+def _stat(path: Path) -> os.stat_result | None:
+    """None when nothing is there; raises ``OSError`` when that cannot be told."""
     try:
-        stat = path.stat()
+        return path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def _present(path: Path, is_kind: Callable[[int], bool]) -> bool:
+    """Whether a store is there. One that cannot be looked at is not proven absent."""
+    try:
+        found = _stat(path)
     except OSError:
+        return True
+    return found is not None and is_kind(found.st_mode)
+
+
+def _listing(folder: Path, failed: list[Path]) -> list[Path]:
+    """The entries of a folder; one that is there but cannot be listed goes into ``failed``."""
+    try:
+        return list(folder.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError:
+        failed.append(folder)
+        return []
+
+
+def _fresh_enough(path: Path, since: float, failed: list[Path]) -> bool:
+    """A transcript whose mtime predates the window (minus a day of slack) cannot hold usage inside it.
+    One that may, but cannot be looked at or is too large to read, goes into ``failed``."""
+    try:
+        found = _stat(path)
+    except OSError:
+        failed.append(path)
         return False
-    return stat.st_size <= MAX_FILE_BYTES and stat.st_mtime >= since - 86400
+    if found is None or not stat.S_ISREG(found.st_mode) or found.st_mtime < since - 86400:
+        return False
+    if found.st_size > MAX_FILE_BYTES:
+        failed.append(path)
+        return False
+    return True
+
+
+def _jsonl(path: Path) -> Iterator[dict[str, Any]]:
+    """Like `util.iter_jsonl`, but a file that cannot be read raises instead of looking empty (and is not cached)."""
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                obj = json.loads(line.strip())
+            except ValueError:
+                continue
+            if isinstance(obj, dict):
+                yield obj
 
 
 def system_timezone() -> tzinfo:
@@ -166,9 +217,9 @@ class UsageSource:
 
     def stores(self) -> dict[str, bool]:
         found = {
-            "hermes": self.state_db.is_file(),
-            "claude_code": (self.claude_home / "projects").is_dir(),
-            "codex": (self.codex_home / "sessions").is_dir(),
+            "hermes": _present(self.state_db, stat.S_ISREG),
+            "claude_code": _present(self.claude_home / "projects", stat.S_ISDIR),
+            "codex": _present(self.codex_home / "sessions", stat.S_ISDIR),
         }
         if self._antigravity is not None:
             found["antigravity"] = self._antigravity.db_path.is_file()
@@ -197,18 +248,21 @@ class UsageSource:
         WHERE COALESCE(u.last_seen, u.first_seen, s.started_at) >= ?
     """
 
-    def _hermes_records(self, since: float) -> list[Record]:
+    def _hermes_records(self, since: float, unread: set[str]) -> list[Record]:
         path = self.state_db
-        if not path.is_file():
-            return []
         try:
+            found = _stat(path)
+            if found is None or not stat.S_ISREG(found.st_mode):
+                return []
             con = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True, timeout=1.0)
-        except sqlite3.Error:
+        except (OSError, sqlite3.Error):
+            unread.add("hermes")
             return []
         con.row_factory = sqlite3.Row
         try:
             rows = con.execute(self._USAGE_SQL, (since,)).fetchall()
         except sqlite3.Error:
+            unread.add("hermes")
             return []
         finally:
             con.close()
@@ -240,22 +294,20 @@ class UsageSource:
         return out
 
     # ------------------------------------------------------------------ claude code
-    def _claude_files(self, since: float) -> list[Path]:
-        root = self.claude_home / "projects"
-        if not root.is_dir():
-            return []
+    def _claude_files(self, since: float, unread: set[str] | None = None) -> list[Path]:
+        # listed by hand: glob skips a folder it cannot read without a word
+        failed: list[Path] = []
         files: list[Path] = []
-        try:
-            for project in root.iterdir():
-                if not project.is_dir():
-                    continue
-                for path in project.glob("*.jsonl"):
-                    files.append(path)
-                for path in project.glob("*/subagents/*.jsonl"):
-                    files.append(path)
-        except OSError:
-            return files
-        return [p for p in files if _fresh_enough(p, since)]
+        for project in _listing(self.claude_home / "projects", failed):
+            for child in _listing(project, failed):
+                if child.name.endswith(".jsonl"):
+                    files.append(child)
+                else:
+                    files.extend(p for p in _listing(child / "subagents", failed) if p.name.endswith(".jsonl"))
+        fresh = [p for p in files if _fresh_enough(p, since, failed)]
+        if failed and unread is not None:
+            unread.add("claude_code")
+        return fresh
 
     @staticmethod
     def _parse_claude(path: Path) -> list[dict[str, Any]]:
@@ -263,7 +315,7 @@ class UsageSource:
         default_session = path.parent.parent.name if path.parent.name == "subagents" else path.stem
         seen: set[str] = set()
         out: list[dict[str, Any]] = []
-        for obj in util.iter_jsonl(path):
+        for obj in _jsonl(path):
             if obj.get("type") != "assistant":
                 continue
             message = obj.get("message")
@@ -299,10 +351,16 @@ class UsageSource:
             )
         return out
 
-    def _claude_records(self, since: float) -> list[Record]:
+    def _claude_records(self, files: list[Path], unread: set[str]) -> list[Record]:
         out: list[Record] = []
-        for path in self._claude_files(since):
-            facts = self._parse_cache.get(path, self._parse_claude) or []
+        for path in files:
+            try:
+                facts = self._parse_cache.get(path, self._parse_claude) or []
+            except FileNotFoundError:
+                continue  # deleted since it was listed
+            except OSError:
+                unread.add("claude_code")
+                continue
             for fact in facts:
                 if fact["ts"] is None:
                     continue
@@ -327,15 +385,21 @@ class UsageSource:
         return out
 
     # ------------------------------------------------------------------ codex
-    def _codex_files(self, since: float) -> list[Path]:
-        root = self.codex_home / "sessions"
-        if not root.is_dir():
-            return []
-        try:
-            files = [p for p in root.rglob("*.jsonl") if p.is_file()]
-        except OSError:
-            return []
-        return [p for p in files if _fresh_enough(p, since)]
+    def _codex_files(self, since: float, unread: set[str] | None = None) -> list[Path]:
+        failed: list[Path] = []
+        files: list[Path] = []
+
+        def unlisted(exc: OSError) -> None:
+            if not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+                failed.append(Path(str(exc.filename)))
+
+        # os.walk, not rglob: rglob skips a folder it cannot read without a word
+        for folder, _, names in os.walk(self.codex_home / "sessions", onerror=unlisted):
+            files.extend(Path(folder) / name for name in names if name.endswith(".jsonl"))
+        fresh = [p for p in files if _fresh_enough(p, since, failed)]
+        if failed and unread is not None:
+            unread.add("codex")
+        return fresh
 
     _CODEX_MARKERS = (b'"token_count"', b'"turn_context"', b'"session_meta"')
 
@@ -349,44 +413,41 @@ class UsageSource:
         last_ts: str | None = None
         last_total = -1
         calls = 0
-        try:
-            with open(path, "rb") as fh:
-                for raw in fh:
-                    if not any(marker in raw for marker in cls._CODEX_MARKERS):
-                        continue  # cheap pre-filter: tool outputs dominate the file
-                    try:
-                        obj = json.loads(raw)
-                    except ValueError:
+        with open(path, "rb") as fh:  # an OSError goes to the caller, so a failed read is not cached as "no usage"
+            for raw in fh:
+                if not any(marker in raw for marker in cls._CODEX_MARKERS):
+                    continue  # cheap pre-filter: tool outputs dominate the file
+                try:
+                    obj = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                payload = obj.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+                kind = obj.get("type")
+                if kind == "session_meta":
+                    if isinstance(payload.get("id"), str):
+                        session_id = payload["id"]
+                    if isinstance(payload.get("model_provider"), str):
+                        provider = payload["model_provider"]
+                    if isinstance(payload.get("model"), str):
+                        model = payload["model"]
+                elif kind == "turn_context":
+                    if isinstance(payload.get("model"), str):
+                        model = payload["model"]
+                elif kind == "event_msg" and payload.get("type") == "token_count":
+                    info = payload.get("info")
+                    totals = info.get("total_token_usage") if isinstance(info, dict) else None
+                    if not isinstance(totals, dict):
                         continue
-                    if not isinstance(obj, dict):
-                        continue
-                    payload = obj.get("payload")
-                    if not isinstance(payload, dict):
-                        continue
-                    kind = obj.get("type")
-                    if kind == "session_meta":
-                        if isinstance(payload.get("id"), str):
-                            session_id = payload["id"]
-                        if isinstance(payload.get("model_provider"), str):
-                            provider = payload["model_provider"]
-                        if isinstance(payload.get("model"), str):
-                            model = payload["model"]
-                    elif kind == "turn_context":
-                        if isinstance(payload.get("model"), str):
-                            model = payload["model"]
-                    elif kind == "event_msg" and payload.get("type") == "token_count":
-                        info = payload.get("info")
-                        totals = info.get("total_token_usage") if isinstance(info, dict) else None
-                        if not isinstance(totals, dict):
-                            continue
-                        total = _int(totals.get("total_tokens")) or (_int(totals.get("input_tokens")) + _int(totals.get("output_tokens")))
-                        if total > last_total:
-                            calls += 1
-                            last_total = total
-                        last = totals
-                        last_ts = obj.get("timestamp") if isinstance(obj.get("timestamp"), str) else last_ts
-        except OSError:
-            return None
+                    total = _int(totals.get("total_tokens")) or (_int(totals.get("input_tokens")) + _int(totals.get("output_tokens")))
+                    if total > last_total:
+                        calls += 1
+                        last_total = total
+                    last = totals
+                    last_ts = obj.get("timestamp") if isinstance(obj.get("timestamp"), str) else last_ts
         if last is None:
             return None
         when = util.parse_iso(last_ts)
@@ -405,10 +466,16 @@ class UsageSource:
             "reasoning": _int(last.get("reasoning_output_tokens")),
         }
 
-    def _codex_records(self, since: float) -> list[Record]:
+    def _codex_records(self, files: list[Path], unread: set[str]) -> list[Record]:
         out: list[Record] = []
-        for path in self._codex_files(since):
-            fact = self._parse_cache.get(path, self._parse_codex)
+        for path in files:
+            try:
+                fact = self._parse_cache.get(path, self._parse_codex)
+            except FileNotFoundError:
+                continue  # deleted since it was listed
+            except OSError:
+                unread.add("codex")
+                continue
             if not fact or fact["ts"] is None:
                 continue
             out.append(
@@ -432,8 +499,12 @@ class UsageSource:
         return out
 
     # ------------------------------------------------------------------ records → report
-    def _records(self, since: float) -> list[Record]:
-        return self._hermes_records(since) + self._claude_records(since) + self._codex_records(since)
+    def _records(self, since: float, unread: set[str] | None = None) -> list[Record]:
+        """The records since `since`; `unread` collects the stores that could not be read, wholly or in part."""
+        unread = set() if unread is None else unread
+        claude, codex = self._claude_files(since, unread), self._codex_files(since, unread)
+        self._parse_cache.reserve([*claude, *codex])  # both stores share the cache
+        return self._hermes_records(since, unread) + self._claude_records(claude, unread) + self._codex_records(codex, unread)
 
     def usage(self, days: int = DEFAULT_DAYS) -> dict[str, Any]:
         days = max(1, min(int(days), MAX_DAYS))
@@ -441,7 +512,8 @@ class UsageSource:
         start = today - timedelta(days=days - 1)
         start_epoch = datetime.combine(start, datetime.min.time(), tzinfo=self._tz).timestamp()
         dated: list[tuple[date, Record]] = []
-        for rec in self._records(start_epoch - 86400):
+        unread: set[str] = set()
+        for rec in self._records(start_epoch - 86400, unread):
             day = self._local_date(rec.ts)
             if day is not None and start <= day <= today:
                 dated.append((day, rec))
@@ -452,6 +524,7 @@ class UsageSource:
             "window_end": today.isoformat(),
             "timezone": str(self._tz),
             "stores": self.stores(),
+            "unread": [name for name in TOKEN_STORES if name in unread],
             "totals": self._totals(dated),
             "by_model": self._by_model(dated),
             "by_day": self._by_day(dated),

@@ -66,6 +66,52 @@ def result(lane: str | None = None, project: str | None = None, *, error: str, r
     }
 
 
+# the fields of a script's result that say what happened: flags, ids and names, never a sentence
+WHAT_HAPPENED = frozenset({"ok", "action", "reason", "slug", "job", "verdict", "by", "stage", "lane", "project", "space_id",
+                           "tab_id", "terminal", "running_jobs", "stopped_jobs"})
+
+
+def without_key(result: dict[str, Any]) -> dict[str, Any]:
+    """A script's result as a button answers it: without the chat gateway's key. While that key cannot be read, any text
+    may hold it, so the texts are withheld and what happened to the action is still said (as app.py does for an
+    approval's answer): a 503 would hide that the action had already been taken."""
+    from . import tool_calls  # here, because tool_calls imports office.py, which imports this module
+
+    try:
+        return tool_calls.without_gateway_key(result)
+    except tool_calls.KeyUnreadable:
+        pass
+    # numbers, flags and null hold no key; of the rest only WHAT_HAPPENED stays
+    kept = {name: value if name in WHAT_HAPPENED or value is None or isinstance(value, (bool, int, float))
+            else [] if isinstance(value, list) else None
+            for name, value in result.items()}
+    if result.get("ok") is True:
+        done = "It was done. What was said about it is"
+    else:  # not "it failed": a step that was not answered in time may still have happened
+        done = "It did not report success, and it may still have acted: check before trying again. The reason is"
+    message = f"{done} withheld: {tool_calls.KEY_UNREADABLE}."
+    if left := result.get("running_jobs"):
+        message += f" {len(left)} job(s) still running or not closed."
+    kept["message"] = message
+    if result.get("error"):
+        kept["error"] = message
+    return kept
+
+
+def output_end(printed: str) -> str:
+    """The end of what a script printed when it gave no result, without the chat gateway's key. The key goes before the
+    cut, which could otherwise leave its last part."""
+    from . import tool_calls
+
+    if not printed.strip():
+        return "no output"
+    try:
+        printed = tool_calls.without_gateway_key(printed)
+    except tool_calls.KeyUnreadable:
+        return f"what it printed is withheld: {tool_calls.KEY_UNREADABLE}"
+    return printed.strip()[-300:]
+
+
 def script_result(stdout: str) -> dict[str, Any] | None:
     """The JSON object lanes.py printed, else None: all of stdout, its last line, or (pretty-printed after other
     output) everything from the last line that opens an object."""
@@ -120,6 +166,6 @@ async def resume(key: str, body: ResumeRequest, lanes_payload: Callable[[], dict
         return JSONResponse(result(lane, project, error=f"could not run lanes.py: {exc}", reason="error"), status_code=502)
     parsed = script_result(done.stdout)
     if parsed is None:
-        detail = (done.stderr or done.stdout or "").strip()[-300:] or "no output"
+        detail = output_end(done.stderr or done.stdout or "")
         return JSONResponse(result(lane, project, error=f"lanes.py gave no result (exit {done.returncode}): {detail}", reason="error"), status_code=502)
-    return JSONResponse(parsed, status_code=STATUS_BY_EXIT.get(done.returncode, 502))
+    return JSONResponse(without_key(parsed), status_code=STATUS_BY_EXIT.get(done.returncode, 502))

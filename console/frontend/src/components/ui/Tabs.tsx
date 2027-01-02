@@ -35,7 +35,7 @@ export function Tabs<K extends string>({ items, value, onChange, label, size = '
     el?.focus()
   }
   return (
-    <div role="tablist" aria-label={label} className={cn('flex items-center gap-1 rounded-lg bg-white/[0.03] p-0.5', className)}>
+    <div role="tablist" aria-label={label} className={cn('flex items-center gap-1 rounded-lg bg-tint/[0.03] p-0.5', className)}>
       {items.map((it, idx) => {
         const active = it.key === value
         return (
@@ -53,14 +53,14 @@ export function Tabs<K extends string>({ items, value, onChange, label, size = '
             className={cn(
               'inline-flex items-center gap-1.5 rounded-md border border-transparent font-medium whitespace-nowrap transition-colors duration-150',
               size === 'md' ? 'h-7 px-2.5 text-[12.5px]' : 'h-6 px-2 text-[11.5px]',
-              active ? 'border-line-strong bg-elevated text-fg shadow-sm' : 'text-fg-3 hover:bg-white/[0.04] hover:text-fg-2',
+              active ? 'border-line-strong bg-elevated text-fg shadow-sm' : 'text-fg-3 hover:bg-tint/[0.04] hover:text-fg-2',
               it.disabled && 'opacity-40',
             )}
           >
             {it.dotColor && <span aria-hidden className="size-1.5 rounded-full" style={{ background: it.dotColor }} />}
             {it.label}
             {it.count != null && (
-              <span className={cn('rounded-full px-1.5 font-mono text-[10px] leading-4', active ? 'bg-white/10 text-fg-2' : 'bg-white/5 text-fg-3')}>
+              <span className={cn('rounded-full px-1.5 font-mono text-[10px] leading-4', active ? 'bg-tint/10 text-fg-2' : 'bg-tint/5 text-fg-3')}>
                 {it.count}
               </span>
             )}

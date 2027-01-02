@@ -9,6 +9,7 @@
  */
 import { resolveFixture, type FixtureResult } from '../fixtures'
 import { resolveChatFixture } from '../fixtures/chat'
+import { normalizeToday } from './today'
 import type {
   AgentDetail,
   AgentSource,
@@ -87,6 +88,26 @@ async function parseBody(res: Response): Promise<unknown> {
   }
 }
 
+/** A hung read has failed by now, so the next poll can ask again. The server gives up a stuck shared build after about 60 s. */
+const READ_TIMEOUT_MS = 75_000
+
+/**
+ * `fetch` for reads only, never for what sends, answers or approves. The limit covers the body too, which is read here.
+ * An abort by the caller's own `signal` stays an abort.
+ */
+export async function fetchRead(url: string, init?: RequestInit): Promise<Response> {
+  const limit = AbortSignal.timeout(READ_TIMEOUT_MS)
+  const signal = init?.signal ? AbortSignal.any([init.signal, limit]) : limit
+  try {
+    const res = await fetch(url, { ...init, signal })
+    const text = await res.text()
+    return new Response(text || null, res)
+  } catch (e) {
+    if (limit.aborted && !init?.signal?.aborted) throw new Error(`The Console did not answer within ${READ_TIMEOUT_MS / 1000} seconds.`)
+    throw e
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = init?.method ?? 'GET'
   if (usingFixtures()) {
@@ -94,10 +115,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     if (status >= 400) throw new ApiError(status, path, body)
     return structuredClone(body) as T
   }
-  const res = await fetch(`${apiBase()}${path}`, {
+  const url = `${apiBase()}${path}`
+  const options: RequestInit = {
     ...init,
     headers: { accept: 'application/json', ...(init?.body ? { 'content-type': 'application/json' } : {}), ...init?.headers },
-  })
+  }
+  const res = await (method === 'GET' ? fetchRead(url, options) : fetch(url, options))
   const body = await parseBody(res)
   if (!res.ok) throw new ApiError(res.status, path, body)
   return body as T
@@ -152,6 +175,7 @@ export function normalizeBoard(raw: Partial<BoardResponse> | null | undefined): 
     available: r.available ?? false,
     error: r.error ?? null,
     boards: r.boards ?? [],
+    errors: r.errors ?? [],
     tasks: (r.tasks ?? []).map((t) => ({
       ...t,
       parents: t.parents ?? [],
@@ -224,6 +248,7 @@ export function normalizeUsage(raw: Partial<UsageResponse> | null | undefined): 
       errors: rl.errors ?? {},
     },
     antigravity: normalizeAntigravityUsage(r.antigravity),
+    unread: Array.isArray(r.unread) ? r.unread.filter((s) => typeof s === 'string') : [],
   }
 }
 
@@ -378,6 +403,9 @@ export function normalizeOffice(raw: Partial<Office> | null | undefined): Office
     alumni: r.alumni ?? [],
     visitors: r.visitors ?? [],
     events: r.events ?? [],
+    needs_you: Array.isArray(r.needs_you) ? r.needs_you : null,
+    unread: Array.isArray(r.unread) ? r.unread : [],
+    record_missing: r.record_missing === true,
   }
 }
 
@@ -431,6 +459,9 @@ const staffPath = (slug: string, action: 'fire' | 'pause' | 'resume') => `/api/o
 
 export const api = {
   health: () => request<Health>('/api/health'),
+
+  /** The home page's snapshot. */
+  today: async () => normalizeToday(await request<unknown>('/api/today')),
 
   portfolio: async () => normalizePortfolio(await request<Portfolio>('/api/portfolio')),
 

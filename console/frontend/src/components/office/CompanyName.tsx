@@ -89,7 +89,7 @@ export function StartCompanyForm() {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="For example: Acme Repairs"
-          className="mt-1 w-full rounded-md border border-line-strong bg-black/30 px-2.5 py-2 text-[13px] text-fg placeholder:text-fg-4 focus:border-accent/60 focus:outline-none"
+          className="mt-1 w-full rounded-md border border-line-strong bg-well/30 px-2.5 py-2 text-[13px] text-fg placeholder:text-fg-4 focus:border-accent/60 focus:outline-none"
         />
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -172,19 +172,19 @@ export function CompanyName({ name }: { name: string }) {
             maxLength={MAX_NAME}
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            className="w-[220px] rounded-md border border-line-strong bg-black/30 px-2 py-0.5 text-[12.5px] text-fg focus:border-accent/60 focus:outline-none"
+            className="w-[220px] rounded-md border border-line-strong bg-well/30 px-2 py-0.5 text-[12.5px] text-fg focus:border-accent/60 focus:outline-none"
           />
           <button type="submit" aria-label="Save the new name" disabled={!canSave} className="rounded-md border border-accent/50 bg-accent-soft px-2 py-0.5 text-[12px] font-medium text-fg enabled:hover:bg-accent/25 disabled:cursor-not-allowed disabled:opacity-45">
             {busy ? 'Saving…' : 'Save'}
           </button>
-          <button type="button" disabled={busy} onClick={close} className="rounded-md border border-line-strong bg-white/5 px-2 py-0.5 text-[12px] text-fg-2 enabled:hover:text-fg disabled:opacity-45">
+          <button type="button" disabled={busy} onClick={close} className="rounded-md border border-line-strong bg-tint/5 px-2 py-0.5 text-[12px] text-fg-2 enabled:hover:text-fg disabled:opacity-45">
             Cancel
           </button>
         </form>
       ) : (
         <>
           <span className="text-[12.5px] font-medium text-fg-2">{name}</span>
-          <button type="button" aria-label={`Rename ${name}`} onClick={open} className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-white/5 px-1.5 py-0.5 text-[11px] text-fg-3 transition-colors duration-150 hover:border-accent/50 hover:text-fg">
+          <button type="button" aria-label={`Rename ${name}`} onClick={open} className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-tint/5 px-1.5 py-0.5 text-[11px] text-fg-3 transition-colors duration-150 hover:border-accent/50 hover:text-fg">
             <Pencil className="size-3" aria-hidden />
             Rename
           </button>

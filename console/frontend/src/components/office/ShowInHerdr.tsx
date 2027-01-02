@@ -7,7 +7,7 @@ import { MonitorUp } from 'lucide-react'
 import { showInHerdr } from '../../api/queries'
 import { cn } from '../../lib/cn'
 
-export function ShowInHerdrButton({ terminal, what, className }: { terminal: string; what: string; className?: string }) {
+export function ShowInHerdrButton({ terminal, what, className, disabled = false }: { terminal: string; what: string; className?: string; disabled?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null)
   const click = async () => {
@@ -24,7 +24,7 @@ export function ShowInHerdrButton({ terminal, what, className }: { terminal: str
   }
   return (
     <span className={cn('office-herdr', className)}>
-      <button type="button" className="office-herdr-btn" aria-label={`Show ${what} in Herdr`} disabled={busy} onClick={() => void click()}>
+      <button type="button" className="office-herdr-btn" aria-label={`Show ${what} in Herdr`} disabled={disabled || busy} onClick={() => void click()}>
         <MonitorUp className="size-3" aria-hidden />
         {busy ? 'Showing…' : 'Show in Herdr'}
       </button>

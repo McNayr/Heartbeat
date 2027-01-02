@@ -11,12 +11,13 @@ Reads the Heartbeat workspace read-only:
   the ``Do Not Assume`` section;
 * the handoff pack in each project home (README / CURRENT_STATE|RESUME / SESSION_SAVE /
   TODO / CHRONOLOGY at the root or under ``docs/``, ``todo/``, ``chronology/``);
-* ``git -C <home>`` with a short timeout (null on failure).
+* ``git -C <home>`` with a short timeout (a failed command reads as null, never as clean or empty).
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -351,19 +352,45 @@ def _git(home: Path, *args: str) -> str | None:
     return out.strip() if out is not None else None
 
 
-def _git_base(home: Path | str | None) -> tuple[Path, str, bool] | None:
+def _may_be_repository(root: Path) -> bool:
+    """False only when no folder from here up has a ``.git``: git's failure then means there is no repository."""
+    here = root.resolve()
+    for folder in (here, *here.parents):
+        try:
+            (folder / ".git").stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return True  # it cannot be looked at, so nobody can say
+        return True
+    return False
+
+
+def _git_base(home: Path | str | None) -> tuple[Path | None, str, bool | None] | None:
+    """(folder, branch, dirty), or None without a repository. A repository git could not open has no folder here."""
     if not home:
         return None
     root = Path(home)
     if not root.is_dir():
         return None
     inside = _git(root, "rev-parse", "--is-inside-work-tree")
+    if inside is None and _may_be_repository(root):
+        return None, "unknown", None
     if inside != "true":
         return None
-    branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD") or "HEAD"
+    # rev-parse fails before the first commit, where symbolic-ref still names the branch
+    branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD") or _git(root, "symbolic-ref", "--short", "-q", "HEAD") or "unknown"
     status = _git(root, "status", "--porcelain", "--untracked-files=normal")
-    dirty = bool(status) if status is not None else False
-    return root, branch, dirty
+    return root, branch, None if status is None else bool(status)
+
+
+def _has_no_commit_yet(root: Path) -> bool:
+    """``git log`` also fails before the first commit: true only if HEAD names a branch that has no ref at all."""
+    ref = _git(root, "symbolic-ref", "-q", "HEAD")
+    if not ref or _git(root, "for-each-ref", "--format=%(objectname)", ref) != "":
+        return False
+    path = _git(root, "rev-parse", "--git-path", ref)
+    return bool(path) and not (root / path).exists()  # a broken ref has its file and is not listed
 
 
 def git_info(home: Path | str | None) -> dict[str, Any] | None:
@@ -371,8 +398,21 @@ def git_info(home: Path | str | None) -> dict[str, Any] | None:
     if base is None:
         return None
     root, branch, dirty = base
-    last = _git(root, "log", "-1", "--format=%cI")
+    last = _git(root, "log", "-1", "--format=%cI") if root else None
     return {"branch": branch, "dirty": dirty, "last_commit_at": util.normalise_iso(last) if last else None}
+
+
+def _last_commits(root: Path, count: int) -> list[dict[str, str]] | None:
+    """The newest commits, or None when they could not be read."""
+    log = _git(root, "log", f"-{count}", "--format=%h%x1f%cI%x1f%s")
+    if log is None:
+        return [] if _has_no_commit_yet(root) else None
+    commits = []
+    for line in log.splitlines():
+        parts = line.split("\x1f")
+        if len(parts) == 3:
+            commits.append({"hash": parts[0], "date": util.normalise_iso(parts[1]) or parts[1], "subject": parts[2]})
+    return commits
 
 
 def git_context(home: Path | str | None, count: int = 10) -> dict[str, Any] | None:
@@ -380,13 +420,7 @@ def git_context(home: Path | str | None, count: int = 10) -> dict[str, Any] | No
     if base is None:
         return None
     root, branch, dirty = base
-    log = _git(root, "log", f"-{count}", "--format=%h%x1f%cI%x1f%s") or ""
-    commits = []
-    for line in log.splitlines():
-        parts = line.split("\x1f")
-        if len(parts) == 3:
-            commits.append({"hash": parts[0], "date": util.normalise_iso(parts[1]) or parts[1], "subject": parts[2]})
-    return {"branch": branch, "dirty": dirty, "last_commits": commits}
+    return {"branch": branch, "dirty": dirty, "last_commits": _last_commits(root, count) if root else None}
 
 
 # --------------------------------------------------------------------------- source
@@ -419,11 +453,36 @@ class HeartbeatSource:
             packet = build_packet_from_briefs(self.workspace)
         return packet
 
+    # -- what could not be read
+    def _read_check(self) -> tuple[bool, list[str]]:
+        """(whether the project list could be read, ``"<what>: <kind of error>"`` for each thing that could not be).
+        The readers below take an unreadable folder or file for an empty one, so each is tried here."""
+        errors: list[str] = []
+
+        def readable(what: str, read: Callable[[], object], optional: bool = False) -> bool:
+            try:
+                read()
+            except OSError as exc:
+                if not (optional and isinstance(exc, FileNotFoundError)):
+                    errors.append(f"{what}: {util.safe_reason(exc)}")
+                return False
+            return True
+
+        projects_dir = self.workspace / "projects"
+        names: list[str] = []
+        listed = readable("projects folder", lambda: names.extend(os.listdir(projects_dir)))
+        readable("PROJECTS.md", (self.workspace / "PROJECTS.md").read_bytes)
+        readable("AUTONOMY.md", (self.workspace / "AUTONOMY.md").read_bytes, optional=True)
+        for name in sorted(names):
+            if _is_brief(projects_dir / name):
+                readable(f"projects/{name}", (projects_dir / name).read_bytes)
+        return listed and self.available(), errors
+
     # -- projects
-    def _projects(self) -> list[dict[str, Any]]:
+    def _projects(self, packet: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         if not self.available():
             return []
-        packet = self._packet()
+        packet = packet or self._packet()
         reg = parse_registry(util.read_text(self.workspace / "PROJECTS.md") or "")
         autonomy = parse_autonomy(util.read_text(self.workspace / "AUTONOMY.md") or "")
         projects: list[dict[str, Any]] = []
@@ -436,8 +495,10 @@ class HeartbeatSource:
             if slug in seen:
                 continue
             seen.add(slug)
-            text = util.read_text(path) or ""
-            brief = parse_brief(text)
+            text = util.read_text(path)
+            brief = parse_brief(text or "")
+            # Without the brief the project's name is only its file's, which may miss its AUTONOMY.md row.
+            level_known = text is not None and (bool(autonomy.levels) or autonomy.default is not None)
             status, priority = reg.status_of(path.name)
             name = item.get("display_name") or brief.display_name or path.stem
             home = brief.root or reg.homes.get(name) or reg.homes.get(brief.title) or None
@@ -460,24 +521,27 @@ class HeartbeatSource:
                     "next_moves": _bullets(next_text) if next_text else [],
                     "do_not_assume": brief.do_not_assume,
                     "last_review": brief.last_review,
-                    "autonomy_level": autonomy.level_for(name) if (autonomy.levels or autonomy.default is not None) else None,
+                    "autonomy_level": autonomy.level_for(name) if level_known else None,
                     "git": git_info(home),
                 }
             )
         return projects
 
     def portfolio(self) -> dict[str, Any]:
-        packet = self._packet() if self.available() else {}
+        listed, errors = self._read_check()
+        packet = self._packet() if listed else {}
         return {
             "generated_at": util.now_iso(),
             "workspace": str(self.workspace),
             "mode": (packet.get("mode") or self.mode) if packet else self.mode,
             "open_first": packet.get("open_first", []) if packet else [],
-            "projects": self._projects(),
+            "projects": self._projects(packet) if listed else [],
+            "available": listed,
+            "errors": errors,
         }
 
-    def _find(self, slug: str) -> dict[str, Any] | None:
-        for project in self._projects():
+    def _find(self, slug: str, projects: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+        for project in self._projects() if projects is None else projects:
             if project["slug"] == slug:
                 return project
         return None
@@ -488,8 +552,9 @@ class HeartbeatSource:
             return None
         return {**project, "handoff": find_handoff_pack(project["home"])}
 
-    def context(self, slug: str) -> dict[str, Any] | None:
-        project = self._find(slug)
+    def context(self, slug: str, projects: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+        """``projects`` is a portfolio's list already read; without it every project is read."""
+        project = self._find(slug, projects)
         if project is None:
             return None
         handoff = find_handoff_pack(project["home"])

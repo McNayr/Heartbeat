@@ -18,6 +18,7 @@ from typing import Any, Callable
 from .chat_runs import LABEL_MAX, NOTE_MAX, RESULT_MAX, RunHub, _cut, _is_int, _number, _text, readable_result
 from .chat_subject import chat_subject
 from .orchestrator import RunRefused, _one_line
+from .sources.hermes import log_error
 
 logger = logging.getLogger(__name__)
 LaneRows = Callable[[], list[dict[str, Any]]]  # GET /api/lanes rows (the app's cached join)
@@ -113,8 +114,8 @@ def _subject(title: str, first_user: Any, lanes: LaneRows | None) -> dict[str, A
         return None
     try:
         return chat_subject(title, first_user if isinstance(first_user, str) else "", lanes())
-    except Exception:  # noqa: BLE001 - the subject is a hint: a broken lanes join must not break the chat
-        logger.exception("chat subject failed")
+    except Exception as exc:  # noqa: BLE001 - the subject is a hint: a broken lanes join must not break the chat
+        log_error(logger, "chat subject failed", exc)
         return None
 
 

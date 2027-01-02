@@ -1,0 +1,929 @@
+/*
+ * Built-in themes. Token names are declared in src/index.css (@theme); the values live here, under
+ * html[data-theme][data-mode] (set before first paint by the inline script in index.html).
+ * themes.test.ts reads this file and checks contrast (WCAG AA) for every built-in in both modes.
+ *
+ * Status colours are fixed per mode and identical in every theme: green (active), amber (unranked, "waiting
+ * for you") and red (attention). Keep values as #rrggbb / rgba() so the test can read them.
+ */
+
+/* ------------------------------------------------------------------ halo, dark (also the fallback) */
+:root,
+html[data-theme='halo'][data-mode='dark'] {
+  color-scheme: dark;
+
+  --color-canvas: #020511;
+  --color-panel: #060d22;
+  --color-elevated: #0a1634;
+  --color-hover: #0f2045;
+  --color-line: rgba(170, 196, 255, 0.13);
+  --color-line-strong: rgba(170, 196, 255, 0.24);
+
+  --color-fg: #f4f5ef;
+  --color-fg-2: #afbbd4;
+  --color-fg-3: #96a4c3;
+  --color-fg-4: #8796b6;
+
+  --color-accent: #d4ff2a;
+  --color-accent-strong: #e4ff7a;
+  --color-accent-soft: rgba(212, 255, 42, 0.12);
+
+  --color-active: #34d399;
+  --color-unranked: #fbbf24;
+  --color-paused: #8593a8;
+
+  --color-attention: #ff6b85;
+  --color-attention-soft: rgba(255, 107, 133, 0.16);
+  --color-running: #4ed6ea;
+  --color-review: #b9a0ff;
+  --color-done: #8cb8ff;
+  --color-ready: #38bdf8;
+  --color-idle: #64748b;
+  --color-unknown: #6b6b76;
+  --color-tool: #ff9e45;
+
+  /* tint: hover and fill overlays. well: inputs and code. scrim: behind dialogs. */
+  --color-tint: #ffffff;
+  --color-well: #000000;
+  --color-scrim: #000000;
+  --color-on-accent: #020511;
+  --color-on-attention: #1a0308;
+
+  --color-glow: #aac4ff;
+  --glass-bg: rgba(170, 196, 255, 0.035);
+  --glass-edge: rgba(255, 255, 255, 0.03);
+  --shadow-color: rgba(0, 0, 0, 0.9);
+}
+
+/* ------------------------------------------------------------------ halo, light */
+html[data-theme='halo'][data-mode='light'] {
+  color-scheme: light;
+
+  --color-canvas: #dfe8fa;
+  --color-panel: #ebf1fc;
+  --color-elevated: #f4f7fd;
+  --color-hover: #d4def2;
+  --color-line: rgba(10, 20, 48, 0.13);
+  --color-line-strong: rgba(10, 20, 48, 0.24);
+
+  --color-fg: #0a1430;
+  --color-fg-2: #35466e;
+  --color-fg-3: #40507a;
+  --color-fg-4: #4c5c80;
+
+  --color-accent: #4f6900;
+  --color-accent-strong: #3c5000;
+  --color-accent-soft: rgba(79, 105, 0, 0.12);
+
+  --color-active: #05603f;
+  --color-unranked: #7a4a00;
+  --color-paused: #4a5670;
+
+  --color-attention: #980c28;
+  --color-attention-soft: rgba(152, 12, 40, 0.14);
+  --color-running: #05606e;
+  --color-review: #6b2fb5;
+  --color-done: #2846a8;
+  --color-ready: #075985;
+  --color-idle: #56627a;
+  --color-unknown: #6b7280;
+  --color-tool: #8a4200;
+
+  --color-tint: #0a1430;
+  --color-well: #ffffff;
+  --color-scrim: #0a1430;
+  --color-on-accent: #ffffff;
+  --color-on-attention: #ffffff;
+
+  --color-glow: #2f5bd8;
+  --glass-bg: rgba(255, 255, 255, 0.55);
+  --glass-edge: rgba(255, 255, 255, 0.7);
+  --shadow-color: rgba(10, 20, 48, 0.22);
+}
+
+/* ------------------------------------------------------------------ Classic, dark (the original palette) */
+html[data-theme='classic'][data-mode='dark'] {
+  color-scheme: dark;
+
+  --color-canvas: #07080a;
+  --color-panel: #0e1013;
+  --color-elevated: #15181d;
+  --color-hover: #1b1f26;
+  --color-line: rgba(255, 255, 255, 0.07);
+  --color-line-strong: rgba(255, 255, 255, 0.13);
+
+  --color-fg: #f2f4f7;
+  --color-fg-2: #aeb6c2;
+  --color-fg-3: #959dab;
+  --color-fg-4: #858d9a;
+
+  --color-accent: #7c8cff;
+  --color-accent-strong: #9aa6ff;
+  --color-accent-soft: rgba(124, 140, 255, 0.14);
+
+  --color-active: #34d399;
+  --color-unranked: #fbbf24;
+  --color-paused: #8593a8;
+
+  --color-attention: #ff6b85;
+  --color-attention-soft: rgba(255, 107, 133, 0.16);
+  --color-running: #22d3ee;
+  --color-review: #c084fc;
+  --color-done: #818cf8;
+  --color-ready: #38bdf8;
+  --color-idle: #64748b;
+  --color-unknown: #6b6b76;
+  --color-tool: #f59e0b;
+
+  --color-tint: #ffffff;
+  --color-well: #000000;
+  --color-scrim: #000000;
+  --color-on-accent: #07080a;
+  --color-on-attention: #1a0308;
+
+  --color-glow: #7c8cff;
+  --glass-bg: rgba(255, 255, 255, 0.025);
+  --glass-edge: rgba(255, 255, 255, 0.03);
+  --shadow-color: rgba(0, 0, 0, 0.9);
+}
+
+/* ------------------------------------------------------------------ Classic, light */
+html[data-theme='classic'][data-mode='light'] {
+  color-scheme: light;
+
+  --color-canvas: #f4f5f7;
+  --color-panel: #fbfbfc;
+  --color-elevated: #ffffff;
+  --color-hover: #e9ebf0;
+  --color-line: rgba(17, 24, 39, 0.11);
+  --color-line-strong: rgba(17, 24, 39, 0.2);
+
+  --color-fg: #14171c;
+  --color-fg-2: #3a4250;
+  --color-fg-3: #4b5463;
+  --color-fg-4: #5f6877;
+
+  --color-accent: #4450c8;
+  --color-accent-strong: #363fa8;
+  --color-accent-soft: rgba(68, 80, 200, 0.11);
+
+  --color-active: #05603f;
+  --color-unranked: #7a4a00;
+  --color-paused: #4a5670;
+
+  --color-attention: #980c28;
+  --color-attention-soft: rgba(152, 12, 40, 0.14);
+  --color-running: #05606e;
+  --color-review: #6b2fb5;
+  --color-done: #2846a8;
+  --color-ready: #075985;
+  --color-idle: #56627a;
+  --color-unknown: #6b7280;
+  --color-tool: #8a4200;
+
+  --color-tint: #111827;
+  --color-well: #ffffff;
+  --color-scrim: #111827;
+  --color-on-accent: #ffffff;
+  --color-on-attention: #ffffff;
+
+  --color-glow: #4450c8;
+  --glass-bg: rgba(255, 255, 255, 0.7);
+  --glass-edge: rgba(255, 255, 255, 0.8);
+  --shadow-color: rgba(17, 24, 39, 0.2);
+}
+
+/* ------------------------------------------------------------------ Style tokens, off by default.
+ * Read by the glass, text-micro and label-caps utilities and by body in index.css. Radii default in @theme. */
+:root {
+  --glow-strength: 0%;
+  --glow-line: 0 0 0 0 transparent;
+  --grid-strength: 0%;
+  --grid-pattern: none;
+  --label-font: var(--font-sans);
+  --label-case: uppercase;
+  --label-tracking: 0.08em;
+  --label-caps-tracking: 0.05em;
+  --focus-radius: 6px;
+}
+
+/* ------------------------------------------------------------------ Grid pack:
+ * thin glowing accent lines, sharp corners, a faint grid floor, lower-case mono labels. Colours and shapes
+ * only, all our own. Display names live in names.ts. */
+
+/* grid-encom: cool cyan and white. */
+html[data-theme='grid-encom'][data-mode='dark'] {
+  color-scheme: dark;
+
+  --color-canvas: #01060a;
+  --color-panel: #05111a;
+  --color-elevated: #091a26;
+  --color-hover: #0e222f;
+  --color-line: rgba(95, 225, 255, 0.24);
+  --color-line-strong: rgba(95, 225, 255, 0.46);
+
+  --color-fg: #f2fbff;
+  --color-fg-2: #b6ccd9;
+  --color-fg-3: #99b2c1;
+  --color-fg-4: #8aa2b2;
+
+  --color-accent: #5fe1ff;
+  --color-accent-strong: #b0efff;
+  --color-accent-soft: rgba(95, 225, 255, 0.12);
+
+  --color-active: #34d399;
+  --color-unranked: #fbbf24;
+  --color-paused: #8593a8;
+
+  --color-attention: #ff6b85;
+  --color-attention-soft: rgba(255, 107, 133, 0.16);
+  --color-running: #4ed6ea;
+  --color-review: #b9a0ff;
+  --color-done: #8cb8ff;
+  --color-ready: #38bdf8;
+  --color-idle: #64748b;
+  --color-unknown: #6b6b76;
+  --color-tool: #ff9e45;
+
+  --color-tint: #ffffff;
+  --color-well: #000000;
+  --color-scrim: #000000;
+  --color-on-accent: #01060a;
+  --color-on-attention: #1a0308;
+
+  --color-glow: #5fe1ff;
+  --glass-bg: rgba(95, 225, 255, 0.03);
+  --glass-edge: rgba(255, 255, 255, 0.03);
+  --shadow-color: rgba(0, 0, 0, 0.9);
+}
+
+html[data-theme='grid-encom'][data-mode='light'] {
+  color-scheme: light;
+
+  --color-canvas: #e8f4f8;
+  --color-panel: #f2f9fb;
+  --color-elevated: #ffffff;
+  --color-hover: #d8ecf2;
+  --color-line: rgba(0, 102, 128, 0.34);
+  --color-line-strong: rgba(0, 102, 128, 0.6);
+
+  --color-fg: #06151d;
+  --color-fg-2: #27404e;
+  --color-fg-3: #36505e;
+  --color-fg-4: #46606e;
+
+  --color-accent: #006077;
+  --color-accent-strong: #004a5c;
+  --color-accent-soft: rgba(0, 96, 119, 0.11);
+
+  --color-active: #05603f;
+  --color-unranked: #7a4a00;
+  --color-paused: #4a5670;
+
+  --color-attention: #980c28;
+  --color-attention-soft: rgba(152, 12, 40, 0.14);
+  --color-running: #05606e;
+  --color-review: #6b2fb5;
+  --color-done: #2846a8;
+  --color-ready: #075985;
+  --color-idle: #56627a;
+  --color-unknown: #6b7280;
+  --color-tool: #8a4200;
+
+  --color-tint: #06151d;
+  --color-well: #ffffff;
+  --color-scrim: #06151d;
+  --color-on-accent: #ffffff;
+  --color-on-attention: #ffffff;
+
+  --color-glow: #0090b4;
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-edge: rgba(255, 255, 255, 0.8);
+  --shadow-color: rgba(6, 21, 29, 0.18);
+}
+
+/* grid-dillinger: corporate security screens, hard crimson on cold graphite black. */
+html[data-theme='grid-dillinger'][data-mode='dark'] {
+  color-scheme: dark;
+
+  --color-canvas: #050506;
+  --color-panel: #0c0c0f;
+  --color-elevated: #141418;
+  --color-hover: #1d1c22;
+  --color-line: rgba(255, 84, 90, 0.28);
+  --color-line-strong: rgba(255, 84, 90, 0.52);
+
+  --color-fg: #f5f3f3;
+  --color-fg-2: #c5bdbf;
+  --color-fg-3: #aaa1a4;
+  --color-fg-4: #999193;
+
+  --color-accent: #ff5a5f;
+  --color-accent-strong: #ff9396;
+  --color-accent-soft: rgba(255, 90, 95, 0.12);
+
+  --color-active: #34d399;
+  --color-unranked: #fbbf24;
+  --color-paused: #8593a8;
+
+  --color-attention: #ff6b85;
+  --color-attention-soft: rgba(255, 107, 133, 0.16);
+  --color-running: #4ed6ea;
+  --color-review: #b9a0ff;
+  --color-done: #8cb8ff;
+  --color-ready: #38bdf8;
+  --color-idle: #64748b;
+  --color-unknown: #6b6b76;
+  --color-tool: #ff9e45;
+
+  --color-tint: #ffffff;
+  --color-well: #000000;
+  --color-scrim: #000000;
+  --color-on-accent: #050506;
+  --color-on-attention: #1a0308;
+
+  --color-glow: #ff5a5f;
+  --glass-bg: rgba(255, 255, 255, 0.022);
+  --glass-edge: rgba(255, 255, 255, 0.03);
+  --shadow-color: rgba(0, 0, 0, 0.9);
+}
+
+html[data-theme='grid-dillinger'][data-mode='light'] {
+  color-scheme: light;
+
+  --color-canvas: #f1f0f1;
+  --color-panel: #f8f7f8;
+  --color-elevated: #ffffff;
+  --color-hover: #e6e3e5;
+  --color-line: rgba(168, 16, 28, 0.34);
+  --color-line-strong: rgba(168, 16, 28, 0.6);
+
+  --color-fg: #161113;
+  --color-fg-2: #3d3639;
+  --color-fg-3: #4c4548;
+  --color-fg-4: #5b5457;
+
+  --color-accent: #a8101c;
+  --color-accent-strong: #850a14;
+  --color-accent-soft: rgba(168, 16, 28, 0.1);
+
+  --color-active: #05603f;
+  --color-unranked: #7a4a00;
+  --color-paused: #4a5670;
+
+  --color-attention: #980c28;
+  --color-attention-soft: rgba(152, 12, 40, 0.14);
+  --color-running: #05606e;
+  --color-review: #6b2fb5;
+  --color-done: #2846a8;
+  --color-ready: #075985;
+  --color-idle: #56627a;
+  --color-unknown: #6b7280;
+  --color-tool: #8a4200;
+
+  --color-tint: #161113;
+  --color-well: #ffffff;
+  --color-scrim: #161113;
+  --color-on-accent: #ffffff;
+  --color-on-attention: #ffffff;
+
+  --color-glow: #c4121f;
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-edge: rgba(255, 255, 255, 0.8);
+  --shadow-color: rgba(22, 17, 19, 0.18);
+}
+
+/* grid-ares: hot red-orange light lines on a red-tinged black. */
+html[data-theme='grid-ares'][data-mode='dark'] {
+  color-scheme: dark;
+
+  --color-canvas: #080202;
+  --color-panel: #120605;
+  --color-elevated: #1c0a08;
+  --color-hover: #270f0b;
+  --color-line: rgba(255, 98, 51, 0.3);
+  --color-line-strong: rgba(255, 98, 51, 0.56);
+
+  --color-fg: #fbf1ee;
+  --color-fg-2: #d2bbb5;
+  --color-fg-3: #b7a09a;
+  --color-fg-4: #a6908b;
+
+  --color-accent: #ff6233;
+  --color-accent-strong: #ff9a76;
+  --color-accent-soft: rgba(255, 98, 51, 0.13);
+
+  --color-active: #34d399;
+  --color-unranked: #fbbf24;
+  --color-paused: #8593a8;
+
+  --color-attention: #ff6b85;
+  --color-attention-soft: rgba(255, 107, 133, 0.16);
+  --color-running: #4ed6ea;
+  --color-review: #b9a0ff;
+  --color-done: #8cb8ff;
+  --color-ready: #38bdf8;
+  --color-idle: #64748b;
+  --color-unknown: #6b6b76;
+  --color-tool: #ff9e45;
+
+  --color-tint: #ffffff;
+  --color-well: #000000;
+  --color-scrim: #000000;
+  --color-on-accent: #080202;
+  --color-on-attention: #1a0308;
+
+  --color-glow: #ff4a1f;
+  --glass-bg: rgba(255, 98, 51, 0.03);
+  --glass-edge: rgba(255, 255, 255, 0.03);
+  --shadow-color: rgba(0, 0, 0, 0.9);
+}
+
+html[data-theme='grid-ares'][data-mode='light'] {
+  color-scheme: light;
+
+  --color-canvas: #f8eeea;
+  --color-panel: #fcf6f4;
+  --color-elevated: #ffffff;
+  --color-hover: #f1ded8;
+  --color-line: rgba(168, 46, 0, 0.34);
+  --color-line-strong: rgba(168, 46, 0, 0.6);
+
+  --color-fg: #1f0c08;
+  --color-fg-2: #492f29;
+  --color-fg-3: #593e38;
+  --color-fg-4: #694e48;
+
+  --color-accent: #9e2b00;
+  --color-accent-strong: #7d2200;
+  --color-accent-soft: rgba(158, 43, 0, 0.1);
+
+  --color-active: #05603f;
+  --color-unranked: #7a4a00;
+  --color-paused: #4a5670;
+
+  --color-attention: #980c28;
+  --color-attention-soft: rgba(152, 12, 40, 0.14);
+  --color-running: #05606e;
+  --color-review: #6b2fb5;
+  --color-done: #2846a8;
+  --color-ready: #075985;
+  --color-idle: #56627a;
+  --color-unknown: #6b7280;
+  --color-tool: #8a4200;
+
+  --color-tint: #1f0c08;
+  --color-well: #ffffff;
+  --color-scrim: #1f0c08;
+  --color-on-accent: #ffffff;
+  --color-on-attention: #ffffff;
+
+  --color-glow: #d83c00;
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-edge: rgba(255, 255, 255, 0.8);
+  --shadow-color: rgba(31, 12, 8, 0.18);
+}
+
+/* Grid pack style tokens, shared by its themes. */
+html[data-theme='grid-encom'],
+html[data-theme='grid-dillinger'],
+html[data-theme='grid-ares'] {
+  --radius-xs: 1px;
+  --radius-sm: 1px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --radius-panel: 2px;
+  --radius-card: 2px;
+  --focus-radius: 1px;
+
+  --glow-strength: 24%;
+  --glow-line: 0 0 8px -1px color-mix(in srgb, var(--color-accent) var(--glow-strength), transparent);
+  --grid-strength: 7%;
+  --grid-pattern:
+    repeating-linear-gradient(to right, color-mix(in srgb, var(--color-accent) var(--grid-strength), transparent) 0 1px, transparent 1px 32px),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--color-accent) var(--grid-strength), transparent) 0 1px, transparent 1px 32px);
+
+  --label-font: var(--font-mono);
+  --label-case: none;
+  --label-tracking: -0.01em;
+  --label-caps-tracking: -0.01em;
+}
+
+/* Light ground: a softer glow, the lines carry the look. */
+html[data-theme='grid-encom'][data-mode='light'],
+html[data-theme='grid-dillinger'][data-mode='light'],
+html[data-theme='grid-ares'][data-mode='light'] {
+  --glow-strength: 16%;
+  --grid-strength: 8%;
+}
+
+/* ------------------------------------------------------------------ Theme packs. Colours and shapes only,
+ * all our own. Display names live in names.ts. */
+
+/* Titan cockpit: gunmetal and military olive, warm orange for the point, cool blue for information. */
+html[data-theme='titan-cockpit'][data-mode='dark'] {
+  color-scheme: dark;
+
+  --color-canvas: #0b0d0b;
+  --color-panel: #12150f;
+  --color-elevated: #191d15;
+  --color-hover: #1f2419;
+  --color-line: rgba(150, 165, 115, 0.24);
+  --color-line-strong: rgba(150, 165, 115, 0.46);
+
+  --color-fg: #eef0e6;
+  --color-fg-2: #c3c8b4;
+  --color-fg-3: #a9af9b;
+  --color-fg-4: #9aa08d;
+
+  --color-accent: #ff9a3c;
+  --color-accent-strong: #ffbd7d;
+  --color-accent-soft: rgba(255, 154, 60, 0.13);
+
+  --color-active: #34d399;
+  --color-unranked: #fbbf24;
+  --color-paused: #8593a8;
+
+  --color-attention: #ff6b85;
+  --color-attention-soft: rgba(255, 107, 133, 0.16);
+  --color-running: #5cc8e8;
+  --color-review: #b9a0ff;
+  --color-done: #8cb8ff;
+  --color-ready: #4fb8f5;
+  --color-idle: #64748b;
+  --color-unknown: #6b6b76;
+  --color-tool: #ff9e45;
+
+  --color-tint: #ffffff;
+  --color-well: #000000;
+  --color-scrim: #000000;
+  --color-on-accent: #0b0d0b;
+  --color-on-attention: #1a0308;
+
+  --color-glow: #4fb8f5;
+  --glass-bg: rgba(150, 165, 115, 0.04);
+  --glass-edge: rgba(255, 255, 255, 0.03);
+  --shadow-color: rgba(0, 0, 0, 0.9);
+}
+
+html[data-theme='titan-cockpit'][data-mode='light'] {
+  color-scheme: light;
+
+  --color-canvas: #e9ebe4;
+  --color-panel: #f3f4ef;
+  --color-elevated: #fbfcf8;
+  --color-hover: #dde0d5;
+  --color-line: rgba(62, 74, 40, 0.28);
+  --color-line-strong: rgba(62, 74, 40, 0.5);
+
+  --color-fg: #141710;
+  --color-fg-2: #363c2c;
+  --color-fg-3: #454c39;
+  --color-fg-4: #545b47;
+
+  --color-accent: #8f4200;
+  --color-accent-strong: #723400;
+  --color-accent-soft: rgba(143, 66, 0, 0.11);
+
+  --color-active: #05603f;
+  --color-unranked: #7a4a00;
+  --color-paused: #4a5670;
+
+  --color-attention: #980c28;
+  --color-attention-soft: rgba(152, 12, 40, 0.14);
+  --color-running: #05606e;
+  --color-review: #6b2fb5;
+  --color-done: #2846a8;
+  --color-ready: #075985;
+  --color-idle: #56627a;
+  --color-unknown: #6b7280;
+  --color-tool: #8a4200;
+
+  --color-tint: #141710;
+  --color-well: #ffffff;
+  --color-scrim: #141710;
+  --color-on-accent: #ffffff;
+  --color-on-attention: #ffffff;
+
+  --color-glow: #0b6a99;
+  --glass-bg: rgba(255, 255, 255, 0.65);
+  --glass-edge: rgba(255, 255, 255, 0.8);
+  --shadow-color: rgba(20, 23, 16, 0.2);
+}
+
+/* Code rain: near-black and phosphor green; light is a bare white room with green only for the point. */
+html[data-theme='code-rain'][data-mode='dark'] {
+  color-scheme: dark;
+
+  --color-canvas: #010502;
+  --color-panel: #050d07;
+  --color-elevated: #0a150d;
+  --color-hover: #0f1f13;
+  --color-line: rgba(61, 255, 122, 0.2);
+  --color-line-strong: rgba(61, 255, 122, 0.4);
+
+  --color-fg: #e6ffe9;
+  --color-fg-2: #b4d9ba;
+  --color-fg-3: #95bc9c;
+  --color-fg-4: #82a889;
+
+  --color-accent: #3dff7a;
+  --color-accent-strong: #a6ffc0;
+  --color-accent-soft: rgba(61, 255, 122, 0.11);
+
+  --color-active: #34d399;
+  --color-unranked: #fbbf24;
+  --color-paused: #8593a8;
+
+  --color-attention: #ff6b85;
+  --color-attention-soft: rgba(255, 107, 133, 0.16);
+  --color-running: #4ed6ea;
+  --color-review: #b9a0ff;
+  --color-done: #8cb8ff;
+  --color-ready: #38bdf8;
+  --color-idle: #64748b;
+  --color-unknown: #6b6b76;
+  --color-tool: #ff9e45;
+
+  --color-tint: #ffffff;
+  --color-well: #000000;
+  --color-scrim: #000000;
+  --color-on-accent: #010502;
+  --color-on-attention: #1a0308;
+
+  --color-glow: #22e865;
+  --glass-bg: rgba(61, 255, 122, 0.028);
+  --glass-edge: rgba(255, 255, 255, 0.03);
+  --shadow-color: rgba(0, 0, 0, 0.9);
+}
+
+html[data-theme='code-rain'][data-mode='light'] {
+  color-scheme: light;
+
+  --color-canvas: #f1f2f2;
+  --color-panel: #f8f9f9;
+  --color-elevated: #ffffff;
+  --color-hover: #e5e7e7;
+  --color-line: rgba(30, 36, 33, 0.12);
+  --color-line-strong: rgba(30, 36, 33, 0.22);
+
+  --color-fg: #141716;
+  --color-fg-2: #3a403d;
+  --color-fg-3: #484f4c;
+  --color-fg-4: #57605c;
+
+  --color-accent: #0a6b2c;
+  --color-accent-strong: #075221;
+  --color-accent-soft: rgba(10, 107, 44, 0.1);
+
+  --color-active: #05603f;
+  --color-unranked: #7a4a00;
+  --color-paused: #4a5670;
+
+  --color-attention: #980c28;
+  --color-attention-soft: rgba(152, 12, 40, 0.14);
+  --color-running: #05606e;
+  --color-review: #6b2fb5;
+  --color-done: #2846a8;
+  --color-ready: #075985;
+  --color-idle: #56627a;
+  --color-unknown: #6b7280;
+  --color-tool: #8a4200;
+
+  --color-tint: #141716;
+  --color-well: #ffffff;
+  --color-scrim: #141716;
+  --color-on-accent: #ffffff;
+  --color-on-attention: #ffffff;
+
+  --color-glow: #7d8481;
+  --glass-bg: rgba(255, 255, 255, 0.75);
+  --glass-edge: rgba(255, 255, 255, 0.85);
+  --shadow-color: rgba(20, 23, 22, 0.16);
+}
+
+/* Chrome pirate: a borrowed starship. Brushed-chrome silver with a little amber; light is chrome and white. */
+html[data-theme='chrome-pirate'][data-mode='dark'] {
+  color-scheme: dark;
+
+  --color-canvas: #050812;
+  --color-panel: #0a0f1d;
+  --color-elevated: #111828;
+  --color-hover: #172033;
+  --color-line: rgba(196, 208, 224, 0.17);
+  --color-line-strong: rgba(196, 208, 224, 0.32);
+
+  --color-fg: #f0f3f8;
+  --color-fg-2: #bcc6d6;
+  --color-fg-3: #a0abbe;
+  --color-fg-4: #8f9bb0;
+
+  --color-accent: #c8d4e2;
+  --color-accent-strong: #eef3f9;
+  --color-accent-soft: rgba(200, 212, 226, 0.12);
+
+  --color-active: #34d399;
+  --color-unranked: #fbbf24;
+  --color-paused: #8593a8;
+
+  --color-attention: #ff6b85;
+  --color-attention-soft: rgba(255, 107, 133, 0.16);
+  --color-running: #4ed6ea;
+  --color-review: #b9a0ff;
+  --color-done: #8cb8ff;
+  --color-ready: #38bdf8;
+  --color-idle: #64748b;
+  --color-unknown: #6b6b76;
+  --color-tool: #ff9e45;
+
+  --color-tint: #ffffff;
+  --color-well: #000000;
+  --color-scrim: #000000;
+  --color-on-accent: #050812;
+  --color-on-attention: #1a0308;
+
+  --color-glow: #ffb347;
+  --glass-bg: rgba(196, 208, 224, 0.04);
+  --glass-edge: rgba(255, 255, 255, 0.06);
+  --shadow-color: rgba(0, 0, 0, 0.9);
+}
+
+html[data-theme='chrome-pirate'][data-mode='light'] {
+  color-scheme: light;
+
+  --color-canvas: #e6eaef;
+  --color-panel: #f2f4f7;
+  --color-elevated: #ffffff;
+  --color-hover: #dbe1e8;
+  --color-line: rgba(60, 74, 94, 0.24);
+  --color-line-strong: rgba(60, 74, 94, 0.44);
+
+  --color-fg: #0e1420;
+  --color-fg-2: #303b4d;
+  --color-fg-3: #3e4a5e;
+  --color-fg-4: #4c586c;
+
+  --color-accent: #45556b;
+  --color-accent-strong: #303d50;
+  --color-accent-soft: rgba(69, 85, 107, 0.12);
+
+  --color-active: #05603f;
+  --color-unranked: #7a4a00;
+  --color-paused: #4a5670;
+
+  --color-attention: #980c28;
+  --color-attention-soft: rgba(152, 12, 40, 0.14);
+  --color-running: #05606e;
+  --color-review: #6b2fb5;
+  --color-done: #2846a8;
+  --color-ready: #075985;
+  --color-idle: #56627a;
+  --color-unknown: #6b7280;
+  --color-tool: #8a4200;
+
+  --color-tint: #0e1420;
+  --color-well: #ffffff;
+  --color-scrim: #0e1420;
+  --color-on-accent: #ffffff;
+  --color-on-attention: #ffffff;
+
+  --color-glow: #b06c00;
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-edge: rgba(255, 255, 255, 0.95);
+  --shadow-color: rgba(14, 20, 32, 0.2);
+}
+
+/* Pack style tokens: square instrument corners and mono labels; soft hull corners. */
+html[data-theme='titan-cockpit'] {
+  --radius-xs: 1px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 3px;
+  --radius-xl: 4px;
+  --radius-panel: 4px;
+  --radius-card: 3px;
+  --focus-radius: 2px;
+  --label-font: var(--font-mono);
+}
+
+html[data-theme='code-rain'][data-mode='dark'] {
+  --label-font: var(--font-mono);
+  --label-case: none;
+  --label-tracking: -0.01em;
+  --label-caps-tracking: -0.01em;
+  --glow-strength: 16%;
+  --glow-line: 0 0 8px -1px color-mix(in srgb, var(--color-accent) var(--glow-strength), transparent);
+}
+
+/* ------------------------------------------------------------------ Office: dark, shared by every theme.
+ * Floors and walls follow the theme's surfaces; furniture is its own. Skin, hair and small objects (mugs,
+ * plants, badges, what is on a screen) stay fixed in Figure.tsx. */
+:root {
+  --office-corridor: var(--color-panel);
+  --office-room-bg: var(--color-canvas);
+  --office-wall: color-mix(in srgb, var(--color-tint) 12%, var(--color-canvas));
+  --office-grid: color-mix(in srgb, var(--color-tint) 3%, transparent);
+  --office-tile: color-mix(in srgb, var(--color-tint) 2%, transparent);
+  --office-highlight: rgba(255, 255, 255, 0.1);
+  --office-shade: rgba(0, 0, 0, 0.28);
+  --office-shadow: var(--shadow-color);
+  --office-steam: rgba(255, 255, 255, 0.5);
+
+  --office-desk-top: #4c4339;
+  --office-desk-front: #3a332c;
+  --office-screen-frame: #141820;
+  --office-screen-edge: #3a4352;
+  --office-screen-stand: #262c35;
+  --office-screen-off: #0b0e12;
+  --office-keyboard: #8d97a6;
+  --office-keys: #aab3bf;
+  --office-metal: #c6ccd5;
+  --office-chair: #232931;
+  --office-chair-pad: #2d343f;
+  --office-exec-chair: #2a2130;
+  --office-exec-chair-pad: #372b3f;
+  --office-exec-desk-top: #5a4636;
+  --office-exec-desk-front: #46362a;
+  --office-table-top: #5d4838;
+  --office-table-front: #46362a;
+  --office-sofa-back: #39465c;
+  --office-sofa-seat: #2e394b;
+  --office-machine: #2f3742;
+  --office-machine-top: #3b4451;
+  --office-machine-dark: #1b2027;
+  --office-trousers: #2b313b;
+  --office-visitor-shirt: #5b6675;
+
+  --office-ceo-text: #ecd5a8;
+  --office-ceo-border: rgba(227, 197, 143, 0.3);
+  --office-ceo-bg: rgba(227, 197, 143, 0.07);
+  --office-star: #e3c58f;
+  --office-reception-bg: #3d3128;
+  --office-reception-text: #d9c39a;
+
+  /* text on the status marks */
+  --office-on-unranked: #2a1d00;
+  --office-on-ready: #03131d;
+  --office-paused-mark: #8090a6;
+  --office-on-paused: #0c0f14;
+
+  /* departments */
+  --office-room-board: #a78bfa;
+  --office-room-ceo: #8b9bff;
+  --office-room-ventures: #e3a857;
+  --office-room-technology: #3ccfc0;
+  --office-room-operations: #f0906a;
+  --office-room-security: #7fa6d8;
+  --office-room-knowledge: #a3d27f;
+  --office-room-breakroom: #c9a27e;
+  --office-room-lobby: #94a3b8;
+  --office-room-spare-1: #e58fb5;
+  --office-room-spare-2: #6cc4e8;
+  --office-room-spare-3: #d4c25a;
+  --office-room-spare-4: #8fd0b0;
+  --office-room-spare-5: #c49ae8;
+  --office-room-spare-6: #e8a46c;
+}
+
+/* ------------------------------------------------------------------ Office: light */
+html[data-mode='light'] {
+  --office-highlight: rgba(255, 255, 255, 0.35);
+  --office-shade: rgba(0, 0, 0, 0.16);
+  --office-steam: rgba(90, 100, 120, 0.55);
+
+  --office-desk-top: #c7a983;
+  --office-desk-front: #b0906b;
+  --office-screen-frame: #2a303b;
+  --office-screen-edge: #59657a;
+  --office-screen-stand: #6b7484;
+  --office-screen-off: #161b22;
+  --office-keyboard: #7b8494;
+  --office-keys: #dde2ea;
+  --office-metal: #7b8494;
+  --office-chair: #8b95a8;
+  --office-chair-pad: #a2abbc;
+  --office-exec-chair: #6f5a80;
+  --office-exec-chair-pad: #866e99;
+  --office-exec-desk-top: #a8825f;
+  --office-exec-desk-front: #8c6a4b;
+  --office-table-top: #c7a983;
+  --office-table-front: #b0906b;
+  --office-sofa-back: #93a4c2;
+  --office-sofa-seat: #7f91b1;
+  --office-machine: #8b95a8;
+  --office-machine-top: #a2abbc;
+  --office-machine-dark: #4a5262;
+  --office-trousers: #4a5262;
+  --office-visitor-shirt: #7d899c;
+
+  --office-ceo-text: #6b4e12;
+  --office-ceo-border: rgba(146, 110, 30, 0.4);
+  --office-ceo-bg: rgba(146, 110, 30, 0.1);
+  --office-star: #9a7420;
+  --office-reception-bg: #e8d9bc;
+  --office-reception-text: #5a4312;
+
+  --office-on-unranked: #ffffff;
+  --office-on-ready: #ffffff;
+}

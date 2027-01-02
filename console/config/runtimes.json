@@ -1,0 +1,9 @@
+{
+  "staff_runtime": null,
+  "codex_only_cap": 2,
+  "tiers": {
+    "high": { "effort": "high", "model": null },
+    "medium": { "effort": "medium", "model": null },
+    "low": { "effort": "low", "model": null }
+  }
+}

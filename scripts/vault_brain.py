@@ -24,8 +24,11 @@ embeddings from <vault>/.smart-env. Synced project docs print as repo paths
 print as vault:<path>. With Obsidian open and its REST API serving the vault,
 edits to existing notes (task-set, log) go through the API with a version
 check, so they never overwrite what the operator just typed; --no-api forces
-a guarded file write. Guide: integrations/obsidian/BRAIN.md; handling
-Obsidian: integrations/obsidian/RUNBOOK.md.
+a guarded file write. Paths with '..', symlinks or dot-folders, and paths
+outside the vault and the projects folder, are refused (exit 1). Folders that
+cannot be read are counted on stderr; when the vault itself cannot, exit 1.
+Guide: integrations/obsidian/BRAIN.md; handling Obsidian:
+integrations/obsidian/RUNBOOK.md.
 
 Exit codes: 0 ok, 1 error, 2 usage, 3 target exists or changed during the edit.
 """
@@ -37,6 +40,7 @@ import math
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -46,7 +50,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from operator import mul
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CONFIG = HERE.parent / "integrations" / "obsidian" / "vault_sync.json"
@@ -55,11 +59,12 @@ API_HELPER = Path(os.environ.get(
     str(HERE.parent / "integrations" / "obsidian" / "obsidian_api.py")))
 LOG_HEADING = "# Hermes log"
 SKIP_TOP = {"_mdbase", "Templates"}          # vault-root folders search and tasks skip
-HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
+HEADING = re.compile(r"^(#{1,6})[ \t]+(.*)$")    # heading_title() drops the closing #s; here they make it slow
 FENCE = re.compile(r"^[ \t]*(```|~~~)")
 TOKEN = re.compile(r"[^\W_]+")
 FM_KEY = re.compile(r"^([^\s:#-][^:]*?):(?:[ \t]+(.*))?$")
 OLD_COPY = re.compile(r"(^|/)(backups?|archives?|archived|templates?)/", re.I)   # ranked at half weight
+FORMAT_MAX = 200                             # longest date format read; a long run of '[' or '{{date:' is slow
 K1, B = 1.2, 0.75
 STOP = frozenset("""
 a an and are as at be but by can do does did for from had has have he her his how i if in into is it
@@ -79,11 +84,36 @@ class Exists(BrainError):
 
 # ---------------------------------------------------------------- vault paths
 
+def vault_path(vault: Path, rel, dot: str = "") -> Path:
+    """The one way from a vault-relative path to a file: every read and write goes through it.
+
+    Refuses absolute paths, '..', dot-folders and dot-files (.obsidian, .smart-env, .git, .trash)
+    and a symlink at any step below the vault root, so the result is always inside the vault.
+    dot names the one top-level dot-folder this tool itself reads (plugin settings, embeddings);
+    never pass it for a path that came from a caller. The vault folder itself may be a symlink."""
+    p = PurePosixPath(rel)
+    if p.is_absolute():
+        raise BrainError(f"refused {str(rel)!r}: absolute path where a vault-relative one is needed")
+    if ".." in p.parts:
+        raise BrainError(f"refused {str(rel)!r}: '..' is not allowed in a vault path")
+    for part in p.parts[1:] if dot and p.parts[:1] == (dot,) else p.parts:
+        if part.startswith("."):
+            raise BrainError(f"refused {str(rel)!r}: {part!r} is a dot-folder or dot-file, off limits in the vault")
+    here = vault
+    for part in p.parts:
+        here = here / part
+        if here.is_symlink():
+            raise BrainError(f"refused {str(rel)!r}: {here.relative_to(vault).as_posix()!r} is a symlink")
+    return here
+
+
 @dataclass
 class Brain:
     vault: Path
     projects_root: Path
     subdir: str = "Projects"
+    # folders iter_notes could not list, over all walks of this Brain. Not in repr: a name may hold a secret
+    unread: set = field(default_factory=set, repr=False, compare=False)
 
     @classmethod
     def from_config(cls, config: Path, vault: str | None = None) -> "Brain":
@@ -106,27 +136,52 @@ class Brain:
             return str(self.projects_root.joinpath(*parts[1:]))
         return "vault:" + rel
 
+    def path(self, rel, dot: str = "") -> Path:
+        """The file or folder at a vault-relative path; refuses what vault_path refuses."""
+        return vault_path(self.vault, rel, dot)
+
     def rel(self, arg: str) -> str:
-        """Vault-relative path from a vault path, a repo path, vault:<rel> or a relative path."""
+        """Checked vault-relative path from a vault path, a repo path, vault:<rel> or a relative path."""
         if arg.startswith("vault:"):
-            return arg[6:].lstrip("/")
-        p = Path(arg).expanduser()
-        if not p.is_absolute():
-            return p.as_posix()
-        p = p.resolve()
-        for base, prefix in ((self.vault, ""), (self.projects_root, self.subdir + "/")):
-            try:
-                return prefix + p.relative_to(base.resolve()).as_posix()
-            except ValueError:
-                continue
-        raise BrainError(f"{arg} is outside the vault and {self.projects_root}")
+            found = arg[6:].lstrip("/")
+        else:
+            p = Path(arg).expanduser()
+            found = self._from_absolute(p) if p.is_absolute() else p.as_posix()
+        return self.path(found).relative_to(self.vault).as_posix()
+
+    def _from_absolute(self, p: Path) -> str:
+        # Compared as written, not resolved: resolving would follow a symlink before path() can refuse it.
+        for base, prefix in ((self.vault, ""), (self.projects_root, self.subdir)):
+            for root in (base, base.resolve()):
+                if p.is_relative_to(root):
+                    return PurePosixPath(prefix, p.relative_to(root)).as_posix()
+        raise BrainError(f"{p} is outside the vault and {self.projects_root}")
+
+    @staticmethod
+    def has_folder(path: Path) -> bool:
+        """Whether path is a folder; raises OSError when that cannot be told (is_dir() would say no)."""
+        try:
+            return stat.S_ISDIR(path.stat().st_mode)
+        except (FileNotFoundError, NotADirectoryError):
+            return False
 
     def iter_notes(self, prefix: str = ""):
-        """(rel, path) for every Markdown note, skipping dot-folders, _mdbase and Templates."""
-        base = self.vault / prefix if prefix else self.vault
-        if not base.is_dir():
+        """(rel, path) for every Markdown note, skipping dot-folders, _mdbase and Templates.
+
+        Raises OSError when the folder it starts from cannot be listed. A folder below that cannot be
+        listed is left out and its vault-relative path added to self.unread: look there once the loop
+        is done. The skipped folders, and one deleted during the walk, are never in it."""
+        base = self.path(self.rel(prefix)) if prefix else self.vault
+        if not self.has_folder(base):
             raise BrainError(f"no folder {prefix!r} in the vault")
-        for root, dirs, files in os.walk(base):
+
+        def not_listed(exc: OSError) -> None:
+            folder = Path(exc.filename)
+            if folder == base:
+                raise exc
+            if not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+                self.unread.add(folder.relative_to(self.vault).as_posix())
+        for root, dirs, files in os.walk(base, onerror=not_listed):
             rel_root = Path(root).relative_to(self.vault).as_posix()
             rel_root = "" if rel_root == "." else rel_root
             dirs[:] = sorted(d for d in dirs if not d.startswith(".")
@@ -139,7 +194,7 @@ class Brain:
                         yield (f"{rel_root}/{fn}" if rel_root else fn), p
 
     def plugin_data(self, plugin_id: str) -> dict:
-        p = self.vault / ".obsidian" / "plugins" / plugin_id / "data.json"
+        p = self.path(f".obsidian/plugins/{plugin_id}/data.json", dot=".obsidian")
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -185,6 +240,11 @@ def replace_guarded(path: Path, content: str, stat0: os.stat_result) -> None:
 
 # ---------------------------------------------------------------- search (BM25 over sections)
 
+def heading_title(m: re.Match) -> str:
+    """The title of a HEADING match, without closing #s ('# C#' gives 'C')."""
+    return m.group(2).rstrip(" \t").rstrip("#").strip()
+
+
 def split_sections(text: str) -> list:
     """[(heading, first line number, lines)], frontmatter kept in the first section."""
     lines = text.split("\n")
@@ -203,7 +263,7 @@ def split_sections(text: str) -> list:
         if m:
             if buf:
                 out.append((head, start, buf))
-            head, start, buf = m.group(2).strip(), idx + 1, [line]
+            head, start, buf = heading_title(m), idx + 1, [line]
         else:
             buf.append(line)
     if buf:
@@ -326,29 +386,29 @@ class SmartIndex:
     blocks: list = field(default_factory=list)    # (rel, block key, first line, ref, stale)
     _files: dict = field(default_factory=dict)
 
-    @property
-    def root(self) -> Path:
-        return self.vault / ".smart-env"
+    def file(self, *parts: str) -> Path:
+        """A file of the index; names read from the index are checked like any other path."""
+        return vault_path(self.vault, PurePosixPath(".smart-env", *parts), dot=".smart-env")
 
     def available(self) -> bool:
-        return (self.root / "smart_sources" / "smart_sources.ajson").is_file()
+        return self.file("smart_sources", "smart_sources.ajson").is_file()
 
     def load(self, blocks: bool = False) -> "SmartIndex":
         if not self.available():
             raise BrainError("no Smart Connections index in the vault yet (.smart-env); it builds while Obsidian runs")
-        models_file = self.root / "embedding_models" / "embedding_models.ajson"
+        models_file = self.file("embedding_models", "embedding_models.ajson")
         if models_file.is_file():
             for rec in read_ajson(models_file).values():
                 self.dims = int(rec.get("dims") or self.dims)
                 self.model = rec.get("model_key") or self.model
-        for rel, rec in read_ajson(self.root / "smart_sources" / "smart_sources.ajson", "smart_sources:").items():
+        for rel, rec in read_ajson(self.file("smart_sources", "smart_sources.ajson"), "smart_sources:").items():
             ref = _emb_ref(rec)
             if not ref:
                 continue
             try:
-                mtime_ms = (self.vault / rel).stat().st_mtime * 1000
-            except OSError:
-                continue                                  # note deleted since
+                mtime_ms = vault_path(self.vault, rel).stat().st_mtime * 1000
+            except (OSError, BrainError):
+                continue                                  # note deleted since, or a path we refuse
             imp = rec.get("last_import") or {}
             stale = mtime_ms > float(imp.get("mtime") or 0) + 2000 or bool(
                 ref[3] and imp.get("hash") and ref[3] != imp.get("hash"))
@@ -367,7 +427,7 @@ class SmartIndex:
         name, i = ref[1], ref[2]
         if (kind, name) not in self._files:
             arr = array("f")
-            with open(self.root / kind / name, "rb") as fh:
+            with open(self.file(kind, name), "rb") as fh:
                 arr.frombytes(fh.read())
             if sys.byteorder == "big":
                 arr.byteswap()
@@ -378,8 +438,8 @@ class SmartIndex:
         return arr[i * d:(i + 1) * d]
 
     def block_count(self) -> int:
-        folder = self.root / "smart_blocks"
-        total = sum(p.stat().st_size for p in folder.glob("mf_*")) if folder.is_dir() else 0
+        folder = self.file("smart_blocks")
+        total = sum(p.lstat().st_size for p in folder.glob("mf_*")) if folder.is_dir() else 0
         return total // (4 * self.dims)
 
 
@@ -417,7 +477,7 @@ def related(brain: Brain, target: str, limit: int = 10, blocks: bool = False) ->
     rel = brain.rel(target)
     idx = SmartIndex(brain.vault).load(blocks=blocks)
     if rel not in idx.sources:
-        if not (brain.vault / rel).exists():
+        if not brain.path(rel).exists():
             raise BrainError(f"no note {rel} in the vault")
         raise BrainError(f"{rel} has no embedding yet; Smart Connections adds it the next time Obsidian runs")
     query = idx.vector("smart_sources", idx.sources[rel][0])
@@ -465,21 +525,18 @@ def _scalar(raw: str):
 
 
 def _flow_items(inner: str) -> list:
-    items, buf, quote = [], "", ""
-    for ch in inner:
+    items, start, quote = [], 0, ""
+    for i, ch in enumerate(inner):
         if quote:
-            buf += ch
             if ch == quote:
                 quote = ""
         elif ch in "\"'":
-            quote, buf = ch, buf + ch
+            quote = ch
         elif ch == ",":
-            items.append(buf)
-            buf = ""
-        else:
-            buf += ch
-    if buf.strip():
-        items.append(buf)
+            items.append(inner[start:i])
+            start = i + 1
+    if inner[start:].strip():
+        items.append(inner[start:])
     return [_scalar(x) for x in items]
 
 
@@ -652,7 +709,7 @@ def project_link(brain: Brain, value: str) -> str:
     """[[...]] link: a Heartbeat project brief when one matches, else the note or name given."""
     if value.startswith("[["):
         return value
-    briefs = brain.vault / brain.subdir / "Heartbeat" / "projects"
+    briefs = brain.path(PurePosixPath(brain.subdir, "Heartbeat", "projects"))
     if "/" not in value and briefs.is_dir():
         for p in briefs.glob("*.md"):
             if p.stem.lower() == value.lower():
@@ -675,7 +732,7 @@ def task_add(brain: Brain, title: str, priority: str | None = None, due: str | N
     due, scheduled = _check_date(due, "--due"), _check_date(scheduled, "--scheduled")
     name = safe_filename(title) if cfg.title_in_filename else now.strftime("%y%m%d%H%M%S")
     rel = f"{cfg.folder}/{name}.md"
-    path = brain.vault / rel
+    path = brain.path(rel)
 
     def existing() -> dict:
         found = parse_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
@@ -758,7 +815,7 @@ def task_set(brain: Brain, target: str, status: str | None = None, priority: str
              use_api: bool = True) -> str:
     cfg = task_cfg(brain)
     rel = find_task(brain, target)
-    path = brain.vault / rel
+    path = brain.path(rel)
     if not path.is_file():
         raise BrainError(f"no note {rel} in the vault")
     now = now or datetime.now().astimezone()
@@ -800,7 +857,7 @@ def task_note(brain: Brain, target: str, text: str, now: datetime | None = None,
     """Append one dated '> Hermes (...)' remark to a task's body, e.g. what Hermes verified."""
     cfg = task_cfg(brain)
     rel = find_task(brain, target)
-    if not (brain.vault / rel).is_file():
+    if not brain.path(rel).is_file():
         raise BrainError(f"no note {rel} in the vault")
     text = re.sub(r"\s+", " ", text).strip()
     if not text:
@@ -814,7 +871,7 @@ def task_note(brain: Brain, target: str, text: str, now: datetime | None = None,
         if any(line.startswith("> Hermes (") and line.endswith(f"): {text}") for line in current.split("\n")):
             return None
         return current.rstrip("\n") + "\n\n" + stamp + text + "\n"
-    path = brain.vault / rel
+    path = brain.path(rel)
     if api_ready(brain, use_api) and rest_rewrite(brain, rel, change) is not None:
         return rel
     stat0 = path.stat()
@@ -848,7 +905,7 @@ def answer_slots(text: str) -> list:
             if cur is not None:
                 out.append((cur, "\n".join(slot or []).strip()))
             cur, slot = None, None
-            title = m.group(2).strip()
+            title = heading_title(m)
             if len(m.group(1)) == 2 and title.lower().startswith("resolved"):
                 break
             if len(m.group(1)) == 2 and QUESTION_HEAD.match(title):
@@ -894,7 +951,7 @@ def list_questions(brain: Brain, status: str = "open", lane: str | None = None,
     """Question notes under Hermes/Questions with a state: waiting (no answer yet), answered (he
     answered and Hermes has not closed it) or closed. status: open (waiting and answered),
     waiting, answered, closed or all. Answered come first, then pressing (priority high)."""
-    if not (brain.vault / QUESTIONS).is_dir():
+    if not brain.has_folder(brain.path(QUESTIONS)):
         return []
     out = []
     for rel, path in brain.iter_notes(QUESTIONS):
@@ -949,7 +1006,7 @@ def ask(brain: Brain, question: str, title: str | None = None, options=(), sugge
     if len(name) > 80:
         name = name[:80].rsplit(" ", 1)[0].rstrip(" .,;:")
     rel = f"{QUESTIONS}/{name}.md"
-    path = brain.vault / rel
+    path = brain.path(rel)
 
     def existing() -> dict:
         found = parse_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
@@ -992,7 +1049,7 @@ def find_question(brain: Brain, target: str) -> str:
                 return str(q["rel"])
         raise BrainError(f"no question with id {want}")
     rel = brain.rel(target)
-    if not rel.startswith(QUESTIONS + "/"):
+    if brain.path(QUESTIONS) not in brain.path(rel).parents:
         raise BrainError(f"{rel} is not under {QUESTIONS}/")
     return rel
 
@@ -1001,7 +1058,7 @@ def question_update(brain: Brain, target: str, updates: dict, remark: str = "",
                     now: datetime | None = None, use_api: bool = True) -> str:
     """Set frontmatter keys on a question note (his text untouched), plus an optional dated remark."""
     rel = find_question(brain, target)
-    path = brain.vault / rel
+    path = brain.path(rel)
     if not path.is_file():
         raise BrainError(f"no note {rel} in the vault")
     now = now or datetime.now().astimezone()
@@ -1057,6 +1114,8 @@ def question_close(brain: Brain, target: str, note: str, now: datetime | None = 
 
 def moment(fmt: str, d: date) -> str:
     """The subset of moment.js date formats daily notes use."""
+    if len(fmt) > FORMAT_MAX:
+        raise BrainError(f"daily note format is longer than {FORMAT_MAX} characters")
     out = []
     for m in re.finditer(r"\[([^\]]*)\]|YYYY|YY|MMMM|MMM|MM|M|DD|D|dddd|ddd|[^\[A-Za-z]+|.", fmt):
         tok = m.group(0)
@@ -1090,7 +1149,7 @@ def moment(fmt: str, d: date) -> str:
 
 
 def daily_cfg(brain: Brain) -> dict:
-    p = brain.vault / ".obsidian" / "daily-notes.json"
+    p = brain.path(".obsidian/daily-notes.json", dot=".obsidian")
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1119,7 +1178,7 @@ def render_template(text: str, d: date, now: datetime, title: str) -> str:
         except BrainError:
             pass
         return m.group(0)
-    return re.sub(r"\{\{\s*(title|date|time)(?::([^}]*))?\s*\}\}", rep, text)
+    return re.sub(r"\{\{\s*(title|date|time)(?::([^}]{0,%d})|\s*)\}\}" % FORMAT_MAX, rep, text)
 
 
 def insert_in_section(text: str, heading: str, entry: str) -> str:
@@ -1197,6 +1256,7 @@ def rest_rewrite(brain: Brain, rel: str, change, attempts: int = 3):
     so the caller falls back to a guarded file write. Raises Exists when the note
     changed under every attempt: someone is typing in it.
     """
+    brain.path(rel)                                       # refuse a bad path before Obsidian sees it
     for _ in range(attempts):
         res = _api(brain, "read", rel)
         version = re.search(r"version=(\S+)", res.stderr or "")
@@ -1227,15 +1287,17 @@ def tidy_log(text: str) -> str:
         if m and len(m.group(1)) <= level:
             break
         end += 1
-    body, out = lines[start + 1:end], []
-    for i, line in enumerate(body):
+    out, blanks, after_item = [], [], False               # blanks wait for the next line with text
+    for line in lines[start + 1:end]:
         if not line.strip():
-            prev = next((x for x in reversed(out) if x.strip()), "")
-            nxt = next((x for x in body[i + 1:] if x.strip()), "")
-            if prev.lstrip().startswith("- ") and nxt.lstrip().startswith("- "):
-                continue
+            blanks.append(line)
+            continue
+        item = line.lstrip().startswith("- ")
+        if not (after_item and item):
+            out += blanks
         out.append(line)
-    return "\n".join(lines[:start + 1] + out + lines[end:])
+        blanks, after_item = [], item
+    return "\n".join(lines[:start + 1] + out + blanks + lines[end:])
 
 
 def log_line(brain: Brain, text: str, lane: str = "", day: date | None = None,
@@ -1249,14 +1311,14 @@ def log_line(brain: Brain, text: str, lane: str = "", day: date | None = None,
     who = f"{lane} " if lane else ""
     entry = f"- {who}({now:%H:%M}): {text}"
     rel = daily_rel(brain, day)
-    path = brain.vault / rel
+    path = brain.path(rel)
     if dry_run:
         return ("would append" if path.exists() else "would create"), rel, entry
     if not path.exists():
         cfg = daily_cfg(brain)
         content = ""
         if cfg["template"]:
-            tpl = brain.vault / (cfg["template"] if cfg["template"].endswith(".md") else cfg["template"] + ".md")
+            tpl = brain.path(cfg["template"] if cfg["template"].endswith(".md") else cfg["template"] + ".md")
             if tpl.is_file():
                 content = render_template(tpl.read_text(encoding="utf-8"), day, now, path.name[:-3])
         try:
@@ -1331,12 +1393,16 @@ def settings_changed_since(brain: Brain, started: datetime) -> list:
     it itself. One the operator changed in Obsidian's settings is already live.
     """
     cut = started.timestamp() + STARTUP_GRACE
-    conf = brain.vault / ".obsidian"
+    conf = brain.path(".obsidian", dot=".obsidian")
     out = [p.name for p in sorted(conf.glob("*.json"))
-           if not p.name.startswith("workspace") and p.stat().st_mtime > cut]
+           if not p.name.startswith("workspace") and p.lstat().st_mtime > cut]
     for p in sorted(conf.glob("plugins/*/data.json")):
+        try:
+            p = brain.path(p.relative_to(brain.vault), dot=".obsidian")
+            main = brain.path(p.with_name("main.js").relative_to(brain.vault), dot=".obsidian")
+        except BrainError:
+            continue                                      # a symlinked plugin: not read
         if p.stat().st_mtime > cut:
-            main = p.with_name("main.js")
             live = main.is_file() and "onExternalSettingsChange" in main.read_text(encoding="utf-8", errors="replace")
             out.append(f"plugins/{p.parent.name}/data.json" + (" (reloads itself)" if live else ""))
     return out
@@ -1372,8 +1438,8 @@ def status(brain: Brain) -> dict:
                         "answered": sum(1 for q in qs if q["state"] == "answered")}
     today = date.today()
     rel = daily_rel(brain, today)
-    out["daily_note"] = {"today": rel, "exists": (brain.vault / rel).exists(), **daily_cfg(brain)}
-    out["home"] = (brain.vault / "Home.md").exists()
+    out["daily_note"] = {"today": rel, "exists": brain.path(rel).exists(), **daily_cfg(brain)}
+    out["home"] = brain.path("Home.md").exists()
     return out
 
 
@@ -1476,6 +1542,7 @@ def main(argv=None) -> int:
     p.add_argument("--no-api", action="store_true", help="write the file even when the REST API serves")
     p.add_argument("--dry-run", action="store_true", help="print the target note and line; write nothing")
     args = parser.parse_args(argv)
+    brain = None
     try:
         brain = Brain.from_config(args.config, args.vault)
         if args.cmd == "status":
@@ -1580,6 +1647,11 @@ def main(argv=None) -> int:
     except (BrainError, OSError, ValueError) as exc:
         print(f"vault_brain: {exc}", file=sys.stderr)
         return 1
+    finally:
+        if brain is not None and brain.unread:            # a count only: a folder's name may hold a secret
+            n = len(brain.unread)
+            print(f"vault_brain: {n} folder{'' if n == 1 else 's'} in the vault could not be read; "
+                  f"any notes in {'it' if n == 1 else 'them'} were left out", file=sys.stderr)
     return 0
 
 

@@ -55,6 +55,7 @@ import argparse
 import contextlib
 import fcntl
 import http.client
+import importlib.util
 import json
 import os
 import re
@@ -70,6 +71,18 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, TextIO
+
+
+def _load_trust() -> Any:
+    """scripts/trust.py, as a module (the scripts are programs, not a package)."""
+    spec = importlib.util.spec_from_file_location("heartbeat_trust", Path(__file__).resolve().with_name("trust.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+trust = _load_trust()
 
 DEFAULT_URL = "http://127.0.0.1:8787"
 CONSOLE_UP = shlex.quote(str(Path(__file__).resolve().parents[2] / "scripts" / "console_up.sh"))  # the kit's starter
@@ -171,7 +184,7 @@ class Console:
                 "running; restart heartbeat-console.service)",
             )
         detail = body.get("error") or body.get("detail") if isinstance(body, dict) else None
-        return Failure(EXIT_ERROR, f"GET {path} answered HTTP {status}: {str(detail or body)[:300]}")
+        return Failure(EXIT_ERROR, f"GET {path} answered HTTP {status}: {_shown(str(detail or body), 300)}")
 
     def lanes(self) -> dict[str, Any]:
         status, body = self._call("/api/lanes")
@@ -224,14 +237,38 @@ def _parse_json_text(text: str | None) -> Any:
             return None
 
 
+def _cut_output(text: str, limit: int) -> str:
+    """``text`` in at most ``limit`` characters: its beginning ending in "…", then its last line, whole when it is short,
+    else that line's beginning ending in "…". A long last line that starts early gets no part of its own: the beginning
+    of ``text`` already shows it.
+
+    The Console takes the chat gateway's key out later. It knows a key cut short by the "…" after it, never one that
+    lost its beginning, so no kept piece starts inside a line.
+    """
+    if len(text) <= limit:
+        return text
+    last = text.splitlines()[-1]
+    if len(last) <= limit // 2:
+        return f"{text[:limit - len(last) - 2]}…\n{last}"
+    head = limit - limit // 2 - 1  # the beginning with its mark, when the last line gets the rest
+    if len(text) - len(last) >= head:
+        return f"{text[:head - 1]}…\n{last[:limit // 2 - 1]}…"
+    return text[: limit - 1] + "…"
+
+
+def _shown(text: str, limit: int) -> str:
+    """Another program's text as it may be shown: what looks like a secret is hidden first, then it is cut."""
+    return _cut_output(trust.shown_output(text), limit)
+
+
 def _failure_detail(done: "subprocess.CompletedProcess[str]") -> str:
-    """herdr-app prints ``{"error": "..."}`` and exits 1; else the tail of what it printed."""
+    """herdr-app prints ``{"error": "..."}`` and exits 1; else what it printed. Either is given as ``_shown`` does."""
     for stream in (done.stderr, done.stdout):
         parsed = _parse_json_text(stream)
         if isinstance(parsed, dict) and parsed.get("error"):
-            return str(parsed["error"])
+            return _shown(str(parsed["error"]), 300)
     tail = (done.stderr or "").strip() or (done.stdout or "").strip()
-    return tail[-300:] if tail else "no output"
+    return _shown(tail, 300) if tail else "no output"
 
 
 class HerdrApp:
@@ -256,7 +293,7 @@ class HerdrApp:
             raise HerdrError(f"herdr-app ls exited {done.returncode}: {_failure_detail(done)}")
         answer = _parse_json_text(done.stdout)
         if not isinstance(answer, dict) or not isinstance(answer.get("spaces"), list):
-            raise HerdrError(f"herdr-app ls printed no spaces: {(done.stdout or '').strip()[-200:]!r}")
+            raise HerdrError(f"herdr-app ls printed no spaces: {_shown((done.stdout or '').strip(), 200)!r}")
         return answer
 
     def do(self, command: list[str], need_answer: bool = True) -> dict[str, Any]:
@@ -266,12 +303,12 @@ class HerdrApp:
             raise HerdrError(f"{what} failed (exit {done.returncode}): {_failure_detail(done)}")
         answer = _parse_json_text(done.stdout)
         if isinstance(answer, dict) and answer.get("error"):
-            raise HerdrError(f"{what} failed: {answer['error']}")
+            raise HerdrError(f"{what} failed: {_shown(str(answer['error']), 300)}")
         if isinstance(answer, dict):
             return answer
         if not need_answer and not (done.stdout or "").strip():
             return {}  # agent.focus makes nothing, so it may print nothing
-        raise HerdrError(f"{what} printed no JSON object: {(done.stdout or '').strip()[-200:]!r}")
+        raise HerdrError(f"{what} printed no JSON object: {_shown((done.stdout or '').strip(), 200)!r}")
 
 
 # --------------------------------------------------------------------------- the pins file (operator overrides)
@@ -487,7 +524,9 @@ def lane_line(row: dict[str, Any]) -> str:
         parts.append(f"ckpt {fmt_age(checkpoint.get('age_hours')) or '?'}")
     for key, word in (("cards", "card"), ("jobs", "job")):
         count = len(row.get(key) or [])
-        if count:
+        if key == "cards" and row.get("cards_partial"):
+            parts.append(f"at least {plural(count, word)}" if count else "cards unknown")
+        elif count:
             parts.append(plural(count, word))
     if isinstance(checkpoint, dict) and checkpoint.get("next_step"):
         parts.append(f"next: {clip(checkpoint['next_step'])}")
@@ -579,7 +618,16 @@ def format_lane(row: dict[str, Any]) -> list[str]:
     else:
         lines.append("Checkpoint: none")
     cards = [c for c in row.get("cards") or [] if isinstance(c, dict)]
-    lines.append(f"Cards ({len(cards)}):" if cards else "Cards: none")
+    if row.get("cards_partial"):
+        unread = [b for b in row.get("boards_unread") or [] if isinstance(b, dict)]
+        why = "; ".join(
+            f"{'the named boards' if b.get('slug') == 'named-boards' else 'the ' + str(b.get('name')) + ' board'}"
+            f" could not be read: {b.get('reason')}" for b in unread
+        )
+        why = why or "the kanban boards could not be read"
+        lines.append(f"Cards (at least {len(cards)}; {why}):" if cards else f"Cards: unknown ({why})")
+    else:
+        lines.append(f"Cards ({len(cards)}):" if cards else "Cards: none")
     lines += [
         f"  {c.get('id')}  {c.get('status')}  {c.get('title')}  ({c.get('assignee') or 'unassigned'}, {c.get('board')})" for c in cards
     ]

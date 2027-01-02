@@ -129,3 +129,9 @@ export function windowLabel(start: string | undefined, end: string | undefined):
   if (start && end) return start === end ? fmt(end) : `${fmt(start)} – ${fmt(end)}`
   return end ? fmt(end) : ''
 }
+
+/** The calendar days the window's figures cover; how many there are when the backend did not name them. */
+export function windowDates(usage: UsageResponse): string {
+  if (usage.window_start && usage.window_end) return windowLabel(usage.window_start, usage.window_end)
+  return `${usage.window_days} calendar day${usage.window_days === 1 ? '' : 's'}`
+}

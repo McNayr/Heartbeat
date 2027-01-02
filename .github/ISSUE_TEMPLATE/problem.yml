@@ -1,0 +1,51 @@
+name: Report a problem
+description: Something did not work, or an error confused you. Anyone can read this report.
+title: "[Problem] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report is public.** Anyone can read it on GitHub.
+        Do not paste passwords, keys, sign-in codes, or private files. Describe them instead.
+  - type: textarea
+    id: trying
+    attributes:
+      label: What were you trying to do?
+      description: In your own words, for example "make a recipe card for my lemon cake".
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened instead?
+      description: Describe what you saw. If there was an error message, copy its exact text here. First delete your name, your computer's name, and any sign-in link or code.
+    validations:
+      required: true
+  - type: dropdown
+    id: step
+    attributes:
+      label: Which step were you on?
+      options:
+        - Windows setup (WSL, Ubuntu)
+        - Mac setup
+        - Linux setup
+        - Installing an AI agent
+        - Setting up Heartbeat with my agent
+        - The Console (web page)
+        - Updates
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: computer
+    attributes:
+      label: Your computer and agent (optional)
+      description: For example "Windows 11, Claude Code". Leave out your username and any file paths that name you.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I understand this report is public, and I have not pasted any passwords, keys, sign-in codes, my name, my computer's name or private files.
+          required: true

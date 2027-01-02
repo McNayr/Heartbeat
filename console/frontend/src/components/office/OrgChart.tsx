@@ -8,7 +8,7 @@ import type { Alumnus, Office, StaffMember, StaffTier, Vacancy } from '../../api
 import { cn } from '../../lib/cn'
 import { absoluteTime, parseTs } from '../../lib/time'
 import { EmptyState } from '../ui/EmptyState'
-import { buildOrg, matchesSearch, statusColor, statusText, statusWords, vacancyLabel, type OrgNode } from './office'
+import { buildOrg, matchesSearch, reviewsUnread, staffWords, statusColor, vacancyLabel, type OrgNode } from './office'
 
 interface OrgHandlers {
   onOpenStaff: (s: StaffMember) => void
@@ -21,25 +21,25 @@ function nodeTier(n: OrgNode): StaffTier {
   return (n.staff?.tier ?? n.vacancy?.tier ?? 'employee') as StaffTier
 }
 
-function PersonButton({ staff, roomName, needle, onOpen }: { staff: StaffMember; roomName: string; needle: string; onOpen: () => void }) {
+function PersonButton({ staff, unread, roomName, needle, onOpen }: { staff: StaffMember; unread: boolean;roomName: string; needle: string; onOpen: () => void }) {
   const dim = !matchesSearch(staff, needle)
   return (
     <button
       type="button"
       data-testid="org-person"
       onClick={onOpen}
-      aria-label={`${staff.name}, ${staff.title}, ${roomName}: ${statusWords(staff.status)}`}
+      aria-label={`${staff.name}, ${staff.title}, ${roomName}: ${staffWords(staff, unread)}`}
       className={cn(
-        'my-0.5 inline-flex max-w-full items-center gap-2 rounded-md border border-transparent px-2 py-1 text-left transition-colors duration-150 hover:border-line-strong hover:bg-white/[0.04]',
+        'my-0.5 inline-flex max-w-full flex-wrap items-center gap-2 rounded-md border border-transparent px-2 py-1 text-left transition-colors duration-150 hover:border-line-strong hover:bg-tint/[0.04]',
         dim && 'opacity-35',
       )}
     >
       <span aria-hidden className={cn('size-2 shrink-0 rounded-full', staff.status === 'working' && 'anim-pulse')} style={{ background: statusColor(staff.status) }} />
       <span className="shrink-0 text-[12.5px] font-medium text-fg">{staff.name}</span>
-      <span className="min-w-0 truncate text-[12px] text-fg-3">
+      <span className="min-w-0 text-[12px] text-fg-3">
         {staff.title}, {roomName}
       </span>
-      {staff.status !== 'idle' && <span className="shrink-0 text-[11px] text-fg-2">{statusText(staff.status)}</span>}
+      {staff.status !== 'idle' && <span className="shrink-0 text-[11px] text-fg-2">{staffWords(staff, unread).replace(/^./, (c) => c.toUpperCase())}</span>}
     </button>
   )
 }
@@ -51,30 +51,30 @@ function VacancyButton({ vacancy, roomName, onOpen }: { vacancy: Vacancy; roomNa
       data-testid="org-vacancy"
       onClick={onOpen}
       aria-label={vacancyLabel(vacancy)}
-      className="my-0.5 inline-flex max-w-full items-center gap-2 rounded-md border border-dashed border-white/20 px-2 py-1 text-left transition-colors duration-150 hover:border-accent/50 hover:bg-white/[0.03]"
+      className="my-0.5 inline-flex max-w-full items-center gap-2 rounded-md border border-dashed border-tint/20 px-2 py-1 text-left transition-colors duration-150 hover:border-accent/50 hover:bg-tint/[0.03]"
     >
       <span aria-hidden className="size-2 shrink-0 rounded-full border border-dashed border-fg-3" />
       <span className="text-[12.5px] font-medium text-fg-2">Vacant: {vacancy.title}</span>
-      <span className="min-w-0 truncate text-[12px] text-fg-4">{roomName}</span>
+      <span className="min-w-0 text-[12px] text-fg-4">{roomName}</span>
     </button>
   )
 }
 
-function OrgItem({ node, roomName, sortNodes, needle, handlers }: { node: OrgNode; roomName: (id: string) => string; sortNodes: (nodes: OrgNode[]) => OrgNode[]; needle: string; handlers: OrgHandlers }) {
+function OrgItem({ node, unread, roomName, sortNodes, needle, handlers }: { node: OrgNode; unread: boolean;roomName: (id: string) => string; sortNodes: (nodes: OrgNode[]) => OrgNode[]; needle: string; handlers: OrgHandlers }) {
   const children = sortNodes(node.children)
   const s = node.staff
   const v = node.vacancy
   return (
     <li data-testid="org-node" data-slug={s?.slug} data-seat={node.seat}>
       {s ? (
-        <PersonButton staff={s} roomName={roomName(s.room)} needle={needle} onOpen={() => handlers.onOpenStaff(s)} />
+        <PersonButton staff={s} unread={unread} roomName={roomName(s.room)} needle={needle} onOpen={() => handlers.onOpenStaff(s)} />
       ) : v ? (
         <VacancyButton vacancy={v} roomName={roomName(v.room)} onOpen={() => handlers.onOpenVacancy(v)} />
       ) : null}
       {children.length > 0 && (
         <ul aria-label={`Reports to ${s?.name ?? (v ? `the vacant ${v.title} seat` : node.seat)}`}>
           {children.map((c) => (
-            <OrgItem key={c.key} node={c} roomName={roomName} sortNodes={sortNodes} needle={needle} handlers={handlers} />
+            <OrgItem key={c.key} node={c} unread={unread} roomName={roomName} sortNodes={sortNodes} needle={needle} handlers={handlers} />
           ))}
         </ul>
       )}
@@ -87,6 +87,7 @@ export function OrgChart({ office, needle, onOpenStaff, onOpenVacancy }: { offic
   const treeTitle = useId()
   const boardTitle = useId()
   const handlers = { onOpenStaff, onOpenVacancy }
+  const unread = reviewsUnread(office)
   const roomIndex = new Map(office.rooms.map((r, i) => [r.id, i]))
   const roomName = (id: string) => office.rooms.find((r) => r.id === id)?.name ?? id
   const staffIndex = new Map(office.staff.map((s, i) => [s.slug, i]))
@@ -114,14 +115,14 @@ export function OrgChart({ office, needle, onOpenStaff, onOpenVacancy }: { offic
         </h2>
         <ul className="office-org" aria-label="Org chart">
           <li data-testid="org-ceo">
-            <div className="inline-flex items-center gap-2 rounded-md border border-[rgba(227,197,143,0.3)] bg-[rgba(227,197,143,0.07)] px-2.5 py-1">
-              <span className="text-[12.5px] font-semibold text-[#ecd5a8]">CEO (you)</span>
+            <div className="inline-flex items-center gap-2 rounded-md border border-[var(--office-ceo-border)] bg-[var(--office-ceo-bg)] px-2.5 py-1">
+              <span className="text-[12.5px] font-semibold text-[var(--office-ceo-text)]">CEO (you)</span>
               {office.company?.name && <span className="text-[12px] text-fg-3">{office.company.name}</span>}
             </div>
             {org.top.length > 0 && (
               <ul aria-label="Reports to the CEO">
                 {sortNodes(org.top).map((n) => (
-                  <OrgItem key={n.key} node={n} roomName={roomName} sortNodes={sortNodes} needle={needle} handlers={handlers} />
+                  <OrgItem key={n.key} node={n} unread={unread} roomName={roomName} sortNodes={sortNodes} needle={needle} handlers={handlers} />
                 ))}
               </ul>
             )}
@@ -137,7 +138,7 @@ export function OrgChart({ office, needle, onOpenStaff, onOpenVacancy }: { offic
           <ul className="flex flex-col">
             {board.map((s) => (
               <li key={s.slug} data-testid="org-node" data-slug={s.slug}>
-                <PersonButton staff={s} roomName={roomName(s.room)} needle={needle} onOpen={() => onOpenStaff(s)} />
+                <PersonButton staff={s} unread={unread} roomName={roomName(s.room)} needle={needle} onOpen={() => onOpenStaff(s)} />
               </li>
             ))}
             {org.boardVacancies.map((v) => (

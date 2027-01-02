@@ -6,20 +6,25 @@ import { buildTurns, defaultChat, newestFirst, PHASE_LABEL, phaseOf, type Activi
 import { TurnBlock } from '../components/activity/TurnBlock'
 import { runsOf, useActiveRuns, useChatSession, useChatSessions, useChatState, workingChats } from '../components/chat/chatState'
 import { ElapsedSeconds } from '../components/chat/ElapsedSeconds'
+import { Freshness } from '../components/page/Freshness'
 import { EmptyState } from '../components/ui/EmptyState'
 import { cn } from '../lib/cn'
+import { MASTER_CONTROL } from '../lib/names'
+import { useUrlPatch } from '../lib/urlState'
 
 /** Follow the newest step only while the list is scrolled to (about) its end. */
 const BOTTOM_SLACK_PX = 32
 
-function PhaseChip({ phase, since }: { phase: ActivityPhase; since: number | null }) {
+/** `unknown`: nothing says the chat works, and what would say so is not current. */
+function PhaseChip({ phase, since, unknown }: { phase: ActivityPhase; since: number | null; unknown: boolean }) {
   return (
     <span
       data-testid="activity-status"
-      data-state={phase}
+      data-state={unknown ? 'unknown' : phase}
+      title={unknown ? 'The running turns are not read or not current.' : undefined}
       className={cn(
         'flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px]',
-        phase === 'idle' && 'border-line text-fg-4',
+        phase === 'idle' && (unknown ? 'border-unranked/40 text-unranked' : 'border-line text-fg-4'),
         phase === 'working' && 'border-accent/40 bg-accent-soft text-fg-2',
         phase === 'approval' && 'border-unranked/40 bg-unranked/10 text-unranked',
         phase === 'stopping' && 'border-line-strong text-fg-3',
@@ -29,13 +34,13 @@ function PhaseChip({ phase, since }: { phase: ActivityPhase; since: number | nul
         aria-hidden
         className={cn(
           'size-1.5 rounded-full',
-          phase === 'idle' && 'bg-fg-4',
+          phase === 'idle' && (unknown ? 'bg-unranked' : 'bg-fg-4'),
           phase === 'working' && 'bg-accent anim-pulse',
           phase === 'approval' && 'bg-unranked',
           phase === 'stopping' && 'bg-fg-3',
         )}
       />
-      {PHASE_LABEL[phase]}
+      {unknown ? 'Status unknown' : PHASE_LABEL[phase]}
       {phase !== 'idle' && since != null && (
         <>
           <span aria-hidden>·</span>
@@ -47,7 +52,7 @@ function PhaseChip({ phase, since }: { phase: ActivityPhase; since: number | nul
 }
 
 /**
- * Activity (`/activity`, key 8): everything the orchestrator does in a chat, step by step. The running turn's steps
+ * Chat steps (`/chat/steps`, key 8): everything the orchestrator does in a chat, step by step. The running turn's steps
  * come live from ChatProvider; past turns from the chat's history. `?session=<id>&run=<run_id>` picks the chat and
  * highlights the run (the Chat bubble's "See all").
  */
@@ -56,7 +61,8 @@ export function ActivityView() {
   const sessions = useChatSessions()
   const listed = useActiveRuns()
   const navigate = useNavigate()
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const patch = useUrlPatch()
   const urlSession = params.get('session')
   const urlRun = params.get('run')
 
@@ -68,8 +74,8 @@ export function ActivityView() {
 
   // Pin the chat it opened on in the url: the page must not jump to another chat when this turn ends.
   useEffect(() => {
-    if (!urlSession && fallback) setParams({ session: fallback }, { replace: true })
-  }, [urlSession, fallback, setParams])
+    if (!urlSession && fallback) patch({ session: fallback })
+  }, [urlSession, fallback, patch])
 
   const detail = useChatSession(chat.runsSupported === false ? null : selected)
   const runs = useMemo(() => runsOf({ runs: chat.runs }, selected), [chat.runs, selected])
@@ -104,6 +110,16 @@ export function ActivityView() {
     if (block && typeof block.scrollIntoView === 'function') block.scrollIntoView({ block: 'nearest' })
   }, [urlRun, runVisible])
 
+  // A failed refresh keeps what was read; each line names the source that is not current.
+  const chatsPaused = sessions.fetchStatus === 'paused'
+  const chatPaused = detail.fetchStatus === 'paused'
+  const chatsStale = sessions.data !== undefined && (sessions.isError || chatsPaused)
+  const chatStale = detail.data !== undefined && (detail.isError || chatPaused)
+  // With no chat to pick, neither an unread list of chats nor one of running turns says that nothing happened.
+  const listUnknown = sessions.isError || chatsPaused || listed.isError
+  // "Idle" rests on the running turns alone. A retry of a never-read source clears its error, so no data counts too.
+  const statusUnknown = phase === 'idle' && (listed.data === undefined || listed.isError || listed.fetchStatus === 'paused')
+
   const openInChat = (id: string) => {
     chat.openChat(id)
     void navigate('/chat')
@@ -117,16 +133,18 @@ export function ActivityView() {
         icon={Unplug}
         tone="warn"
         title="Activity is not available on this Console server"
-        detail="It needs the orchestrator's run support, which this Console server does not have yet. Chat still works."
+        detail={`It needs ${MASTER_CONTROL}'s run support, which this Console server does not have yet. Chat still works.`}
       />
     )
   } else if (sessions.error && !sessions.data) {
     body = <EmptyState tone="error" title="Could not read your chats" detail={sessions.error instanceof Error ? sessions.error.message : String(sessions.error)} />
   } else if (!ready) {
     body = <p className="text-[12.5px] text-fg-4">Reading your chats…</p>
+  } else if (!selected && listUnknown) {
+    body = <EmptyState icon={ListTree} tone="warn" title="Steps unknown" detail={listed.isError ? 'Could not read the running turns.' : 'Could not refresh your chats.'} />
   } else if (!selected) {
     body = (
-      <EmptyState icon={ListTree} title="Nothing has happened yet" detail="Ask the orchestrator something in Chat. Every step it takes to answer shows up here, as it happens.">
+      <EmptyState icon={ListTree} title="Nothing has happened yet" detail={`Ask ${MASTER_CONTROL} something in Chat. Every step it takes to answer shows up here, as it happens.`}>
         <Link to="/chat" className="text-[12.5px] text-accent-strong hover:underline">
           Go to Chat
         </Link>
@@ -137,8 +155,10 @@ export function ActivityView() {
       <p className="text-[12.5px] text-fg-4">Reading this chat…</p>
     ) : detail.error ? (
       <EmptyState tone="error" title="Could not read this chat" detail={detail.error instanceof Error ? detail.error.message : String(detail.error)} />
+    ) : chatPaused ? (
+      <EmptyState icon={ListTree} tone="warn" title="Steps unknown" detail="This chat cannot be read while the browser is offline." />
     ) : (
-      <EmptyState icon={ListTree} title="No steps in this chat yet" detail="When the orchestrator works on a message in this chat, each step shows up here." />
+      <EmptyState icon={ListTree} title="No steps in this chat yet" detail={`When ${MASTER_CONTROL} works on a message in this chat, each step shows up here.`} />
     )
   } else {
     body = (
@@ -156,7 +176,7 @@ export function ActivityView() {
     <section aria-label="Activity view" className="flex size-full flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-2.5">
         <h1 className="text-[14px] font-semibold tracking-[-0.01em] text-fg">Activity</h1>
-        <span className="hidden truncate text-[12px] text-fg-3 lg:inline">Every step the orchestrator takes, as it happens</span>
+        <span className="hidden truncate text-[12px] text-fg-3 lg:inline">Every step {MASTER_CONTROL} takes, as it happens</span>
         <div className="ml-auto flex min-w-0 items-center gap-2">
           <span aria-hidden className="text-[12px] text-fg-3">
             Chat
@@ -165,17 +185,17 @@ export function ActivityView() {
             aria-label="Chat"
             value={selected ?? ''}
             disabled={!pickable.length}
-            onChange={(e) => setParams({ session: e.target.value })}
+            onChange={(e) => patch({ session: e.target.value, run: null }, { replace: false })}
             className="h-7 max-w-[300px] min-w-0 truncate rounded-md border border-line-strong bg-elevated px-2 text-[12.5px] text-fg-2 focus:border-accent/60"
           >
-            {!selected && <option value="">No chats yet</option>}
+            {!selected && <option value="">{sessions.data === undefined || sessions.isError || chatsPaused ? 'Chats unknown' : 'No chats yet'}</option>}
             {pickable.map((c) => (
               <option key={c.id} value={c.id}>
                 {signals.has(c.id) ? `● ${c.title}` : c.title}
               </option>
             ))}
           </select>
-          <PhaseChip phase={phase} since={since} />
+          <PhaseChip phase={phase} since={since} unknown={statusUnknown} />
           {selected && (
             <button
               type="button"
@@ -188,6 +208,12 @@ export function ActivityView() {
           )}
         </div>
       </header>
+      {!unsupported && (chatsStale || chatStale) && (
+        <div className="px-5 pt-2">
+          {chatsStale && <Freshness at={null} failed={sessions.isError} paused={chatsPaused} what="your chats" nameWhenOld quiet />}
+          {chatStale && <Freshness at={null} failed={detail.isError} paused={chatPaused} what="this chat" nameWhenOld quiet />}
+        </div>
+      )}
       <div
         ref={bodyRef}
         data-testid="activity-body"

@@ -22,13 +22,17 @@ import {
   matchesSearch,
   paneStateText,
   planFloor,
+  reviewText,
+  reviewsUnread,
   roomColour,
   roomVisitors,
+  shownActivity,
   staffLabel,
   startedByText,
   statusColor,
   vacancyLabel,
   visitorTitle,
+  waitingLine,
   type RoomPlan,
 } from './office'
 import { ShowInHerdrButton } from './ShowInHerdr'
@@ -40,20 +44,22 @@ export interface FloorHandlers {
 }
 
 /** The thought bubble shown over a person on hover or keyboard focus. */
-function captionFor(s: StaffMember): string | null {
+function captionFor(s: StaffMember, unread: boolean): string | null {
   switch (s.status) {
-    case 'done':
-      return s.activity ? `Finished, waiting for your review: ${s.activity}` : 'Finished, waiting for your review'
+    case 'done': {
+      const review = reviewText(s.job, unread) ?? 'Finished, waiting for review'
+      return s.activity ? `${review}: ${s.activity}` : review
+    }
     case 'idle':
       return s.activity ?? 'No job right now'
     case 'paused':
       return s.activity ?? 'Paused'
     default:
-      return s.activity
+      return shownActivity(s)
   }
 }
 
-function Plate({ name, sub, status, isHead, className }: { name: string; sub: string; status?: StaffMember['status']; isHead?: boolean; className?: string }) {
+function Plate({ name, sub, status, isHead, className }: { name: string; sub: React.ReactNode; status?: StaffMember['status']; isHead?: boolean; className?: string }) {
   return (
     <span className={cn('office-plate', className)}>
       <span className="office-plate-name">
@@ -66,12 +72,23 @@ function Plate({ name, sub, status, isHead, className }: { name: string; sub: st
   )
 }
 
-function Seat({ staff, colour, setting, isHead, dim, handlers }: { staff: StaffMember; colour: string; setting: Setting; isHead: boolean; dim: boolean; handlers: FloorHandlers }) {
+function Seat({ staff, unread, colour, setting, isHead, dim, handlers }: { staff: StaffMember; unread: boolean;colour: string; setting: Setting; isHead: boolean; dim: boolean; handlers: FloorHandlers }) {
   const { status } = staff
-  const caption = captionFor(staff)
+  const caption = captionFor(staff, unread)
+  const waiting = waitingLine(staff, unread)
+  const nextId = useId()
+  const sub = waiting ? (
+    <span id={nextId} data-testid="office-next" data-late={waiting.late ? 'true' : undefined} style={waiting.late ? { color: 'var(--color-unranked)', fontWeight: 600 } : undefined}>
+      {waiting.text}
+    </span>
+  ) : status === 'unknown' ? (
+    'State unknown'
+  ) : (
+    staff.title
+  )
   return (
     <div className="office-seat" data-testid="office-seat" data-slug={staff.slug} data-status={status} data-dim={dim ? 'true' : undefined} style={{ '--room': colour } as CSSProperties}>
-      <button type="button" className="office-seat-btn" data-testid="office-character" aria-label={staffLabel(staff)} onClick={() => handlers.onOpenStaff(staff)}>
+      <button type="button" className="office-seat-btn" data-testid="office-character" aria-label={staffLabel(staff, unread)} aria-describedby={waiting ? nextId : undefined} onClick={() => handlers.onOpenStaff(staff)}>
         <span className="office-scene">
           <span className="office-glow" aria-hidden />
           <Figure slug={staff.slug} name={staff.name} status={status} colour={colour} setting={setting} />
@@ -91,7 +108,7 @@ function Seat({ staff, colour, setting, isHead, dim, handlers }: { staff: StaffM
             </span>
           )}
         </span>
-        <Plate name={staff.name} sub={staff.title} status={status} isHead={isHead} />
+        <Plate name={staff.name} sub={sub} status={status} isHead={isHead} />
       </button>
       {status === 'blocked' && (
         <button type="button" className="office-bubble office-bubble-blocked" data-testid="office-bubble" aria-label={bubbleLabel(staff)} title="Needs you: click to see what" onClick={() => handlers.onOpenApproval(staff)}>
@@ -150,12 +167,16 @@ interface RoomProps {
   company: string | null
   projectName: (slug: string) => string
   handlers: FloorHandlers
+  /** Verdicts may be missing (reviewsUnread). */
+  unread: boolean
   /** Agent panes the CEO started himself for this room's projects. */
   guests: Visitor[]
+  /** Show in Herdr is disabled: the office could not be refreshed. */
+  actionsOff: boolean
 }
 
 /** An agent pane the CEO opened himself, seated in its project's room. */
-function RoomVisitors({ visitors, projectName }: { visitors: Visitor[]; projectName: (slug: string) => string }) {
+function RoomVisitors({ visitors, projectName, actionsOff }: { visitors: Visitor[]; projectName: (slug: string) => string; actionsOff: boolean }) {
   if (!visitors.length) return null
   return (
     <ul className="office-room-visitors" aria-label="Started by you">
@@ -172,7 +193,7 @@ function RoomVisitors({ visitors, projectName }: { visitors: Visitor[]; projectN
                 {v.project ? ` · ${projectName(v.project)}` : ''}
               </span>
               {v.activity && <span className="office-visitor-activity">{v.activity}</span>}
-              {canShowInHerdr(v) && <ShowInHerdrButton terminal={v.terminal!} what={title} />}
+              {canShowInHerdr(v) && <ShowInHerdrButton terminal={v.terminal!} what={title} disabled={actionsOff} />}
             </span>
           </li>
         )
@@ -213,14 +234,14 @@ function RoomFooter({ plan, projectName }: { plan: RoomPlan; projectName: (slug:
   )
 }
 
-function seatsFor(plan: RoomPlan, setting: Setting, hasBreakroom: boolean, needle: string, colour: string, handlers: FloorHandlers) {
+function seatsFor(plan: RoomPlan, setting: Setting, hasBreakroom: boolean, needle: string, colour: string, handlers: FloorHandlers, unread: boolean) {
   const headSlug = plan.room.head
   return [
     ...plan.staff.map((s) =>
       s.status === 'paused' && hasBreakroom ? (
         <PausedDesk key={s.slug} staff={s} colour={colour} setting={setting} />
       ) : (
-        <Seat key={s.slug} staff={s} colour={colour} setting={setting} isHead={s.slug === headSlug} dim={!matchesSearch(s, needle)} handlers={handlers} />
+        <Seat key={s.slug} staff={s} unread={unread} colour={colour} setting={setting} isHead={s.slug === headSlug} dim={!matchesSearch(s, needle)} handlers={handlers} />
       ),
     ),
     ...plan.vacancies.map((v) => <VacantDesk key={`vacant-${v.seat}`} vacancy={v} colour={colour} setting={setting} onOpen={() => handlers.onOpenVacancy(v)} />),
@@ -265,7 +286,7 @@ function roomBasis(plan: RoomPlan): number {
   }
 }
 
-function Room({ plan, hasBreakroom, needle, company, projectName, handlers, guests }: RoomProps) {
+function Room({ plan, hasBreakroom, needle, company, projectName, handlers, unread, guests, actionsOff }: RoomProps) {
   const { room } = plan
   const colour = roomColour(room.id)
   const nameId = useId()
@@ -276,7 +297,7 @@ function Room({ plan, hasBreakroom, needle, company, projectName, handlers, gues
 
   let body: React.ReactNode
   if (room.kind === 'boardroom') {
-    body = <Bench kind="table">{seatsFor(plan, 'table', hasBreakroom, needle, colour, handlers)}</Bench>
+    body = <Bench kind="table">{seatsFor(plan, 'table', hasBreakroom, needle, colour, handlers, unread)}</Bench>
   } else if (room.kind === 'breakroom') {
     const guests = plan.guests
     body = (
@@ -285,7 +306,7 @@ function Room({ plan, hasBreakroom, needle, company, projectName, handlers, gues
         <div className="office-breakroom-sofa">
           <Bench kind="sofa">
             {guests.map((s) => (
-              <Seat key={s.slug} staff={s} colour={roomColour(s.room)} setting="sofa" isHead={false} dim={!matchesSearch(s, needle)} handlers={handlers} />
+              <Seat key={s.slug} staff={s} unread={unread} colour={roomColour(s.room)} setting="sofa" isHead={false} dim={!matchesSearch(s, needle)} handlers={handlers} />
             ))}
             {Array.from({ length: Math.max(0, 2 - guests.length) }, (_, i) => (
               <SofaSpot key={`spot-${i}`} />
@@ -300,7 +321,7 @@ function Room({ plan, hasBreakroom, needle, company, projectName, handlers, gues
     body = (
       <div className="office-desks">
         {room.kind === 'office' && <CeoDesk company={company} />}
-        {seatsFor(plan, 'desk', hasBreakroom, needle, colour, handlers)}
+        {seatsFor(plan, 'desk', hasBreakroom, needle, colour, handlers, unread)}
       </div>
     )
   }
@@ -337,7 +358,7 @@ function Room({ plan, hasBreakroom, needle, company, projectName, handlers, gues
       </header>
       <div className="office-room-body">
         {body}
-        <RoomVisitors visitors={guests} projectName={projectName} />
+        <RoomVisitors visitors={guests} projectName={projectName} actionsOff={actionsOff} />
       </div>
       <RoomFooter plan={plan} projectName={projectName} />
     </section>
@@ -355,11 +376,11 @@ const VISITOR_STATE: Record<string, string> = {
 
 const VISITOR_SOURCE: Record<string, string> = { herdr: 'Terminal', hermes: 'Hermes', claude_code: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' }
 
-function Lobby({ visitors, office }: { visitors: Visitor[]; office: Office }) {
+function Lobby({ visitors, office, actionsOff }: { visitors: Visitor[]; office: Office; actionsOff: boolean }) {
   const chief = chiefOfStaff(office)
   const nameId = useId()
   return (
-    <section aria-labelledby={nameId} data-testid="office-lobby" className="office-room office-lobby" style={{ '--room': '#94a3b8' } as CSSProperties}>
+    <section aria-labelledby={nameId} data-testid="office-lobby" className="office-room office-lobby" style={{ '--room': 'var(--office-room-lobby)' } as CSSProperties}>
       <header className="office-sign">
         <span className="office-sign-bar" aria-hidden />
         <div className="min-w-0">
@@ -390,7 +411,7 @@ function Lobby({ visitors, office }: { visitors: Visitor[]; office: Office }) {
                       {by ? `${by}, ${state}` : `${VISITOR_SOURCE[v.source] ?? v.source}, ${state}`}
                     </span>
                     {v.activity && <span className="office-visitor-activity">{v.activity}</span>}
-                    {canShowInHerdr(v) && <ShowInHerdrButton terminal={v.terminal!} what={title} />}
+                    {canShowInHerdr(v) && <ShowInHerdrButton terminal={v.terminal!} what={title} disabled={actionsOff} />}
                   </span>
                 </li>
               )
@@ -404,7 +425,7 @@ function Lobby({ visitors, office }: { visitors: Visitor[]; office: Office }) {
   )
 }
 
-export function OfficeFloor({ office, needle, handlers }: { office: Office; needle: string; handlers: FloorHandlers }) {
+export function OfficeFloor({ office, needle, handlers, actionsOff }: { office: Office; needle: string; handlers: FloorHandlers; actionsOff: boolean }) {
   const plan = useMemo(() => planFloor(office), [office])
   const portfolio = usePortfolio()
   const names = useMemo(() => new Map((portfolio.data?.projects ?? []).map((p) => [p.slug, p.name])), [portfolio.data])
@@ -412,9 +433,9 @@ export function OfficeFloor({ office, needle, handlers }: { office: Office; need
   return (
     <div className="office-rooms" data-testid="office-floor">
       {plan.rooms.map((rp) => (
-        <Room key={rp.room.id} plan={rp} hasBreakroom={plan.hasBreakroom} needle={needle} company={office.company?.name ?? null} projectName={projectName} handlers={handlers} guests={roomVisitors(office, rp.room.id)} />
+        <Room key={rp.room.id} plan={rp} hasBreakroom={plan.hasBreakroom} needle={needle} company={office.company?.name ?? null} projectName={projectName} handlers={handlers} unread={reviewsUnread(office)} guests={roomVisitors(office, rp.room.id)} actionsOff={actionsOff} />
       ))}
-      <Lobby visitors={lobbyVisitors(office)} office={office} />
+      <Lobby visitors={lobbyVisitors(office)} office={office} actionsOff={actionsOff} />
     </div>
   )
 }
@@ -437,7 +458,7 @@ export function OfficeLegend() {
         <span className="office-legend-mark is-done" aria-hidden>
           <Check className="size-2.5" strokeWidth={3.2} />
         </span>
-        Leaning back: finished, waiting for your review
+        Leaning back: finished, waiting for the next step
       </li>
       <li>
         <Flag className="size-3 text-attention" aria-hidden />

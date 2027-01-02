@@ -124,7 +124,7 @@ for downloaded game extensions).
 
 ## Prebuilt packages for other Linux users
 
-- The user's public repo `McNayr/vortex-linux` builds them in GitHub
+- A public packaging repo can build them in GitHub
   Actions from an upstream tag (`build` workflow; dispatch inputs `tag` and
   `build`) and leaves a draft release, published only after the draft is
   checked on a real machine. Check its Releases for the wanted Vortex
@@ -171,7 +171,7 @@ for downloaded game extensions).
        Node (it is N-API)
      - the isolated start
   3. `gh release edit TAG --draft=false --latest`.
-  Commits go out as `270734254+McNayr@users.noreply.github.com` with
+  Commits go out as `<id>+<login>@users.noreply.github.com` with
   `TZ=UTC`. Scan the staged files with `steam/config/vortex-linux-denylist.txt`
   first (expected generic hits: `/home/*`, `/home/<you>`, `Codex CLI`).
 - A second Vortex beside the user's: the single-instance lock lives in

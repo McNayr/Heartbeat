@@ -20,9 +20,12 @@ import { Activity, Maximize2 } from 'lucide-react'
 import type { BoardTask, Portfolio, Project } from '../../api/types'
 import { buildGraph, HUB_ID, HUB_SIZE, nodeSize } from '../../lib/layout'
 import { matchesSearch } from '../../lib/search'
+import { projectUnread, registryUnread, statusUnknownTone, type ProjectUnread } from '../../lib/projectUnread'
 import { autonomyLabel, projectTone } from '../../lib/status'
 import { cn } from '../../lib/cn'
 import { relativeTime } from '../../lib/time'
+import { useTheme } from '../../themes/theme'
+import { BLOCKED_UNKNOWN, blockedAtLeast, blockedByProject } from '../shell/boardUnread'
 
 // ----------------------------------------------------------------- types
 
@@ -33,6 +36,8 @@ type ProjectNodeData = {
   dimmed: boolean
   hovered: boolean
   attention: number
+  unknown: boolean
+  unread: ProjectUnread
 }
 type HubNodeData = { count: number; mode: string; workspace: string }
 
@@ -54,8 +59,8 @@ function ringStyle(level: number | null, color: string, selected: boolean): stri
 }
 
 const ProjectNodeView = memo(function ProjectNodeView({ data }: NodeProps<ProjectNode>) {
-  const { project: p, size, selected, dimmed, hovered, attention } = data
-  const tone = projectTone[p.status]
+  const { project: p, size, selected, dimmed, hovered, attention, unknown, unread } = data
+  const tone = unread.registry ? statusUnknownTone : projectTone[p.status]
   const label = p.name
   return (
     <div
@@ -64,7 +69,7 @@ const ProjectNodeView = memo(function ProjectNodeView({ data }: NodeProps<Projec
       data-testid="project-node"
       data-slug={p.slug}
       data-status={p.status}
-      aria-label={`${p.name}, priority ${p.priority ?? 'unranked'}, ${p.status}`}
+      aria-label={unread.registry ? `${p.name}, priority unknown, status unknown` : `${p.name}, priority ${p.priority ?? 'unranked'}, ${p.status}`}
     >
       <Handle type="target" position={Position.Top} isConnectable={false} />
       <div
@@ -79,12 +84,23 @@ const ProjectNodeView = memo(function ProjectNodeView({ data }: NodeProps<Projec
           {p.priority != null ? `P${p.priority}` : p.status === 'paused' ? '⏸' : '?'}
         </span>
       </div>
+      {unknown && attention === 0 && (
+        <span
+          aria-label={BLOCKED_UNKNOWN}
+          title={BLOCKED_UNKNOWN}
+          className="absolute -top-1 -right-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-unranked bg-panel px-1 font-mono text-[10px] font-bold text-unranked"
+        >
+          ?
+        </span>
+      )}
       {attention > 0 && (
         <span
-          aria-label={`${attention} blocked task${attention === 1 ? '' : 's'}`}
-          className="absolute -top-1 -right-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-canvas bg-attention px-1 font-mono text-[10px] font-bold text-white anim-attention"
+          aria-label={unknown ? blockedAtLeast(attention) : `${attention} blocked task${attention === 1 ? '' : 's'}`}
+          title={unknown ? blockedAtLeast(attention) : undefined}
+          className="absolute -top-1 -right-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-canvas bg-attention px-1 font-mono text-[10px] font-bold text-on-attention anim-attention"
         >
           {attention}
+          {unknown && '+'}
         </span>
       )}
       <div
@@ -95,13 +111,13 @@ const ProjectNodeView = memo(function ProjectNodeView({ data }: NodeProps<Projec
       >
         {label}
       </div>
-      {hovered && !selected && <NodeTooltip project={p} attention={attention} />}
+      {hovered && !selected && <NodeTooltip project={p} attention={attention} unknown={unknown} unread={unread} />}
     </div>
   )
 })
 
-function NodeTooltip({ project: p, attention }: { project: Project; attention: number }) {
-  const tone = projectTone[p.status]
+function NodeTooltip({ project: p, attention, unknown, unread }: { project: Project; attention: number; unknown: boolean; unread: ProjectUnread }) {
+  const tone = unread.registry ? statusUnknownTone : projectTone[p.status]
   return (
     <div
       role="tooltip"
@@ -110,19 +126,23 @@ function NodeTooltip({ project: p, attention }: { project: Project; attention: n
       <div className="flex items-center gap-2">
         <span className="size-2 rounded-full" style={{ background: tone.color }} aria-hidden />
         <span className="text-[13px] font-semibold text-fg">{p.name}</span>
-        <span className="ml-auto font-mono text-[10.5px] text-fg-3">{p.priority != null ? `P${p.priority}` : p.status}</span>
+        <span className="ml-auto font-mono text-[10.5px] text-fg-3">{unread.registry ? 'status unknown' : p.priority != null ? `P${p.priority}` : p.status}</span>
       </div>
-      <p className="mt-1.5 text-[12px] leading-relaxed text-fg-2 clamp-3">{p.mission || 'No mission recorded.'}</p>
+      <p className="mt-1.5 text-[12px] leading-relaxed text-fg-2 clamp-3">{p.mission || (unread.brief ? 'Mission unknown: the brief could not be read.' : 'No mission recorded.')}</p>
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-fg-3">
-        <span>{autonomyLabel(p.autonomy_level)}</span>
-        {p.last_review && <span>reviewed {relativeTime(p.last_review)}</span>}
+        <span>{autonomyLabel(p.autonomy_level, !!unread.autonomy)}</span>
+        {p.last_review ? <span>reviewed {relativeTime(p.last_review)}</span> : unread.brief && <span>review unknown</span>}
         {p.git && (
           <span className="font-mono">
             {p.git.branch}
-            {p.git.dirty ? ' ●' : ''}
+            {p.git.dirty === null ? ' · clean or dirty unknown: git status could not be read' : p.git.dirty ? ' ●' : ''}
           </span>
         )}
-        {attention > 0 && <span className="text-attention">{attention} blocked</span>}
+        {attention > 0 ? (
+          <span className="text-attention">{`${attention}${unknown ? '+' : ''} blocked`}</span>
+        ) : (
+          unknown && <span className="text-unranked">blocked unknown</span>
+        )}
       </div>
       <div className="mt-2 text-[10.5px] text-fg-4">click to open context</div>
     </div>
@@ -136,8 +156,8 @@ const HubNodeView = memo(function HubNodeView({ data }: NodeProps<HubNode>) {
       <div
         className="flex size-full flex-col items-center justify-center rounded-full border border-accent/50"
         style={{
-          background: 'radial-gradient(circle at 40% 35%, rgba(124,140,255,0.35), rgba(124,140,255,0.08) 60%, var(--color-panel) 100%)',
-          boxShadow: '0 0 0 6px var(--color-canvas), 0 0 0 7px rgba(124,140,255,0.25), 0 0 60px -10px rgba(124,140,255,0.6)',
+          background: 'radial-gradient(circle at 40% 35%, color-mix(in srgb, var(--color-accent) 35%, transparent), color-mix(in srgb, var(--color-accent) 8%, transparent) 60%, var(--color-panel) 100%)',
+          boxShadow: '0 0 0 6px var(--color-canvas), 0 0 0 7px color-mix(in srgb, var(--color-accent) 25%, transparent), 0 0 60px -10px color-mix(in srgb, var(--color-accent) 60%, transparent)',
         }}
       >
         <Activity className="size-5 text-accent-strong anim-pulse" aria-hidden />
@@ -184,6 +204,8 @@ const edgeTypes: EdgeTypes = { radial: RadialEdge }
 export interface ProjectMapProps {
   portfolio: Portfolio
   tasks?: BoardTask[]
+  /** True when the projects' blocked cards could not all be counted. */
+  cardsUnknown?: boolean
   selected: string | null
   search?: string
   onSelect: (slug: string) => void
@@ -235,11 +257,13 @@ function useFitOnResize(container: RefObject<HTMLDivElement | null>, nodeCount: 
   }, [rf, container, nodeCount])
 }
 
-function Legend({ counts }: { counts: Record<Project['status'], number> }) {
+/** `counts` is null when PROJECTS.md, which holds every status, was not read. */
+function Legend({ counts }: { counts: Record<Project['status'], number> | null }) {
   return (
-    <div className="glass pointer-events-none absolute bottom-3 left-3 z-10 rounded-card px-3 py-2 text-[11px] text-fg-3">
+    <div data-testid="map-legend" className="glass pointer-events-none absolute bottom-3 left-3 z-10 rounded-card px-3 py-2 text-[11px] text-fg-3">
       <div className="flex items-center gap-3">
-        {(['active', 'unranked', 'paused'] as const).map((s) => (
+        {!counts && <span>status unknown</span>}
+        {counts && (['active', 'unranked', 'paused'] as const).map((s) => (
           <span key={s} className="flex items-center gap-1.5">
             <span className="size-2 rounded-full" style={{ background: projectTone[s].color }} aria-hidden />
             {s} <span className="font-mono text-fg-4">{counts[s]}</span>
@@ -257,17 +281,14 @@ function Legend({ counts }: { counts: Record<Project['status'], number> }) {
   )
 }
 
-function ProjectMapInner({ portfolio, tasks = [], selected, search = '', onSelect }: ProjectMapProps) {
+function ProjectMapInner({ portfolio, tasks = [], cardsUnknown = false, selected, search = '', onSelect }: ProjectMapProps) {
   const [hovered, setHovered] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const { resolved: colorMode } = useTheme()
   const projects = portfolio.projects
   useFitOnResize(containerRef, projects.length)
 
-  const blockedBySlug = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const t of tasks) if (t.status === 'blocked') m.set(t.board, (m.get(t.board) ?? 0) + 1)
-    return m
-  }, [tasks])
+  const blockedBySlug = useMemo(() => blockedByProject(tasks), [tasks])
 
   const graph = useMemo(() => buildGraph(projects), [projects])
 
@@ -303,11 +324,13 @@ function ProjectMapInner({ portfolio, tasks = [], selected, search = '', onSelec
             dimmed: !matchesSearch(p, search),
             hovered: isHovered,
             attention: blockedBySlug.get(p.slug) ?? 0,
+            unknown: cardsUnknown,
+            unread: projectUnread(p, portfolio.errors),
           },
         }
         return node
       }),
-    [graph, hovered, selected, search, blockedBySlug, projects.length, portfolio.mode, portfolio.workspace],
+    [graph, hovered, selected, search, blockedBySlug, cardsUnknown, projects.length, portfolio.mode, portfolio.workspace, portfolio.errors],
   )
 
   const edges = useMemo<MapEdge[]>(
@@ -342,7 +365,7 @@ function ProjectMapInner({ portfolio, tasks = [], selected, search = '', onSelec
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        colorMode="dark"
+        colorMode={colorMode}
         fitView
         fitViewOptions={{ padding: 0.12 }}
         minZoom={0.3}
@@ -362,12 +385,12 @@ function ProjectMapInner({ portfolio, tasks = [], selected, search = '', onSelec
         onPaneClick={() => setHovered(null)}
         aria-label="Project map"
       >
-        <Background variant={BackgroundVariant.Dots} gap={28} size={1} color="rgba(255,255,255,0.08)" />
+        <Background variant={BackgroundVariant.Dots} gap={28} size={1} color="var(--color-line-strong)" />
       </ReactFlow>
       <div className="absolute top-3 right-3 z-10 flex items-center gap-2">
         <FitButton />
       </div>
-      <Legend counts={counts} />
+      <Legend counts={registryUnread(portfolio.errors) ? null : counts} />
     </div>
   )
 }

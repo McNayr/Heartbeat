@@ -9,13 +9,15 @@ import { createContext, useContext } from 'react'
 import type { ChatApproval, ChatStreamUpdate } from '../../api/chatStream'
 import { ChatRunError, chatKeys, getSession, isActiveStatus, listRuns, listSessions, RunsUnsupported } from '../../api/chatRuns'
 import type { ChatMessage, ChatProgress, ChatRun, ChatRunApproval, ChatRunDetail, ChatRunEvent, ChatRunStatus, ChatSession, ChatStep } from '../../api/types'
+import { MASTER_CONTROL } from '../../lib/names'
 import { useLive } from '../../state/live'
 
 /** A run this tab follows (started here, or attached from GET /api/chat/runs?active=1). Times are epoch ms. */
 export interface LiveRun {
   runId: string
   sessionId: string
-  /** The operator's message: the whole text when it was sent from this tab, else the hub's (at most 200 chars). */
+  /** The operator's message: the whole text when sent from this tab or read from the run's detail, else the hub's
+   *  short form (at most 200 chars). */
   message: string
   status: ChatRunStatus
   /** In the order they first appeared; a later event replaces a step by id. */
@@ -173,7 +175,7 @@ export function applyRunEvent(r: LiveRun, e: ChatRunEvent, now: number): LiveRun
 
 /** The hub (or this tab) lost the run: Hermes no longer knows it. */
 export function markLost(r: LiveRun, now: number): LiveRun {
-  return { ...r, status: 'lost', approval: null, approvalSince: null, endedAt: r.endedAt ?? now, error: r.error ?? 'The Console lost track of this turn: the orchestrator no longer knows it.' }
+  return { ...r, status: 'lost', approval: null, approvalSince: null, endedAt: r.endedAt ?? now, error: r.error ?? `The Console lost track of this turn: ${MASTER_CONTROL} no longer knows it.` }
 }
 
 export function withStreamUpdate(turn: StreamTurn | null, u: ChatStreamUpdate, now: number): StreamTurn | null {
@@ -269,10 +271,18 @@ function outcome(run: LiveRun): { role: ConversationRole; text: string } | null 
   }
 }
 
+const squash = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+/** Whether a history message carries the run's message. The hub cuts a long one and ends it with "…". */
+function carries(inHistory: string, message: string): boolean {
+  const [stored, sent] = [squash(inHistory), squash(message)]
+  return stored === sent || (sent.endsWith('…') && stored.startsWith(sent.slice(0, -1)))
+}
+
 /**
  * The open chat as one list, oldest first: its history (GET /api/chat/sessions/{id}), the messages of this tab's runs
- * that the history does not hold yet (matched by time), how unfinished turns ended, this tab's own messages, then the
- * live bubbles.
+ * that the history does not hold yet (each run matched to its own history message by text and time), how unfinished
+ * turns ended, this tab's own messages, then the live bubbles.
  */
 export function buildConversation({
   history,
@@ -295,17 +305,29 @@ export function buildConversation({
     lastAt = at
     timed.push({ at, order: order++, item: { kind: 'message', key: `history-${i}`, role: m.role, text: m.text, at: m.at != null ? at : null } })
   })
-  const holds = (role: ChatMessage['role'], since: number) => history.some((m) => m.role === role && m.at != null && m.at * 1000 >= since)
+  /** History messages already matched to a run: one message never stands for two turns. */
+  const claimed = new Set<number>()
+  /** The first unclaimed history message of the run's turn that matches, from index `from`; -1: none. */
+  const claim = (run: LiveRun, role: ChatMessage['role'], from: number, matches: (text: string) => boolean): number => {
+    const since = run.startedAt - SLACK_MS
+    const until = run.endedAt != null ? run.endedAt + SLACK_MS : Infinity
+    const i = history.findIndex((m, j) => j >= from && !claimed.has(j) && m.role === role && m.at != null && m.at * 1000 >= since && m.at * 1000 <= until && matches(m.text))
+    if (i >= 0) claimed.add(i)
+    return i
+  }
   const live: ConversationItem[] = []
   for (const run of runs) {
-    const since = run.startedAt - SLACK_MS
-    if (!holds('user', since)) timed.push({ at: run.startedAt, order: order++, item: { kind: 'message', key: `${run.runId}-user`, role: 'user', text: run.message, at: run.startedAt } })
+    const asked = claim(run, 'user', 0, (text) => carries(text, run.message))
+    // A run followed after a 409 has no message until its detail arrives: nothing to show yet.
+    if (asked < 0 && run.message) timed.push({ at: run.startedAt, order: order++, item: { kind: 'message', key: `${run.runId}-user`, role: 'user', text: run.message, at: run.startedAt } })
     if (isActiveStatus(run.status)) {
       live.push({ kind: 'run', key: run.runId, run })
       continue
     }
     const end = run.endedAt ?? run.startedAt
-    if (run.reply && !holds('assistant', since)) timed.push({ at: end, order: order++, item: { kind: 'message', key: `${run.runId}-reply`, role: 'assistant', text: run.reply, at: end } })
+    const reply = run.reply
+    // The reply comes after its own message, when the history holds that one.
+    if (reply && claim(run, 'assistant', asked + 1, (text) => squash(text) === squash(reply)) < 0) timed.push({ at: end, order: order++, item: { kind: 'message', key: `${run.runId}-reply`, role: 'assistant', text: reply, at: end } })
     const ended = outcome(run)
     if (ended) timed.push({ at: end, order: order++, item: { kind: 'message', key: `${run.runId}-outcome`, role: ended.role, text: ended.text, at: end } })
   }
@@ -322,6 +344,8 @@ export function buildConversation({
 export interface SendResult {
   ok: boolean
   reason?: 'empty' | 'busy' | 'refused' | 'error' | 'gone'
+  /** The run that was started (none on the fallback paths, which have no run ids). */
+  runId?: string
 }
 
 export interface ChatActions {

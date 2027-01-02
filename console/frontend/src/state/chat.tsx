@@ -26,8 +26,12 @@ import {
 
 const STORAGE_KEY = 'hb.chat.session'
 const BUSY = 'This chat is still working'
-/** Re-attach attempts after a run's stream drops; after that the active-runs poll attaches again. */
-const RETRIES = 3
+/**
+ * A dropped run stream is re-attached until the run ends, however long the Console is away (a restart): each wait is
+ * RETRY_MS longer, up to RETRY_MS * RETRY_STEPS. Giving up would strand a turn that finished meanwhile, since the
+ * active-runs list no longer names it.
+ */
+const RETRY_STEPS = 5
 const RETRY_MS = 1_000
 
 // localStorage may be missing (Node test runners) or refuse access (privacy settings): the chat then just isn't kept.
@@ -132,8 +136,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                 store.updateRun(runId, (r) => markLost(r, Date.now()))
                 return settle(runId)
               }
-              failures += 1
-              if (failures > RETRIES) return // the next GET /api/chat/runs?active=1 attaches again
+              failures = Math.min(failures + 1, RETRY_STEPS)
               await sleep(RETRY_MS * failures, controller.signal)
               needDetail = true // a done may have gone by while the stream was down
             }
@@ -229,7 +232,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }))
         follow(run, { detail: false })
         void qc.invalidateQueries({ queryKey: chatKeys.all }) // the sidebar gets the chat, the rail its dot
-        return { ok: true }
+        return { ok: true, runId: run.run_id }
       } catch (e) {
         store.update((st) => ({ ...st, pending: null }))
         if (e instanceof RunsUnsupported) {
@@ -344,6 +347,31 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [activeRuns.data, activeRuns.dataUpdatedAt, actions])
 
   useEffect(() => writeOpenId(state.openId), [state.openId])
+
+  // The open chat's finished runs, for a page that was not there when they ended (a reload): a reply the history does
+  // not hold yet, and how a lost or failed turn ended. buildConversation drops what the history already shows.
+  useEffect(() => {
+    const id = state.openId
+    if (!id || state.runsSupported !== true) return
+    let gone = false
+    void (async () => {
+      try {
+        const ended = (await listRuns()).filter((r) => r.session_id === id && !r.active && !store.get().runs[r.run_id])
+        const details = await Promise.all(ended.map((r) => getRun(r.run_id)))
+        if (gone) return
+        store.update((s) => {
+          const fresh = details.filter((d) => !s.runs[d.run_id] && !isActiveStatus(d.status))
+          if (!fresh.length) return s
+          return { ...s, runs: { ...s.runs, ...Object.fromEntries(fresh.map((d) => [d.run_id, mergeDetail(runFromSummary(d), d, Date.now())])) } }
+        })
+      } catch {
+        // the history still shows the chat
+      }
+    })()
+    return () => {
+      gone = true
+    }
+  }, [state.openId, state.runsSupported, store])
 
   const anyActive =
     state.streamTurn != null ||

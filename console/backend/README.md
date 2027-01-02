@@ -1,6 +1,6 @@
 # heartbeat_console (backend)
 
-FastAPI service for the Heartbeat Console. Read-only over every local store.
+FastAPI service for the Heartbeat Console. Reads the agent stores; writes only its own chat runs and themes, and acts through `scripts/` on request.
 See `../docs/BACKEND.md` for layout, run instructions and source heuristics,
 and `../docs/API_CONTRACT.md` for the HTTP contract.
 

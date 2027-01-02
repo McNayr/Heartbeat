@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """Tests for vault_brain.py (temporary vaults only): python3 scripts/vault_brain_test.py -v"""
+import errno
 import importlib.util
 import io
+import itertools
 import json
 import os
+import re
+import signal
 import struct
 import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 _spec = importlib.util.spec_from_file_location("vault_brain", Path(__file__).with_name("vault_brain.py"))
 assert _spec is not None and _spec.loader is not None
@@ -32,6 +37,55 @@ TASKNOTES = {
 POWER = ("# Power\n\nIntro text.\n\n## GPU cap after wake\n\n"
          "The GPU power cap stays at 30 W after wake from sleep.\nRun gpu-power-kick to reset the cap.\n\n"
          "## Fans\n\nFan curve notes.\n")
+# the pattern before 2027-01: the right titles, but slow on a long run of spaces
+OLD_HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
+
+
+def old_flow_items(inner):
+    """_flow_items before 2027-01: the right answers, but it copies its buffer at every opening quote."""
+    items, buf, quote = [], "", ""
+    for ch in inner:
+        if quote:
+            buf += ch
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote, buf = ch, buf + ch
+        elif ch == ",":
+            items.append(buf)
+            buf = ""
+        else:
+            buf += ch
+    if buf.strip():
+        items.append(buf)
+    return [vb._scalar(x) for x in items]
+
+
+def old_tidy_body(body):
+    """The loop of tidy_log before 2027-01: the right answers, but every blank line rescans the others."""
+    out = []
+    for i, line in enumerate(body):
+        if not line.strip():
+            prev = next((x for x in reversed(out) if x.strip()), "")
+            nxt = next((x for x in body[i + 1:] if x.strip()), "")
+            if prev.lstrip().startswith("- ") and nxt.lstrip().startswith("- "):
+                continue
+        out.append(line)
+    return out
+
+
+@contextmanager
+def time_limit(seconds):
+    """Fail instead of hanging: Python's re lets a signal handler stop a running match."""
+    def stop(_signum, _frame):
+        raise AssertionError(f"still running after {seconds} s")
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
 
 
 class VaultCase(unittest.TestCase):
@@ -153,6 +207,35 @@ class SearchTests(VaultCase):
             self.brain.rel("/etc/passwd")
 
 
+class HeadingTests(VaultCase):
+    def test_ordinary_headings_keep_their_titles(self):
+        for line, title in (("# Title", "Title"), ("## Title ##", "Title"), ("# Title #  ", "Title"),
+                            ("# Title#", "Title"), ("# C#", "C"), ("# C# notes", "C# notes"), ("# a # b", "a # b"),
+                            ("# # #", "#"), ("# ###", ""), ("# ", ""), ("#\tTabs\t#\t", "Tabs"),
+                            ("###### Six", "Six"), ("# Title #\u00a0", "Title #")):
+            with self.subTest(line=line):
+                self.assertEqual(vb.split_sections(line), [(title, 1, [line])])
+        for line in ("#", "#Title", "####### Seven", " # indented", "text # x"):
+            with self.subTest(line=line):
+                self.assertIsNone(vb.HEADING.match(line))
+
+    def test_every_short_heading_reads_as_with_the_old_pattern(self):
+        for n in range(7):
+            for chars in itertools.product("# \tx\u00a0", repeat=n):
+                line = "#" + "".join(chars)
+                old, new = OLD_HEADING.match(line), vb.HEADING.match(line)
+                self.assertEqual(new and (new.group(1), vb.heading_title(new)),
+                                 old and (old.group(1), old.group(2).strip()), repr(line))
+
+    def test_hostile_headings_do_not_freeze_search_or_questions(self):
+        for name, filler in (("spaces", " " * 200_000), ("marks", "#" * 200_000), ("both", " #" * 100_000)):
+            title = f"Q1 quartz{filler}x"
+            self.write("Hermes/Questions/slow.md", f"## {title}\n\n**Answer:** yes\n")
+            with self.subTest(name), time_limit(5):
+                self.assertEqual(vb.search(self.brain, "quartz")[0]["heading"], title)
+                self.assertEqual(vb.list_questions(self.brain)[0]["answered"], 1)
+
+
 class SmartConnectionsTests(VaultCase):
     def test_ajson_last_line_wins_and_null_deletes(self):
         self.smart_index()
@@ -210,6 +293,28 @@ class FrontmatterTests(unittest.TestCase):
         self.assertEqual(d["note"], "plain")
         self.assertEqual(d["reminders"], {})
         self.assertEqual(d["empty"], [])
+
+    def test_ordinary_flow_lists(self):
+        for inner, want in (("", []), ("a", ["a"]), ("a, b", ["a", "b"]), ("a,", ["a"]), ("a,,b", ["a", "", "b"]),
+                            ('"x, y", z', ["x, y", "z"]), ("'it''s', b", ["it's", "b"]), ("true, null", [True, None]),
+                            ('a"b,c"d, e', ['a"b,c"d', "e"]), ('"open, b', ["open, b"])):
+            with self.subTest(inner=inner):
+                self.assertEqual(vb._flow_items(inner), want)
+
+    def test_every_short_flow_list_reads_as_with_the_old_code(self):
+        for n in range(7):
+            for chars in itertools.product("\"', a#\\", repeat=n):
+                inner = "".join(chars)
+                self.assertEqual(vb._flow_items(inner), old_flow_items(inner), repr(inner))
+
+    def test_hostile_flow_lists_do_not_freeze_a_note_read(self):
+        n = 1_000_000
+        for name, inner, want in (("escaped quotes", '"' + '\\"' * n, [('\\"' * n)[:-1]]),
+                                  ("quotes", "'" * n, ["'" * (n // 2 - 1)]),
+                                  ("items", "a," * n, ["a"] * n)):
+            # assertTrue, not assertEqual: a diff of two values this long could itself take minutes
+            with self.subTest(name), time_limit(5):
+                self.assertTrue(vb.parse_frontmatter(f"---\nk: [{inner}]\n---\n")["k"] == want)
 
     def test_yaml_quoting(self):
         self.assertEqual(vb.yq("operator"), "operator")
@@ -364,6 +469,50 @@ class LogTests(VaultCase):
     def test_template_placeholders(self):
         out = vb.render_template("{{title}} {{date}} {{date:YYYY}} {{time}} {{date:Q}}", date(2026, 12, 9), NOW, "T")
         self.assertEqual(out, "T 2026-12-09 2026 20:45 {{date:Q}}")
+        out = vb.render_template("{{ title }} {{ date:YYYY }} {{date:}} {{time }}", date(2026, 12, 9), NOW, "T")
+        self.assertEqual(out, "T 2026  2026-12-09 20:45")
+
+    def test_hostile_template_does_not_freeze_the_log(self):
+        for name, text in (("never closed", "{{date:" * 50_000), ("spaces", "{{date:" + " " * 200_000 + "}"),
+                           ("long format", "{{date:" + "[" * 200_000 + "}}")):
+            with self.subTest(name), time_limit(5):
+                self.assertEqual(vb.render_template(text, date(2026, 12, 9), NOW, "T"), text)
+
+    def test_very_long_date_format_is_refused(self):
+        self.assertEqual(vb.moment("[[YYYY", date(2026, 12, 9)), "[[2026")
+        with time_limit(5), self.assertRaisesRegex(vb.BrainError, "longer than 200"):
+            vb.moment("[" * 300_000, date(2026, 12, 9))
+
+    def test_date_format_limit_is_exactly_200_characters(self):
+        d = date(2026, 12, 9)
+        longest, too_long = "YYYY" + "-" * 196, "YYYY" + "-" * 197
+        self.assertEqual((len(longest), len(too_long)), (200, 201))
+        self.assertEqual(vb.moment(longest, d), "2026" + "-" * 196)
+        with self.assertRaisesRegex(vb.BrainError, "longer than 200"):
+            vb.moment(too_long, d)
+        self.assertEqual(vb.render_template("{{date:" + longest + "}}", d, NOW, "T"), "2026" + "-" * 196)
+        self.assertEqual(vb.render_template("{{date:" + too_long + "}}", d, NOW, "T"), "{{date:" + too_long + "}}")
+
+    def test_every_short_log_is_tidied_as_with_the_old_code(self):
+        for n in range(7):
+            for body in itertools.product(("", " \t", "- a", "  - b", "text"), repeat=n):
+                for tail in ([], ["# Notes", "- x", "", "- y"]):
+                    got = vb.tidy_log("\n".join(["before", "", vb.LOG_HEADING, *body, *tail]))
+                    want = "\n".join(["before", "", vb.LOG_HEADING, *old_tidy_body(list(body)), *tail])
+                    self.assertEqual(got, want, repr(body))
+
+    def test_blank_lines_do_not_freeze_the_log(self):
+        blanks = "\n" * 100_000
+        for name, last, want in (("entry", "- b", "# Hermes log\n- a\n- b\n"),
+                                 ("paragraph", "text", f"# Hermes log\n- a\n{blanks}text\n"),
+                                 ("nothing", "", f"# Hermes log\n- a\n{blanks}\n")):
+            with self.subTest(name), time_limit(5):
+                self.assertTrue(vb.tidy_log(f"# Hermes log\n- a\n{blanks}{last}\n") == want)
+        self.write("Daily/2026-12-09.md", f"# Hermes log\n- a (10:00): one\n{blanks}- a (11:00): two\n")
+        with time_limit(5):
+            vb.log_line(self.brain, "three", lane="b", now=NOW, use_api=False)
+        self.assertTrue(self.read("Daily/2026-12-09.md")
+                        == "# Hermes log\n- a (10:00): one\n- a (11:00): two\n- b (20:45): three\n")
 
     def test_tidy_log_joins_entries_but_keeps_paragraphs_and_other_sections(self):
         text = "# Hermes log\n- a\n\n- b\n\nA paragraph.\n\n- c\n\n# Notes\n\n- x\n\n- y\n"
@@ -471,6 +620,13 @@ class RestApiTests(VaultCase):
         self.assertIn("status: done\n", text)
         self.assertIn("completedDate: 2026-12-09\n", text)
         self.assertEqual(self.calls(), [f"read {rel}", f"write {rel}"])
+
+    def test_refused_paths_never_reach_the_api(self):
+        (self.projects / "victim.md").write_text("---\ntags: [task]\n---\n", encoding="utf-8")
+        self.assertEqual(self.cli("task-set", "vault:../victim.md", "--status", "done")[0], 1)
+        with self.assertRaisesRegex(vb.BrainError, "refused"):
+            vb.rest_rewrite(self.brain, "../victim.md", lambda text: text + "x")
+        self.assertEqual(self.calls(), [])
 
     def test_gives_up_with_exit_3_when_the_note_keeps_changing(self):
         self.write("Daily/2026-12-09.md", "# Hermes log\n")
@@ -671,6 +827,249 @@ class QuestionTests(VaultCase):
         self.assertIn("waiting  high", out)
         self.assertIn("Pick a name  [vault:Hermes/Questions/Pick a name.md]  +SRV07 lane:srv07 id:", out)
         self.assertEqual(self.cli("question-close", "vault:Hermes/Questions/Pick a name.md", "--note", " ")[0], 1)
+
+
+TASK = "---\nid: t-x\nstatus: open\ntags:\n  - task\n---\n\nBody quartz.\n"
+QNOTE = "---\ntype: question\nstatus: open\nid: q-x\nanswer: \"\"\n---\n\nReally?\n"
+
+
+class PathGuardTests(VaultCase):
+    """Nothing outside the vault, behind a symlink or in a dot-folder is read or written."""
+
+    def setUp(self):
+        super().setUp()
+        self.outside = self.projects / "outside"            # beside the vault, not in it
+        self.outside.mkdir()
+        self.victim = self.outside / "victim.md"
+        self.victim.write_text(TASK, encoding="utf-8")
+
+    def refused(self, why, *argv):
+        """The command exits 1, says why on one line and leaves the outside folder as it was."""
+        code, out, err = self.cli(*argv)
+        self.assertEqual((code, out), (1, ""), argv)
+        self.assertRegex(err, r"\Avault_brain: .*" + why + r".*\n\Z")
+        self.assertEqual([p.name for p in self.outside.iterdir()], ["victim.md"])
+        self.assertEqual(self.victim.read_text(encoding="utf-8"), TASK)
+
+    def test_dotdot_cannot_edit_a_file_outside_the_vault(self):
+        for target in ("vault:../outside/victim.md", "../outside/victim.md", "Projects/../../outside/victim.md",
+                       str(self.vault) + "/../outside/victim.md"):
+            with self.subTest(target=target):
+                self.refused(r"'\.\.' is not allowed", "task-set", target, "--status", "done", "--no-api")
+                self.refused(r"'\.\.' is not allowed", "task-note", target, "hello", "--no-api")
+
+    def test_dotdot_is_refused_even_when_it_stays_inside(self):
+        self.write("TaskNotes/Tasks/T.md", TASK)
+        self.refused(r"'\.\.' is not allowed", "task-set", "TaskNotes/../TaskNotes/Tasks/T.md", "--status", "done")
+
+    def test_dotdot_cannot_search_outside_the_vault(self):
+        self.refused(r"'\.\.' is not allowed", "search", "quartz", "--path", "../outside")
+        self.refused(r"'\.\.' is not allowed", "search", "quartz", "--project", "../../outside")
+
+    def test_absolute_path_outside(self):
+        self.refused("is outside the vault", "task-set", "/etc/passwd", "--status", "done", "--no-api")
+        self.write("TaskNotes/Tasks/T.md", TASK)
+        alias = Path(self.tmp.name) / "alias.md"            # outside, pointing at a real task in the vault
+        alias.symlink_to(self.vault / "TaskNotes/Tasks/T.md")
+        self.refused("is outside the vault", "task-set", str(alias), "--status", "done", "--no-api")
+        self.assertEqual(self.read("TaskNotes/Tasks/T.md"), TASK)
+
+    def test_symlinked_note_pointing_out(self):
+        link = self.vault / "Link.md"
+        link.symlink_to(self.victim)
+        self.refused("'Link.md' is a symlink", "task-set", "vault:Link.md", "--status", "done", "--no-api")
+        self.refused("'Link.md' is a symlink", "task-note", "Link.md", "hello", "--no-api")
+        self.assertTrue(link.is_symlink())
+
+    def test_symlink_to_a_note_inside_is_refused_too(self):
+        self.write("TaskNotes/Tasks/T.md", TASK)
+        link = self.vault / "Link.md"
+        link.symlink_to(self.vault / "TaskNotes/Tasks/T.md")
+        self.refused("'Link.md' is a symlink", "task-set", str(link), "--status", "done", "--no-api")
+        self.assertEqual(self.read("TaskNotes/Tasks/T.md"), TASK)
+
+    def test_symlinked_folder(self):
+        (self.vault / "Linked").symlink_to(self.outside, target_is_directory=True)
+        self.refused("'Linked' is a symlink", "task-set", "vault:Linked/victim.md", "--status", "done", "--no-api")
+        self.refused("'Linked' is a symlink", "search", "quartz", "--path", "Linked")
+
+    def test_new_notes_do_not_follow_a_symlinked_folder(self):
+        for folder in ("TaskNotes", "Hermes", "Daily"):
+            (self.vault / folder).symlink_to(self.outside, target_is_directory=True)
+        self.refused("'TaskNotes' is a symlink", "task-add", "New task")
+        self.refused("'Hermes' is a symlink", "ask", "New question?")
+        self.refused("'Daily' is a symlink", "log", "New line", "--no-api")
+
+    def test_dot_folders(self):
+        for folder in (".obsidian", ".smart-env", ".git", ".trash", "Projects/.git"):
+            with self.subTest(folder=folder):
+                self.write(f"{folder}/T.md", TASK)
+                self.refused("is a dot-folder", "task-set", f"vault:{folder}/T.md", "--status", "done", "--no-api")
+                self.refused("is a dot-folder", "search", "quartz", "--path", folder)
+                self.assertEqual(self.read(f"{folder}/T.md"), TASK)
+
+    def test_question_folder_is_a_real_path_test(self):
+        sibling = "Hermes/Questions-old/Q.md"
+        self.write("Hermes/Questions/Real.md", QNOTE)
+        self.write(sibling, QNOTE)
+        self.write("Home.md", "# Home\n")
+        for target, why in ((sibling, "is not under Hermes/Questions/"),
+                            ("Hermes/Questions", "is not under Hermes/Questions/"),
+                            ("Hermes/Questions/../Questions-old/Q.md", r"'\.\.' is not allowed"),
+                            ("Hermes/Questions/../../Home.md", r"'\.\.' is not allowed")):
+            with self.subTest(target=target):
+                self.refused(why, "question-set", "vault:" + target, "--lane", "x", "--no-api")
+                self.refused(why, "question-close", "vault:" + target, "--note", "x", "--no-api")
+        self.assertEqual((self.read(sibling), self.read("Home.md")), (QNOTE, "# Home\n"))
+
+    def test_folders_from_plugin_settings_are_checked(self):
+        self.write(".obsidian/plugins/tasknotes/data.json", json.dumps(dict(TASKNOTES, tasksFolder="../outside")))
+        self.refused(r"'\.\.' is not allowed", "task-add", "New task")
+        self.write(".obsidian/daily-notes.json", json.dumps({"folder": "../outside"}))
+        self.refused(r"'\.\.' is not allowed", "log", "New line", "--no-api")
+        self.write(".obsidian/daily-notes.json", json.dumps({"folder": "Daily", "template": "../outside/victim"}))
+        self.refused(r"'\.\.' is not allowed", "log", "New line", "--no-api")
+        self.assertFalse((self.vault / "Daily").exists())
+
+    def test_file_names_in_the_smart_index_are_checked(self):
+        vectors = Path(self.tmp.name) / "vectors"
+        vectors.write_bytes(struct.pack("<4f", 1, 0, 0, 0))
+        self.smart_index()
+        idx = vb.SmartIndex(self.vault, dims=4)
+        for name in ("../../../../vectors", str(vectors)):
+            with self.subTest(name=name), self.assertRaisesRegex(vb.BrainError, "refused"):
+                idx.vector("smart_sources", ("file", name, 0, None))
+
+    def test_ordinary_paths_still_work(self):
+        self.write("TaskNotes/Tasks/Wait..what v1.2.md", TASK)
+        self.write("Projects/Alpha/task.md", TASK)
+        for target in ("vault:TaskNotes/Tasks/Wait..what v1.2.md", "./TaskNotes/Tasks/Wait..what v1.2.md",
+                       str(self.vault / "TaskNotes/Tasks/Wait..what v1.2.md"),
+                       str(self.projects / "Alpha/task.md")):
+            with self.subTest(target=target):
+                code, _, err = self.cli("task-set", target, "--status", "in-progress", "--no-api")
+                self.assertEqual((code, err), (0, ""))
+        self.assertIn("status: in-progress\n", self.read("Projects/Alpha/task.md"))
+        self.write("Hermes/Questions/Set/Q.md", QNOTE)
+        self.assertEqual(self.cli("question-set", "Hermes/Questions/Set/Q.md", "--lane", "x", "--no-api")[0], 0)
+        for folder in ("TaskNotes", "TaskNotes/", str(self.vault / "TaskNotes")):
+            code, out, _ = self.cli("search", "quartz", "--path", folder)
+            self.assertEqual(code, 0)
+            self.assertIn("vault:TaskNotes/Tasks/Wait..what v1.2.md", out)
+
+    def test_the_vault_folder_itself_may_be_a_symlink(self):
+        link = Path(self.tmp.name) / "VaultLink"
+        link.symlink_to(self.vault, target_is_directory=True)
+        brain = vb.Brain(link, self.projects)
+        self.assertEqual(vb.task_add(brain, "One", now=NOW)["result"], "created")
+        for root in (link, self.vault.resolve()):
+            self.assertEqual(brain.rel(str(root / "TaskNotes/Tasks/One.md")), "TaskNotes/Tasks/One.md")
+
+
+class UnreadFolderTests(VaultCase):
+    """A folder that cannot be listed is reported, never taken for an empty one."""
+
+    SECRET_NAMED = "Projects/Beta/requirepass dummy"
+
+    @contextmanager
+    def locked(self, *rels, error=errno.EACCES):
+        """Listing these folders ('' is the vault itself) fails; simulated, so that it also works as root."""
+        real, shut = os.scandir, {str(self.vault / rel) for rel in rels}
+
+        def scandir(path="."):
+            if str(path) in shut:
+                raise OSError(error, os.strerror(error), str(path))
+            return real(path)
+        with mock.patch.object(os, "scandir", scandir):
+            yield
+
+    def test_the_start_folder_raises(self):
+        for prefix in ("", "Projects/Alpha"):
+            with self.subTest(prefix=prefix), self.locked(prefix), self.assertRaises(PermissionError):
+                list(self.brain.iter_notes(prefix))
+        self.assertEqual(self.brain.unread, set())
+
+    def test_a_folder_below_is_left_out_and_listed_in_unread(self):
+        everything = list(self.brain.iter_notes())
+        self.assertEqual(self.brain.unread, set())
+        with self.locked("Projects/Alpha/docs"):
+            got = list(self.brain.iter_notes())
+        self.assertEqual(got, [(rel, p) for rel, p in everything if rel != "Projects/Alpha/docs/power.md"])
+        self.assertEqual(len(got), len(everything) - 1)
+        self.assertEqual(self.brain.unread, {"Projects/Alpha/docs"})
+        self.assertNotIn("Projects/Alpha/docs", repr(self.brain))
+
+    def test_skipped_folders_are_never_counted(self):
+        self.write("Projects/.git/x.md", "x\n")
+        everything = list(self.brain.iter_notes())
+        with self.locked(".obsidian", "Projects/.git", "_mdbase", "Templates"):
+            self.assertEqual(list(self.brain.iter_notes()), everything)
+        self.assertEqual(self.brain.unread, set())
+
+    def test_a_folder_deleted_during_the_walk_is_not_unread(self):
+        with self.locked("Projects/Alpha/docs", error=errno.ENOENT):
+            self.assertTrue(list(self.brain.iter_notes()))
+        self.assertEqual(self.brain.unread, set())
+
+    def test_search_needs_only_iter_notes_and_show(self):
+        """The Console hands search() a stand-in with just these two."""
+        brain = self.brain
+
+        class StandIn:
+            def iter_notes(self, prefix=""):
+                yield from brain.iter_notes(prefix)
+
+            def show(self, rel):
+                return brain.show(rel)
+        with self.locked("Projects/Beta"):
+            self.assertEqual(vb.search(StandIn(), "gpu cap")[0]["rel"], "Projects/Alpha/docs/power.md")
+        self.assertEqual(brain.unread, {"Projects/Beta"})
+
+    def test_cli_fails_when_the_vault_cannot_be_listed(self):
+        for argv in (("search", "gpu cap"), ("tasks",), ("status",)):
+            with self.subTest(argv=argv), self.locked(""):
+                code, out, err = self.cli(*argv)
+                self.assertEqual((code, out), (1, ""))
+                self.assertRegex(err, r"\Avault_brain: .*Permission denied.*\n\Z")
+
+    def test_cli_counts_unread_folders_without_naming_them(self):
+        self.write(self.SECRET_NAMED + "/a.md", "gpu cap\n")
+        self.write("Hermes/Questions/Set/Q.md", QNOTE)
+        two = "vault_brain: 2 folders in the vault could not be read; any notes in them were left out\n"
+        one = "vault_brain: 1 folder in the vault could not be read; any notes in it were left out\n"
+        with self.locked(self.SECRET_NAMED, "Hermes/Questions/Set"):
+            for argv, want in ((("search", "gpu cap"), two), (("tasks",), two), (("status",), two),
+                               (("questions",), one), (("questions", "--brief"), one)):
+                with self.subTest(argv=argv):
+                    code, out, err = self.cli(*argv)
+                    self.assertEqual((code, err), (0, want))
+                    self.assertNotIn(self.SECRET_NAMED, out)
+            code, out, err = self.cli("--json", "search", "gpu cap")
+            self.assertEqual((code, err, len(json.loads(out)["hits"]) > 0), (0, two, True))
+            code, out, err = self.cli("task-set", "id:none", "--status", "done", "--no-api")
+            self.assertEqual((code, out, err), (1, "", "vault_brain: no task with id none\n" + two))
+        self.assertEqual(self.cli("search", "gpu cap")[2], "")
+
+    def test_a_missing_folder_is_still_just_missing(self):
+        self.assertEqual(vb.list_questions(self.brain), [])
+        with self.assertRaisesRegex(vb.BrainError, "no folder 'Nowhere'"):
+            list(self.brain.iter_notes("Nowhere"))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can list every folder")
+    def test_a_really_locked_folder(self):
+        self.write("Hermes/Questions/Q.md", QNOTE)
+        folder = self.vault / "Hermes"
+        folder.chmod(0)
+        try:
+            self.assertNotIn("Hermes/Questions/Q.md", [rel for rel, _ in self.brain.iter_notes()])
+            self.assertEqual(self.brain.unread, {"Hermes"})
+            # a start folder inside the locked one: neither "no folder" nor "no questions"
+            with self.assertRaises(PermissionError):
+                list(self.brain.iter_notes("Hermes/Questions"))
+            with self.assertRaises(PermissionError):
+                vb.list_questions(self.brain)
+        finally:
+            folder.chmod(0o700)
 
 
 if __name__ == "__main__":

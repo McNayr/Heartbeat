@@ -132,7 +132,11 @@ output.
 
 ## Tests
 
-`python3 scripts/vault_brain_test.py -v`: 54 tests on temporary vaults with a
+Path rules: every read and write goes through `vault_path` in
+`vault_brain.py`, which refuses `..`, paths outside the vault, dot-folders and
+symlinks below the vault folder (exit 1, one line saying why).
+
+`python3 scripts/vault_brain_test.py -v`: 69 tests on temporary vaults with a
 fake Smart Connections index, TaskNotes settings, a daily-note template and a
 fake REST helper (version-checked rewrite, a note changing mid-edit, fallback
 to the file, questions: ask, states, set notes, close); never the real vault. The REST path was also checked on a

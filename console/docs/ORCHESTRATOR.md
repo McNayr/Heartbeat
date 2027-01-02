@@ -126,12 +126,12 @@ The operator answers a pending Hermes approval wherever he is; the first answer 
 | --- | --- | --- |
 | The session's own pane | Hermes' approval panel, unchanged (keys 1–4 or arrows + Enter) | Hermes |
 | Console Chat (the orchestrator's own commands) | approval card in the live bubble | `approval` SSE event → `POST /api/chat/approval` → Hermes `POST /v1/runs/{id}/approval` |
-| Console Agents → Herdr (any hc session) | Approve once / for this session / Always allow / Deny on a blocked row | `POST /api/agents/{terminal}/approval` → `scripts/approve.py` → `hc keys <t> <digit>` |
-| Asking the orchestrator ("approve the X one once") | same script, only for a session he names and the answer he gives (SOUL **Approvals**) | `scripts/approve.py <t> <choice> --json --expect "<words>"` |
+| Console Agents → Herdr (any hc session) | Allow this once / Deny on a blocked row. The Console refuses `session` and `always` (403), also from the CEO | `POST /api/agents/{terminal}/approval` → `scripts/approve.py` → `hc keys <t> <digit>` |
+| Asking the orchestrator ("approve the X one once") | same script, only for a session he names and the answer he gives (SOUL **Approvals**). Since 2027-01-01 `once` or `deny` only, and only `deny` to a prompt of her own: the script refuses the rest (exit 9) | `scripts/approve.py <t> <choice> --json --expect "<words>"` |
 
 `scripts/approve.py` sends a key only when the terminal is `blocked` on a permission prompt, Hermes' "Dangerous Command"
 panel is on its screen and offers that choice, the `--expect` text matches, and the status did not change while it
-checked. `approvals.timeout` is 300 s in both profiles. Live checks on 2026-11-13: chat card Deny (scratch folder kept)
+checked. It records who answered (`docs/TRUST_GUARD.md`). `approvals.timeout` is 300 s in both profiles. Live checks on 2026-11-13: chat card Deny (scratch folder kept)
 and Approve once (folder deleted); Agents view Deny on a throwaway Hermes pane (pressed 4, the command did not run); the
 orchestrator approved that pane's next prompt once (pressed 1, the command ran).
 
@@ -154,14 +154,34 @@ whole cycle in single calls: `scripts/dispatch.py` (tests `backend/tests/test_di
 | `start <claude\|codex\|agy\|worker-a\|worker-b> --cwd D --task T [--mode ask\|edit\|session] [--project P] [--lane L] [--model M] [--as STAFF]` | `--as` makes it a staff job: the person's persona goes before the task, their model applies unless `--model` is given, and `meta.json` records `employee` (paused or departed staff, the Chief of Staff and unknown names are refused, exit 5 or 64; **The company** below). Then it creates `~/.hermes/cache/dispatch/<name>/` (`task.md`, `meta.json`, and for one-shots `run.sh`, `report.md`, `stderr.log`, `exit`), then `hc run --bg --json --name <name> --cwd D --label by=orchestrator --label runtime=… --label mode=… [--label project=… lane=…] --outlive-parent --no-parent --no-notify -- …` |
 | `wait <name> [--timeout S]` | exit 0 done, 2 still running, 3 blocked (on what), 1 error; a one-shot that exits 0 with an empty report says so |
 | `result <name> [--lines N]` | the report (head + tail), exit code, the stderr tail on failure; session jobs: `hc read` of the screen |
-| `ls [--all]` / `close <name>` | jobs it started, newest first / `hc kill` + `hc rm` only for a job with its `meta.json` and the `by=orchestrator` label; the job dir is kept |
+| `ls [--all]` / `close <name>` | jobs it started, newest first / `hc kill` + `hc rm` only for a job with its `meta.json` and the `by=orchestrator` label; the job dir is kept. `close <name> --ended` closes a failed start whose name another terminal has by now, on the word of a person or the orchestrator's profile; that terminal is not touched |
 
 Modes and command lines (one-shots run in their hc terminal through `run.sh`, so they are
-visible in the Console's Herdr tab and outlive the chat turn):
+visible in the Console's Herdr tab and outlive the chat turn). `run.sh` first waits for a go-ahead (`go_ahead_at` in
+`meta.json`), which `start` saves together with the job's address, after the labels, and only while the job is open. When the
+start failed, the job was closed, or nothing came within 150 s, no agent runs: `exit` is 5 and `stderr.log` says why. So a
+terminal or a Herdr tab that opens too late runs nothing. Job folders from before the go-ahead read and close as before.
+The go-ahead is for one terminal: `runs_in` in `meta.json` says `tab` or `background`, and `run.sh` refuses in the other one. There
+it ends with 6, runs no agent and writes nothing in the job folder. When `dispatch.py` cannot be loaded, as while a merge replaces
+it, `run.sh` asks up to 5 times, a second apart; after that no agent runs. Exit code 0 alone is no go-ahead, since an empty
+`dispatch.py` ends with it too: `go` also has to print `<name>: go`.
+A go-ahead is used once. `go` creates the file `go-used` in the job folder before it answers. When the same `run.sh` is started
+again, it ends with 6 as above, also after the job was closed. Where `go-used` cannot be created, no agent runs. A job that ran
+before this file existed is known by its `report.md`.
+A job with an `exit` file never starts an agent any more, also when none ran. When all 5 tries failed, `exit` is 1, and the same
+command run again ends with 6: start a new job instead. A `run.sh` that gets no go-ahead and finds `go-used` ends with 6 too and
+writes nothing, since the job is another run's. The run that had the agent ends with `dispatch.py check <name> --ran`, which always
+compares the trust files again, also when a refused run has left an `exit` and a check. Only `run.sh` passes `--ran`. Once it has
+compared, the job's trust record has `last_check_at`. Where `go-used` is there without it, `wait`, `result` and `close` compare
+again, also beside an `exit` (`docs/TRUST_GUARD.md`).
+When `hc kill` fails, hc is asked once more: a terminal that has finished or is gone counts as ended, and one that hc cannot
+speak for stays "unknown" and its job open. After a kill that timed out, a terminal that has finished counts as killed.
+Sessions have no `run.sh`: when `hc run` times out for one, `start` asks hc for the terminal at once and again after 5 s, and
+stops it; one that opens later still runs unseen.
 
 | Runtime | `ask` (default, read-only) | `edit` (may change files under `--cwd`) | `session` (interactive template) |
 | --- | --- | --- | --- |
-| Claude Code | `claude -p --permission-mode default --allowedTools Read,Grep,Glob,LS,Bash(git log/status/diff/show:*),Bash(ls:*),Bash(wc:*) < task.md` | `--permission-mode acceptEdits` | `heartbeat-claude-code` |
+| Claude Code | `claude -p --permission-mode default --allowedTools Read,Grep,Glob,LS,Bash(git log/status/diff/show:*),Bash(ls:*),Bash(wc:*) --disallowedTools "Bash(git *--output*)" < task.md` (staff jobs also deny `mcp__*`) | `--permission-mode acceptEdits` | `heartbeat-claude-code` |
 | Codex | `codex exec -s read-only -C D --skip-git-repo-check -o last.md - < task.md` | `-s workspace-write` | `heartbeat-codex` |
 | agy | `agy -p "$(cat task.md)" --print-timeout 0 --mode plan` + "file tools only" in the prompt | `--mode accept-edits` | `heartbeat-antigravity` |
 
@@ -210,24 +230,26 @@ the operator runs `claude auth login`, and `codex` failed inside its mise shim.
 ## The company: staff jobs (2026-12-26)
 
 Update 2026-12-26 20:37: a staff job (`start … --as`) opens as a Herdr tab named "<first name> · <job>" (40
-characters at most) in its project's space (the lane's space, else the project's), else in a space called "Office"
+characters at most) in its project's space (the lane's space, else the project's; a known project with none gets its own, pinned to its lane), else in a space called "Office"
 (made once with `space.new`, then reused), through `herdr-app do tab.new … --focus false`: it never takes focus or
 switches spaces. The tab's terminal gets the usual hc labels plus `job=<name>`; if labelling fails, the tab is closed
-and the start fails, and a Herdr timeout fails the start rather than risk running the job twice. With the Herdr window
+and the start fails, and a Herdr timeout fails the start rather than risk running the job twice. In both cases the tab gets
+no go-ahead, so no agent runs in it, also when it opens later or could not be closed. When Herdr reports any other error, the job
+runs in the background, and a tab that Herdr opened all the same runs no agent. With the Herdr window
 down, the job runs as before in a background `hc run --bg` terminal. `meta.json` gains `tab`; the start result gains
 `placement` (`project_space` | `office_space` | `background`) and prints "on screen: Herdr tab … (focus unchanged)".
-Plain, session and report-to-parent jobs keep the background terminal. The Office page's Show in Herdr runs
+Plain and report-to-parent jobs stay background terminals; a staff session job does too, and also gets a viewer tab (`hc attach`). The Office page's Show in Herdr runs
 `lanes.py focus <terminal>`. Live probe 2026-12-26: a `sleep` job opened as a tab in the SRV07 space with the focus
 unchanged, then was closed.
 
-McNayr Industries (Heartbeat `plans/2026-12-26-mcnayr-industries.md`) makes the operator the CEO of a
-company of 30 named staff. The orchestrator is its Chief of Staff, Iris Calderón (the profile's
+Your Company (Heartbeat `plans/2026-12-26-your-company.md`) makes the operator the CEO of a
+company of 30 named staff. The orchestrator is its Chief of Staff, Avery Lane (the profile's
 `SOUL.md`, **The company** section): it turns his words into directives and hands them to staff.
 
 - Roster: Heartbeat `company/org.json` (rooms, seats, holders, former staff), `ledger.jsonl` (hired,
   fired, paused, resumed, reviewed), `staff/<slug>.md` persona files (built from the agent catalog) and
   `alumni/`. `scripts/company.py` is the only writer: `init`, `roster`, `check`, `build`, `persona`,
-  `pause`, `resume`, `fire`, `hire`, `review`, `scorecard` (exit codes 0, 1, 2 usage, 3 unknown,
+  `pause`, `resume`, `fire`, `hire`, `review`, `reviewer`, `scorecard`, `rename`, `later` (exit codes 0, 1, 2 usage, 3 unknown,
   4 conflict; `--json` prints one result line). Tests: `backend/tests/test_company_script.py`.
 - Work: `dispatch.py start <runtime> --as <slug> ...`. Claude Code is the staff's default runtime; the
   routing table and the caps still apply.
@@ -237,9 +259,9 @@ company of 30 named staff. The orchestrator is its Chief of Staff, Iris Calderó
   candidates and records why. Nothing is deleted.
 - The scorecard (jobs, first-pass rate, rework, blocked, cycle time, overrides) informs him and never
   acts; he judges after 10 finished jobs.
-- Verified 2026-12-26: two smoke jobs as Simon Park showed live in the Office (working, then done or
+- Verified 2026-12-26: two smoke jobs as Sutton Vane showed live in the Office (working, then done or
   error) and were then relabelled so they do not count. Pause and Resume through the Office page
-  changed the roster and the ledger, and `dispatch.py start ... --as simon-park` was refused (exit 5)
+  changed the roster and the ledger, and `dispatch.py start ... --as sutton-vane` was refused (exit 5)
   while he was paused.
 
 ## Lanes: each Heartbeat lane with its Herdr space (2026-11-19)
@@ -257,7 +279,7 @@ checkpoints and kanban cards, plus "resume lane X". One join, three surfaces:
 Space matching: a lane's name, project slug or project name against the space name, after
 lower-casing and dropping everything but letters and digits: exact, then prefix (4+
 characters), then word subset (`hybrid bike` → Hybrid E Bike); a tie matches nothing. Pins in
-`~/.config/heartbeat-console/lanes.json` (written only by `lanes.py`) win over names. Resume:
+`~/.config/heartbeat-console/lanes.json` (written only by `lanes.py`, and by `dispatch.py` through it) win over names. Resume:
 an agent already in the lane's space is shown (`herdr-app do agent.focus`) and nothing starts;
 otherwise a tab named after the lane opens in that space (`tab.new`), or a space is created and
 pinned (`space.new`), running `hermes-hb chat -q "resume <project>[, lane <lane>]"`. herdr-app's
@@ -387,8 +409,7 @@ note; `length` (iteration budget) is returned as-is (usable partial answer per a
 Why this over the CLI: one long-lived agent process (no per-turn start-up), real sessions in
 the profile's `state.db` (`source = api_server`, visible in the Console's Agents panel),
 approvals policy intact (`approvals.mode: manual` → a dangerous command waits up to
-`approvals.timeout`, 300 s since 2026-11-13 (was 60 s), then is denied; `-z` would auto-bypass approvals), streaming/runs
-available later (`/v1/runs`, `/api/sessions/{id}/chat/stream`).
+`approvals.timeout`, 300 s since 2026-11-13 (was 60 s), then is denied; `-z` would auto-bypass approvals), streaming and the Runs API (`/v1/runs`) are both in use.
 
 ### Fallback: `HermesCliBridge`
 
@@ -408,13 +429,14 @@ server port) inheriting the caller's environment — prefer the script below for
 | --- | --- | --- |
 | `HEARTBEAT_CONSOLE_BRIDGE` | unset → `NullBridge` (503) | `heartbeat_console.orchestrator:HermesApiBridge` or `…:HermesCliBridge` |
 | `ORCHESTRATOR_API_URL` | `http://127.0.0.1:8643` | API server base URL (no trailing `/v1`) |
-| `ORCHESTRATOR_API_KEY_FILE` | `~/.hermes/profiles/orchestrator/.env` | file holding the bearer key: a plain one-line key file, or a dotenv file searched for `API_SERVER_KEY=` (the profile `.env` → one source of truth, nothing duplicated) |
+| `ORCHESTRATOR_API_KEY_FILE` | `~/.hermes/profiles/orchestrator/.env` | file holding the bearer key: a plain one-line key file, or a dotenv file searched for `API_SERVER_KEY=` (the profile `.env` → one source of truth, nothing duplicated). The key must be generated, at least 32 characters, from letters, digits, `-` and `_` only (see below) |
 | `ORCHESTRATOR_PROFILE` | `orchestrator` | profile name (model id sent in the request; CLI `--profile`) |
 | `ORCHESTRATOR_TIMEOUT` | `600` | seconds per turn (HTTP read / subprocess) |
 | `ORCHESTRATOR_HERMES_CMD` | `hermes` | CLI binary for the fallback |
 
-The key never appears in docs, git, logs or the Console API; `scripts/dev.sh` passes the env
-through unchanged.
+**The key must be generated, not made up by hand, be at least 32 characters long, and hold only letters, digits, `-` and `_`.** Python's `secrets.token_urlsafe(32)` makes such a key (43 characters). The Console finds the key in a text by its characters, and JSON, code, logs, links and web pages can write other characters in other ways: quotes, backslashes, slashes and spaces, but also `+` and `=`, which `openssl rand -base64` can put in a key. A key that holds any other character can stay visible there, so replace it. Replace a shorter key too. The Console does not check any of this.
+
+The key never appears in docs, git or logs. The Console takes it out of the chat, the session details in the Agents panel and the tool calls in Activity; while the key file is there but cannot be read, the last two are not shown (503). If a tool prints the gateway's API key and the output is cut, the last characters of the key may remain visible. Replace the key if that happens. `scripts/dev.sh` turns the bridge on when it is unset and the gateway answers; `none` turns it off.
 
 ## Orchestrator gateway: start / status / stop
 
@@ -427,7 +449,8 @@ scripts/orchestrator-gateway.sh stop     # hermes -p orchestrator gateway stop (
 
 The script refuses to start unless `gateway.standalone: true`, `kanban.dispatch_in_gateway: false`
 and `API_SERVER_ENABLED=true` are present, then `exec`s `hermes -p orchestrator gateway run`
-with every `HERMES_*`/`AI_AGENT` variable stripped (a gateway started from inside another Hermes
+with every `HERMES_*`/`AI_AGENT` variable stripped, and `AI_AGENT` then set to `hermes-agent`
+(`docs/TRUST_GUARD.md`). They are stripped because a gateway started from inside another Hermes
 session would otherwise inherit that session's delegated-child/kanban fences — this happened
 with the `-z` auto-started gateway, pid 364696, which was stopped and replaced).
 
@@ -440,9 +463,7 @@ Safety of a second gateway beside the default one (kanban-multi-gateway.md):
 
 Herdr: the `herdr` skill only acts with `HERDR_ENV=1`, i.e. when the orchestrator's process
 runs inside a Herdr pane. The current gateway is not in a pane, so the orchestrator can create
-kanban cards and `delegate_task`, but cannot start/prompt Herdr agents yet. Next step (C4/C5):
-`herdr workspace create --cwd $HEARTBEAT_HOME/console --label orchestrator`
-and run `scripts/orchestrator-gateway.sh run` in that pane.
+kanban cards and `delegate_task`. It starts agents in hc terminals through `scripts/dispatch.py` and opens Herdr tabs and spaces through `scripts/lanes.py`.
 
 ## Verified (2026-11-06 19:20–19:30 EST)
 
@@ -486,13 +507,13 @@ names; it will **not** multiplex because every named profile is standalone).
 
 ## Routing policy
 
-`docs/ROUTING_POLICY.md` (draft, to confirm with the operator). The SOUL carries the summary
+`docs/ROUTING_POLICY.md` (confirmed 2026-11-18). The SOUL carries the summary
 table and the gates; durable outcomes go to the project docs, never only chat.
 
 ## Rollback (operator-run)
 
 ```bash
-# 1. Console side: unset HEARTBEAT_CONSOLE_BRIDGE (POST /api/chat answers 503 again)
+# 1. Console side: set HEARTBEAT_CONSOLE_BRIDGE=none (POST /api/chat answers 503 again)
 # 2. Stop the orchestrator gateway
 hermes -p orchestrator gateway stop            # or: scripts/orchestrator-gateway.sh stop
 # 3. Boards / project (archive, recoverable: boards/_archived/<slug>-<ts>/)

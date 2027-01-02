@@ -13,7 +13,9 @@ that up first.
 
 - Ask the user before you install software, run anything with `sudo`, add a
   service that starts at login, or edit their shell startup file. Show the
-  exact command and wait for a yes; no answer means no.
+  exact command and wait for a yes; no answer means no. If an install needs
+  the administrator password, stop and show the user the exact line to paste
+  into the Ubuntu window. They type the password there, never into the chat.
 - Logins are theirs. Start the login command and let them finish it. Never
   type a password, API key or one-time code for them, and never print a key.
 - Each step starts with a check. When the check passes, move on.
@@ -41,17 +43,20 @@ skip the others.
 | Skills | 37 Hermes skills: planning, reviews, debugging, Obsidian, Herdr, Android, Godot, self-hosted services | Hermes |
 | Agent catalogs | 172 Claude Code and 175 Codex specialist agents (reviewer, debugger, security auditor and more) | Claude Code or Codex |
 | Herdr | a workspace per project, agents side by side with their live status | the Herdr install |
-| Console | a local web app: project map, live agents, kanban board, usage, orchestrator chat | `uv`, Node.js 22 or newer |
+| Console | a local web app: project map, live agents, kanban board, usage, orchestrator chat | `uv`, Node.js 22.12 or newer |
 | Orchestrator | a Hermes profile that plans work and hands it to other agents; chat with it in the Console | Hermes and the Console |
 | Vault brain | agents search their Obsidian vault, file tasks and questions there, and log their day | Obsidian |
 
 On Windows, Herdr and the vault brain are untested: offer them as
 experiments, or skip them.
 
+For a first time, choose only the Console. If the user is new to this, say:
+"Only the Console. Skip the rest for now." They can add the others later.
+
 Ask one more thing, once, in this first conversation:
-"What's your business called? It goes on your Office." The Office is the
-Console page that shows their agents as a company, and step 6 opens it under
-that name. Keep the answer. If they would rather not say yet, that is fine:
+"What's your business called? It goes on your Office." The Office shows their
+agents as a company, on the Office floor tab of the Console's Team page. Step 6
+sets it up under that name. Keep the answer. If they would rather not say yet, that is fine:
 Heartbeat asks again later, and they can rename it any time.
 
 ## 1. Your system and its tools
@@ -80,6 +85,29 @@ agent installed there:
 You cannot carry the setup across that restart: give the user these steps in
 plain words, then stop.
 
+Before they start, tell them what to expect. Many Windows users have never
+used a terminal, and they close a window that looks wrong:
+
+- About 20 to 40 minutes plus one restart. The Ubuntu download is the longest
+  part. (An estimate: Windows has not been timed yet.)
+- The Ubuntu password does not show while they type. That is normal.
+- A pause at one percentage, or a blinking cursor with no text, is the
+  download still working. Yellow or grey lines with `warn` or `deprecated`
+  are warnings, not failures.
+- After the restart the Ubuntu window may not open by itself: Start menu, then
+  "Ubuntu".
+- Right-click pastes into the Ubuntu window when nothing is selected. Copy an
+  error by selecting it with the mouse and pressing `Ctrl + C` in PowerShell,
+  or `Ctrl + Shift + C` in Ubuntu. If the keys do not copy, select the text and
+  right-click it.
+- If a step fails, they should not guess at fixes. Ask them for the last few
+  lines of output. A `wsl --install` error that mentions virtualization means
+  the setting is off in the computer's firmware: the person who set up the
+  computer has to turn it on.
+
+A person who cannot get past a step should report it: the problem form is at
+https://github.com/McNayr/Heartbeat/issues/new?template=problem.yml.
+
 Inside WSL, check before you go on:
 
 - `uname -r` contains `microsoft-standard` (WSL 2). WSL 1 is too limited: in
@@ -97,7 +125,7 @@ Inside WSL, check before you go on:
 
 Check: `bash --version`, `git --version`, `python3 --version` (3.11 or
 newer), `rg --version`, `curl --version`. For the Console also
-`uv --version` and `node --version` (22 or newer).
+`uv --version` and `node --version` (22.12 or newer).
 
 Missing ones, by system (ask first):
 
@@ -112,9 +140,9 @@ Missing ones, by system (ask first):
 - Fedora: `sudo dnf install -y git python3 ripgrep curl`
 - uv, on Debian, Ubuntu, WSL and Fedora:
   `curl -LsSf https://astral.sh/uv/install.sh | sh` (https://docs.astral.sh/uv/)
-- Node.js 22 or newer, on the same systems (their own Node.js is often
+- Node.js 22.12 or newer, on the same systems (their own Node.js is often
   older): nvm from https://github.com/nvm-sh/nvm, then in a new terminal
-  `nvm install 22`
+  `nvm install 22 && nvm alias default 22`
 
 ## 2. The kit
 
@@ -133,16 +161,33 @@ Keep it a git clone: that is how Heartbeat updates itself (step 10).
 
 ## 3. Heartbeat for every agent
 
+Run these two commands, in this order:
+
+- `scripts/install_runtime_links.sh` adds the Heartbeat skill for each agent you have.
+- `scripts/self_test.sh` checks it. It ends with "PASSED".
+
 ```bash
-scripts/install_runtime_links.sh    # the Heartbeat skill for Claude Code, Codex, Antigravity/Gemini
-scripts/self_test.sh                # check: ends with "PASSED"
+scripts/install_runtime_links.sh
+scripts/self_test.sh
 ```
+
+The first command links the skill for Claude Code, Codex and Antigravity/Gemini,
+and makes an agent's skills folder if that agent is installed and has none.
+`SKIP` means it found neither the folder nor the agent's command: ignore it for
+an agent they do not use. For one they do use, create the folder the `SKIP` line
+names, for example `mkdir -p ~/.claude/skills`, and run the command again. The
+two Hermes `SKIP` lines are normal here: step 4 adds Hermes.
 
 Then the `hb` command, so Heartbeat opens from any terminal:
 
+Run these two commands, in this order:
+
+- `mkdir -p ~/.local/bin && ln -sf "$HEARTBEAT_HOME/bin/hb" ~/.local/bin/hb` links the `hb` command into `~/.local/bin`.
+- `command -v hb` checks it. It prints nothing while `~/.local/bin` is not on PATH.
+
 ```bash
 mkdir -p ~/.local/bin && ln -sf "$HEARTBEAT_HOME/bin/hb" ~/.local/bin/hb
-command -v hb    # prints nothing while ~/.local/bin is not on PATH
+command -v hb
 ```
 
 If `command -v hb` prints nothing, ask, then add
@@ -154,20 +199,30 @@ changed unless they agree to `--force`, which backs theirs up first.
 
 ## 4. Hermes
 
-Check: `hermes --version`.
+Check: `hermes --version`. If it prints a version, Hermes is already here:
+keep it, skip step 1, and do not install it again. Keep the user's existing
+setup and profiles as they are (see step 7 for the orchestrator profile).
 
 1. Install (ask first):
    `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`
    (macOS, Linux and WSL). Docs: https://hermes-agent.nousresearch.com/docs
 2. The user picks a model and logs in with `hermes setup` (`hermes model`
    changes it later). That step is theirs.
-3. Add Heartbeat to Hermes:
+3. Add Heartbeat to Hermes. Run these commands, in this order:
+
+   - `integrations/hermes/install_heartbeat_skill.sh` adds the Heartbeat skill.
+   - `integrations/hermes/install_opsec_skill.sh` adds the scan to run before publishing anything.
+   - `bash integrations/hermes/install_thinking_skills.sh` adds the eight thinking skills, adapted from LifeOS (MIT).
+   - `integrations/hermes/install_program_status_plugin.sh` tells Herdr and the Console when Hermes works or waits.
+   - `skills/install_skills.sh` adds the kit's other skills, if they want them (`--check` reports).
+   - The last command links the `hermes-hb` command.
 
    ```bash
-   integrations/hermes/install_heartbeat_skill.sh         # the Heartbeat skill
-   integrations/hermes/install_opsec_skill.sh             # scan before publishing anything
-   integrations/hermes/install_program_status_plugin.sh   # tells Herdr and the Console when Hermes works or waits
-   skills/install_skills.sh                               # the kit's other skills, if they want them (--check reports)
+   integrations/hermes/install_heartbeat_skill.sh
+   integrations/hermes/install_opsec_skill.sh
+   bash integrations/hermes/install_thinking_skills.sh
+   integrations/hermes/install_program_status_plugin.sh
+   skills/install_skills.sh
    mkdir -p ~/.local/bin && ln -sf "$HEARTBEAT_HOME/integrations/hermes/bin/hermes-hb" ~/.local/bin/hermes-hb
    ```
 
@@ -176,7 +231,8 @@ Check: `hermes --version`.
 
 ## 5. Herdr
 
-Check: `command -v hc herdr-app`.
+Check: `command -v hc herdr-app`. If both print a path, Herdr is already
+installed: keep it, skip step 1, and do not install it again.
 
 1. Install (ask first), on macOS and Linux:
    `curl -fsSL https://releases.herdr.dev/app/install.sh | sh`
@@ -194,10 +250,17 @@ Check: `command -v hc herdr-app`.
 
 Check: `curl -fsS http://127.0.0.1:8787/api/health`.
 
+Build and start it, then open http://127.0.0.1:8787:
+
 ```bash
-(cd console/frontend && npm ci && npm run build)
-scripts/console_up.sh     # then open http://127.0.0.1:8787
+scripts/console_update.sh --build
 ```
+
+It takes a few minutes the first time and ends with `The Console is ready.`
+If it does not, check the internet connection and run the same command again;
+it names the file with the full output. Use this command rather than running
+`npm` by hand: it retries when `npm` left a download out without saying so.
+Later, `scripts/console_up.sh` starts the Console.
 
 `console_up.sh` keeps it running in the background on every system: as a
 systemd user service on Linux, as a detached process where there is no
@@ -207,29 +270,50 @@ Windows, open the address in the Windows browser: WSL passes `127.0.0.1`
 through. Some live-agent details come from Linux's `/proc` and stay empty on
 a Mac.
 
-Then open their Office with the business name from step 0. Check:
-`test -f company/org.json && echo ok`.
+The Console opens on **Today**, the home page. Map is now a tab of Projects
+(`/projects?pane=map`); the old `/map` address still opens it. Tell the user
+both, and that an old bookmark to the home page now lands on Today. The page
+list is in [console/README.md](./console/README.md#pages).
+In the address bar these come after `/#`, for example `http://127.0.0.1:8787/#/projects`.
+
+Then set up their Office with the business name from step 0. The Office
+shows on the Team page, on its Office floor tab.
 
 ```bash
 python3 console/scripts/company.py init --name "<name>"
 ```
 
+Check: `test -f company/org.json && echo ok`.
+
 It starts their company from the example: 30 named staff in eight rooms,
-working under that name. The Office page has a Rename button for later. If
+working under that name. The Office floor has a Rename button for later. If
 they skipped the question, run `python3 console/scripts/company.py later`
-instead: the startup stops asking, and the Office page keeps offering a
+instead: the startup stops asking, and the Office floor keeps offering a
 "Start my company" button. Their company is theirs: updates never change it.
 
 ## 7. Orchestrator
 
 Needs steps 4 and 6. Check: `console/scripts/orchestrator-gateway.sh status`.
 
+**Only ChatGPT, no Claude?** Hermes can chat through ChatGPT: in
+`hermes setup` or `hermes model`, choose **OpenAI Codex** and sign in with
+ChatGPT (its own sign-in). If it offers to import the Codex CLI login, answer
+No and sign in separately. Then tell Master Control once: "I have no Claude.
+Use Codex for every job, and never switch a card to an Anthropic model." That
+has not been tested yet. Without Claude Code installed, Codex jobs run at
+most 2 at once (`codex_only_cap` in `console/config/runtimes.json` can lower it). Staff jobs also need Herdr (step 5). On Usage,
+"Anthropic: n/a" is expected, and staff cards may still show Claude model
+names; Codex jobs use your Codex default model. For now, finished work is not
+passed to a reviewer automatically without Claude.
+
 1. Create the profile: `hermes profile create orchestrator --clone` (a copy
    of their Hermes settings and skills, without messaging channels). If their
    default Hermes gateway is running (`hermes gateway status`), use
    `console/scripts/hermes_create_profile.py` instead; its header says why
-   and how.
-2. Its instructions:
+   and how. If an `orchestrator` profile already exists (check:
+   `ls ~/.hermes/profiles/orchestrator`), keep it: do not create it again, and
+   do not overwrite its files without asking the user.
+2. Its instructions. If `SOUL.md` is already there, ask before replacing it:
    `cp console/docs/reference/profiles/orchestrator.SOUL.md ~/.hermes/profiles/orchestrator/SOUL.md`
 3. Merge this into `~/.hermes/profiles/orchestrator/config.yaml`, keeping
    what is there; `cwd` is the kit's full path (`echo "$HEARTBEAT_HOME"`):
@@ -245,8 +329,11 @@ Needs steps 4 and 6. Check: `console/scripts/orchestrator-gateway.sh status`.
      api_server: [browser, code_execution, delegation, file, kanban, memory, session_search, skills, terminal, todo, vision, web]
    ```
 
-4. Its local API, which the Console's chat uses. The key is generated
-   straight into the file and never printed:
+4. Its local API, which the Console's chat uses. If the orchestrator profile
+   existed before this setup and its `.env`
+   (`~/.hermes/profiles/orchestrator/.env`) already has `API_SERVER_KEY`, skip
+   this item. Otherwise the key is generated straight into the file and never
+   printed:
 
    ```bash
    E=~/.hermes/profiles/orchestrator/.env
@@ -265,7 +352,8 @@ Worker profiles for kanban cards, models and approvals:
 ## 8. Vault brain
 
 Run `python3 integrations/obsidian/check_obsidian.py` and work through its
-`todo` lines until it says `ready`:
+`todo` lines until it says `ready`. If Obsidian is already installed, keep it
+and do not install it again; keep the user's existing vaults and plugins too.
 
 - No Obsidian: it lists the install commands for this system (ask first)
   and the download page.
@@ -307,6 +395,16 @@ means it never overwrites their own changes. `hb update` checks right away.
 `export HEARTBEAT_AUTO_UPDATE=check` in their shell startup file makes the
 startup only report updates; `off` turns the check off.
 
+After an update that changes the Console, `hb` rebuilds and restarts it before
+the agent opens. If the user started you without `hb`, or that step failed, ask
+them to type `hb update` again. If it still fails, ask them to run `hb doctor`,
+which checks the setup. For a failed build, the full output is in
+`~/.local/state/heartbeat-kit/console-update.log`; the message on screen does
+not always give the reason.
+
+Then check `curl -fsS http://127.0.0.1:8787/api/health` and tell the user the
+Console was updated.
+
 Until the business has a name, the startup prints one line that begins
 `Office: no company yet`. Ask the user once what their business is called and
 run the `company.py init --name "<name>"` command the line names. If they say
@@ -314,8 +412,11 @@ not now, run its `company.py later` command, and the startup stops asking.
 
 ## Every day
 
-Tell the user: type `hb` in a terminal and their agent opens in the Heartbeat
-folder and runs the startup (updates, their projects, the checks, and the
-Console at http://127.0.0.1:8787). `hb resume <project>` goes straight to one
+Tell the user: on Windows, click Start, type Ubuntu, and press Enter; in that
+black window, type `hb` and press Enter. If they see "'hb' is not recognized",
+they are in PowerShell: close it and use Ubuntu. On a Mac or Linux, type `hb`
+in a terminal. Their agent opens in the Heartbeat folder and runs the startup
+(updates, their projects, the checks, and the Console at
+http://127.0.0.1:8787). `hb resume <project>` goes straight to one
 project, `hb console` opens the Console, `hb doctor` checks the setup, and
 `hb update` gets the latest Heartbeat.

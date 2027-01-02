@@ -13,16 +13,22 @@ any agent with a terminal:
   conserve) and how many helper agents a session may start: `status`,
   `usage`, `logs`.
 
-Python 3 standard library only, so there is nothing to install. Run it from
-this folder:
+Python 3 standard library only, so there is nothing to install. Go into the folder first, then run only the command you need:
+
+- `cd "$HEARTBEAT_HOME/hermes-bag"` moves into this folder.
+- `python3 -m hermes_bag.cli prime` reads every active project (the "Open Heartbeat" read).
+- `python3 -m hermes_bag.cli prime --project <slug> --lane <slug>` resumes one lane.
+- `python3 -m hermes_bag.cli status --format markdown` shows the mode, agent caps and log risk.
+- `python3 -m hermes_bag.cli checkpoint --json <payload.json> --target . --lane <slug>` saves a checkpoint.
+- `python3 -m hermes_bag.cli --help` lists every command.
 
 ```bash
 cd "$HEARTBEAT_HOME/hermes-bag"
-python3 -m hermes_bag.cli prime                                  # every active project (the "Open Heartbeat" read)
-python3 -m hermes_bag.cli prime --project <slug> --lane <slug>   # resume one lane
-python3 -m hermes_bag.cli status --format markdown              # mode, agent caps, log risk
+python3 -m hermes_bag.cli prime
+python3 -m hermes_bag.cli prime --project <slug> --lane <slug>
+python3 -m hermes_bag.cli status --format markdown
 python3 -m hermes_bag.cli checkpoint --json <payload.json> --target . --lane <slug>
-python3 -m hermes_bag.cli --help                                # every command
+python3 -m hermes_bag.cli --help
 ```
 
 - The checkpoint payload is a JSON object with `active_task`, `next_step`,

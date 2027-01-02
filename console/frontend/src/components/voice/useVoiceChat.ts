@@ -12,6 +12,7 @@ import { openMic } from '../../lib/voice/mic'
 import { playAudio } from '../../lib/voice/play'
 import { VoiceSession, type VoiceDeps, type VoiceView } from '../../lib/voice/session'
 import { spokenText } from '../../lib/voice/spokenText'
+import { setVoiceHold } from '../chat/queueStore'
 
 /** A reply in the open chat; `at` is epoch ms when known. */
 export interface Reply {
@@ -127,7 +128,7 @@ export function useVoiceChat(input: VoiceChatInput): VoiceChat {
     setOffReason(off)
     if (off) return
     if (!session) {
-      session = new VoiceSession(DEPS, { heard: (text) => inputRef.current.send(text), change: setView })
+      session = new VoiceSession(DEPS, { heard: (text) => inputRef.current.send(text), change: setView, hold: setVoiceHold })
       sessionRef.current = session
     }
     session.setBusy(now.busy)

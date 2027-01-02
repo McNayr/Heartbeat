@@ -43,7 +43,92 @@ curl -s -N 'http://127.0.0.1:8787/api/events?max_events=2'   # SSE sample (max_e
 
 `scripts/dev.sh` serves `frontend/dist` at `/` (SPA fallback, `/assets` static) when
 `frontend/dist/index.html` exists; otherwise `/` returns a small JSON pointer to `/api/health`.
-API routes always win over static files. OpenAPI docs: `/api/docs`.
+API routes always win over static files. OpenAPI schema: `/api/openapi.json` (the `/api/docs` and `/redoc` pages are off).
+
+### Tests in parallel (`scripts/parallel_tests.py`)
+
+```bash
+uv run --project backend python scripts/parallel_tests.py        # from the repo root
+```
+
+Options: `-j N` (processes at once), `--memory-gb G` (what the default `-j` must fit, 6), `--timeout S` (per file,
+600), `--serial FILE` (also run this file alone; relative to `backend/`). Stdlib only, no pytest plugin to install.
+
+One process first collects the whole suite, as a serial run does. Then each test file runs in a pytest process of its
+own, with its own `TMPDIR` and `tmp_path`. The default `-j` is half of the threads, at most what fits the memory cap
+at an estimated 640 MiB per process and 1 GiB spare: 8 on a 16-thread laptop. The cap sizes `-j`; it is not enforced.
+
+**A pass** means every file reported exactly the tests the serial collection found in it, and none failed. A process
+that dies, times out, collects nothing or exits non-zero fails the run and is listed as `NOT REPORTED`. Errors in a
+fixture count as failed, xfail as skipped. The last line has the shape of pytest's own; `N errors` there counts the
+files that did not report. Exit codes: 0 passed, 1 not passed, 2 usage, 130 interrupted.
+
+**Files that run alone**, after the others (`SERIAL` in the script):
+
+| File | Why |
+|---|---|
+| `tests/test_sandbox_checks_script.py` | Starts real sandboxes, each allowed half of the machine's memory, and checks how fast runaway ones are stopped |
+| `tests/test_voice_roundtrip.py` | The speech model uses every core and much memory, and the first run downloads it into a shared cache |
+
+This list comes from reading the tests. Some others assert time limits (`test_chat_approval.py` allows 1.2 s,
+`test_chat_stream.py` 2 s, `test_api.py` and `test_chat_runs_api.py` 4 s, `test_vault.py` 5 s). If one fails only
+under load, add it to `SERIAL`.
+
+**Stopping.** Ctrl-C, SIGTERM and SIGHUP (unless ignored, as under `nohup`) stop every test process group before the
+runner exits. SIGKILL cannot be handled: each pytest process is then ended by `SIGALRM`, `--timeout` plus 30 s after
+it started. Not covered: processes a test started in a session of their own, and after a SIGKILL any process a test
+started. In the sandbox, bwrap's process namespace and `--die-with-parent` end those too.
+
+**Failing files.** The last 40 lines of each one's log are printed when it finishes, and again before the totals.
+`sandbox_checks.py` keeps only the last 40 lines of all output, so there the last of these tails is cut short and
+earlier ones may be lost.
+
+**Temporary folders** are under `$TMPDIR/pt-<uid>/`. The newest 5 run folders (`run-*/`, the logs) are kept; the
+start of a run removes older ones that are over an hour old. pytest keeps the last three of its folders for each
+file. What a test writes straight into `TMPDIR` stays in that file's folder, which the next run uses again and two
+runs at once share.
+
+**Use in `sandbox_checks.py`** (not done yet; `merge_gate.py` takes its command from the same functions). The runner
+that judges a branch must be the main checkout's copy, never the branch's own: a branch could edit its copy to print a
+pass. Main's `scripts/` is not in the sandbox, so this takes two places:
+
+```python
+# sandbox_argv, after argv is built
+runner = main / "scripts" / "parallel_tests.py"
+if runner.is_file():
+    argv += ["--ro-bind", str(runner), str(runner)]
+
+# check_command, pytest branch
+runner = main / "scripts" / "parallel_tests.py"
+if runner.is_file():
+    return wt / "backend", [python, "-I", str(runner), "--backend", str(wt / "backend")]
+# otherwise the existing serial command
+```
+
+- `--backend` is required: the default is the backend beside the script, which is main's.
+- `-I` keeps a branch's `backend/json.py` out of the judging process. The pytest processes still get `PYTHONPATH`.
+- In the same change, add `parallel_tests.py` to `SCRIPTS` in `scripts/trust.py`: it becomes enforcement code.
+- Main's copy is the working file, and `script.main_copy` does not check it.
+- `SERIAL` is then main's list: a branch's addition to it counts only once merged.
+
+### Restarting the Console
+
+**Agents restart the service only this way**, never with `systemctl --user restart heartbeat-console`:
+
+```bash
+python3 scripts/console_restart.py --when-idle --detach
+```
+
+It waits (default 900 s, `--timeout`) until no chat turn is running, then restarts. `--detach` runs the wait in its
+own transient systemd unit and returns at once. An agent answering in a Console chat is itself an active turn, so
+without `--detach` it would wait for itself until the timeout. On a timeout nothing is restarted; `journalctl --user`
+has the message.
+
+A restart that happens anyway loses no turn: runs and their events are saved (one JSONL file per run in
+`HEARTBEAT_CONSOLE_CHAT_RUNS_DIR`, with the hub's 2 h / newest 100 retention). At startup the Console reloads them and
+follows the active ones again on the gateway; one that finished meanwhile gets its reply, and one the gateway no
+longer knows ends `lost`. Only one Console uses that directory (a second one keeps its runs in memory). The files hold
+the whole chat message; at startup, unreadable run files and leftover `.tmp` files older than 2 h are deleted.
 
 ### Environment knobs (all optional)
 
@@ -61,7 +146,11 @@ API routes always win over static files. OpenAPI docs: `/api/docs`.
 | `HEARTBEAT_CONSOLE_BRIDGE` | unset → `NullBridge` | `module.path:Class` implementing `OrchestratorBridge`; `heartbeat_console.orchestrator:HermesApiBridge` for the live orchestrator |
 | `ORCHESTRATOR_API_URL` / `ORCHESTRATOR_API_KEY_FILE` / `ORCHESTRATOR_PROFILE` / `ORCHESTRATOR_TIMEOUT` / `ORCHESTRATOR_HERMES_CMD` | `http://127.0.0.1:8643` / `~/.hermes/profiles/orchestrator/.env` / `orchestrator` / `600` / `hermes` | bridge settings (`docs/ORCHESTRATOR.md`) |
 | `HEARTBEAT_CONSOLE_HOST` / `_PORT` | `127.0.0.1` / `8787` | keep the host local |
+| `HEARTBEAT_CONSOLE_ALLOWED_HOSTS` | `127.0.0.1`, `localhost`, `[::1]` on `_PORT` and each `_DEV_PORTS` | Host values the Console answers (comma list, replaces the default; `guard.py`). The vault's live blocks need `localhost`, `127.0.0.1`, `[::1]` or HTTPS: on plain HTTP under another name the browser cannot hash a block, and it shows an error |
+| `HEARTBEAT_CONSOLE_ALLOWED_ORIGINS` | `http://` + each allowed host | origins that may POST/PUT/PATCH/DELETE (comma list, replaces the default) |
+| `HEARTBEAT_CONSOLE_DEV_PORTS` | `5173,4173` | the Vite dev and preview ports (`frontend/vite.config.ts` proxies `/api` with `changeOrigin: false`); set empty for none |
 | `HEARTBEAT_CONSOLE_LANES_FILE` | `~/.config/heartbeat-console/lanes.json` | lane → Herdr space pins (read here; `scripts/lanes.py` writes it) |
+| `HEARTBEAT_CONSOLE_CHAT_RUNS_DIR` | `~/.config/heartbeat-console/chat-runs` | chat runs saved across restarts (written by the service; set empty to keep them in memory only) |
 | `HEARTBEAT_DISPATCH_DIR` | `~/.hermes/cache/dispatch` | `scripts/dispatch.py` job dirs (open jobs per lane; staff jobs in the Office view) |
 | `HEARTBEAT_CONSOLE_COMPANY_DIR` | `<HEARTBEAT_WORKSPACE>/company` | the company folder behind `/api/office` (`org.json`, `ledger.jsonl`, `staff/`, `alumni/`; only `scripts/company.py` writes it) |
 | `HERDR_APP_BIN` | `herdr-app` on PATH, else `~/.local/bin/herdr-app` | the Herdr app CLI (`ls` for lanes; `scripts/lanes.py` also runs `do`) |
@@ -93,7 +182,11 @@ API routes always win over static files. OpenAPI docs: `/api/docs`.
    CHRONOLOGY the first hit among `<home>/`, `docs/`, `todo/`, `chronology/`; missing → `null`.
    `/context` returns file bodies and the last 60 chronology lines.
 7. **git**: `git -C <home> rev-parse|status --porcelain|log` with a 4 s timeout each; not a
-   repo / timeout / missing home → `null`. `dirty` includes untracked files.
+   repo / missing home → the git object is `null`. A command that fails or times out makes only its own field `null`
+   (`dirty`, `last_commit_at`, `last_commits`); a repository git cannot open has branch `"unknown"` (see
+   `docs/API_CONTRACT.md`). `dirty` includes untracked files.
+8. **What could not be read**: `/api/portfolio` answers `available` and `errors`. A project route answers 404 for an
+   unknown slug only when the list could be read, else 503 with the reason.
 
 ### herdr (`sources/herdr.py`)
 Two backends behind one shape; `available` = either answers.
@@ -143,8 +236,6 @@ server covers the socket client and `events.subscribe`.
   `<home>/kanban/boards/<slug>/kanban.db` with `board.json` (`name`, `archived` → skipped).
   `parents`/`children` from `task_links`; `updated_at = max(created_at, started_at,
   completed_at, last_heartbeat_at)`; `summary` = first line of `result`, else of `body`.
-- `runtime()` (used internally, exposed for future use): `gateway_state.json`,
-  `cron/jobs.json` counts, `processes.json`, `spawn-ledger.json`.
 
 ### claude_code (`sources/claude_code.py`)
 `~/.claude/projects/<encoded-cwd>/<session>.jsonl`: only `type: user|assistant` lines count
@@ -212,7 +303,8 @@ Not a `Sources` member. The pieces:
     `RULE_IDS`, with one `test_r_<id>` test per rule.
   - The events are kept in memory (finished runs for 2 h, newest 100) and replayed to every SSE subscriber.
   - A broken stream is reopened 3 times (Hermes replays; duplicates are dropped by Hermes `seq`). After that the
-    hub polls `run_status` every 2 s, and a run Hermes no longer knows ends `lost`.
+    hub polls `run_status` every 2 s, and a run Hermes no longer knows ends `lost`. A polled
+    `waiting_for_approval` shows the waiting state and its approval card.
   - The hub publishes `chat` on `/api/events` when a run starts, changes status or ends.
 - **`chat_sessions.py`** builds the chat list and one chat's messages and turns from the gateway's `/api/sessions`
   (`console-` ids only).
@@ -224,8 +316,8 @@ Not a `Sources` member. The pieces:
   HTTP status). A bridge without them answers 501, and the UI falls back to `POST /api/chat/stream`.
 
 ### office (`office.py`, `/api/office` and the staff buttons, added 2026-12-26)
-Not a `Sources` member: the Office view of the operator's company (McNayr Industries; plan
-`plans/2026-12-26-mcnayr-industries.md` in Heartbeat).
+Not a `Sources` member: the Office view of the operator's company (Your Company; plan
+`plans/2026-12-26-your-company.md` in Heartbeat).
 - **`build_office(company_dir, dispatch_dir, agents, orchestrator_busy=...)`** is pure over its inputs and writes
   nothing. It loads `scripts/company.py` as a module (once, `office.company()`) and reuses its readers: `load_org`,
   `roster`, `read_ledger`, `reviews_by_job`, `list_jobs` and `scorecard`, so the script and the view never disagree.
@@ -247,9 +339,29 @@ Not a `Sources` member: the Office view of the operator's company (McNayr Indust
   `scripts/company.py ... --json` in a worker thread (30 s) with `HEARTBEAT_COMPANY_DIR` and
   `HEARTBEAT_DISPATCH_DIR` set from `Settings`, the `approvals.py` pattern. The script's last JSON line is the
   answer and its exit code the status (0 → 200, 2 → 400, 3 → 404, 4 → 409, else 502; a timeout is 504).
-  `office.get_runner` is the test seam.
-- Tests: `tests/test_office.py` (27: the join over a scratch company, scratch job folders and a fake agents
-  snapshot; the routes with a fake runner; one end-to-end pause through the real script on a scratch company).
+  `office.get_runner` is the test seam. A review from the Office is the CEO's: it passes `--by=ceo`, and
+  `company.py review` requires `--by` and records it, with the job's `stage` when the verdict sets one (the CEO's accept on a job that is not escalated does not; `company.places_job`) (rows from before `by` read as `unknown`
+  through `company.review_author`; see API_CONTRACT for the review chain). `/api/office` events carry `by` (the verdict's author, null for other events).
+- **Full report (2027-01-01, Heartbeat Next phase 0):** `GET /api/office/jobs/{name}/report` →
+  `read_job_report(dispatch_dir, name, company_dir)`: the job name must match `JOB_RE` (400) and be a folder directly
+  in the dispatch dir, not a link, whose `meta.json` names it (404). The folder is opened with
+  `O_DIRECTORY|O_NOFOLLOW` and every file is read through it with `O_NOFOLLOW|O_NONBLOCK`, regular files only
+  (`_read_regular`), so a linked report, a FIFO or a folder outside serves nothing. The report file follows
+  dispatch.py's `report_file` rule (a one-shot codex run's `last.md`, else `report.md`, then the other one), cut at
+  200 KB (`REPORT_CAP`) on a character boundary. The desk's first line (`_first_line`) uses the same reader.
+- Tests: `tests/test_office.py` (the join over a scratch company, scratch job folders and a fake agents
+  snapshot; the routes with a fake runner; end-to-end pause and review through the real script on a scratch company)
+  and `tests/test_office_report.py` (the report route, its traversal cases and the desk line).
+
+### guard (`guard.py`, every request, added 2027-01-01)
+`HostOriginGuard`, a plain ASGI middleware added first in `create_app`: the Host header must be one of
+`Settings.host_allowlist()` (DNS rebinding), and POST/PUT/PATCH/DELETE and websockets must carry an Origin in
+`Settings.origin_allowlist()`, else a Referer whose origin is (cross-site POST); any request carrying an Origin must
+carry an allowed one. Refusals are 403 `{ok: false, error, message, reason}` (`host_not_allowed`,
+`origin_not_allowed`, `origin_missing`; a websocket is closed with 1008) and a `guard: refused` warning in the log.
+Local scripts (`lanes.py`, `sessions.py`, the standing check, `console_up.sh`) only GET, with Host
+`127.0.0.1:<port>`, so they pass. Tests: `tests/test_guard.py`; `tests/conftest.py` makes every `TestClient` call
+as the Console's own page (`http://127.0.0.1:8787` with that Origin) unless a test sets its own.
 
 ### Common rules
 Malformed JSON lines, missing files, unreadable DBs and failing subprocesses are skipped —
@@ -306,8 +418,8 @@ home → slug, else board slug == project slug, else `null`), Herdr agents' `sta
 `tests/fixtures/heartbeat_ws` (fake workspace: 4 briefs incl. legacy headings, `_backlog.md`
 skip, `{HOMES}` placeholder substituted into tmp copies by `conftest.py`, alpha home made a real
 git repo), `tests/fixtures/homes` (root-level and `docs/`/`todo/`/`chronology/` handoff layouts),
-`tests/fixtures_hermes.py` (synthetic `state.db`, `kanban.db`, a second board, archived board,
-cron/gateway/processes/ledger JSON), `tests/fixtures/claude`, `tests/fixtures/codex` (sample
+`tests/fixtures_hermes.py` (synthetic `state.db`, `kanban.db`, a second board, archived board),
+`tests/fixtures/claude`, `tests/fixtures/codex` (sample
 JSONL incl. malformed lines), `tests/fixtures/herdr/responses.json` (recorded from the live
 herdr 0.9.5 socket; the two-agent list is synthesised from the API schema because no agent panes
 were running when recorded). `docs/reference/fixtures/*.json` are real responses captured from

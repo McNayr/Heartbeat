@@ -19,8 +19,10 @@
 #        console_up.sh --status   report only, read-only (preflight --check)
 #        console_up.sh --restart  stop the units this script started, then ensure
 #        console_up.sh --stop     stop the units this script started
+#        console_up.sh --restart-web  restart only the web app, not the orchestrator gateway
 # Env:   HEARTBEAT_CONSOLE_AUTOSTART=0  report only, never start
-#        HEARTBEAT_CONSOLE_WAIT=N       seconds to wait for the Console (default 15)
+#        HEARTBEAT_CONSOLE_WAIT=N       seconds to wait for the Console (default 15,
+#                                       180 for a first start)
 # Logs:  journalctl --user -u heartbeat-console -u heartbeat-orchestrator-gw
 set -uo pipefail
 
@@ -33,9 +35,17 @@ OPORT="$(sed -n 's/^API_SERVER_PORT=//p' "$PHOME/.env" 2>/dev/null | tail -1)"
 OURL="http://127.0.0.1:${OPORT:-8643}"
 U_CONSOLE=heartbeat-console
 U_ORCH=heartbeat-orchestrator-gw
-RUNDIR="${HEARTBEAT_RUNTIME_DIR:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/heartbeat}"
+# Without systemd (some WSL installs) there may be no /run/user folder at all.
+run_base="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+[ -d "$run_base" ] && [ -w "$run_base" ] || run_base="${XDG_STATE_HOME:-$HOME/.local/state}"
+RUNDIR="${HEARTBEAT_RUNTIME_DIR:-$run_base/heartbeat}"
 LOCK="$RUNDIR/console-up.lock"
-WAIT="${HEARTBEAT_CONSOLE_WAIT:-15}"
+# The program dev.sh runs is not there yet: this first start downloads Python
+# and the packages. The .venv folder alone says nothing: uv makes it before the
+# downloads, so a first start that was cut off leaves it behind.
+FIRST_START=0
+[ -x "$REPO/backend/.venv/bin/uvicorn" ] || FIRST_START=1
+WAIT="${HEARTBEAT_CONSOLE_WAIT:-$([ "$FIRST_START" = 1 ] && echo 180 || echo 15)}"
 LOGS="journalctl --user -u $U_CONSOLE -u $U_ORCH -n 40"
 
 health() { curl -fs --max-time 5 "$URL/api/health" 2>/dev/null; }
@@ -112,6 +122,11 @@ chat_state() { # $1 = /api/health JSON
 }
 since() { awk -v s="$1" -v e="$EPOCHREALTIME" 'BEGIN { printf "%.1f", e - s }'; }
 
+first_start_note() {
+  [ "$FIRST_START" = 0 ] ||
+    printf 'Console: the first start downloads some parts and can take a few minutes\n'
+}
+
 start_bg() { # unit description [VAR=value ...] -- command...
   local unit="$1" desc="$2" e; shift 2
   local -a envs=()
@@ -132,11 +147,14 @@ start_bg() { # unit description [VAR=value ...] -- command...
   fi
 }
 
-wait_console() { # seconds watch-own-unit -> 0 once /api/health answers
+wait_console() { # seconds own-start -> 0 once /api/health answers; own-start 1: this session holds the lock
   local end=$((SECONDS + $1))
   while [ "$SECONDS" -lt "$end" ]; do
     health >/dev/null && return 0
-    if [ "$2" = 1 ] && have_systemd && ! unit_up "$U_CONSOLE"; then return 1; fi # unit exited
+    if [ "$2" = 1 ]; then
+      if have_systemd && ! unit_up "$U_CONSOLE"; then return 1; fi # unit exited
+      touch -c "$LOCK" 2>/dev/null # still here: the lock does not count as left behind
+    fi
     sleep 0.25
   done
   return 1
@@ -188,6 +206,7 @@ ensure() {
   fi
   trap 'rmdir "$LOCK" 2>/dev/null' EXIT
   if unit_up "$U_CONSOLE"; then # ours, still starting
+    first_start_note
     wait_console "$WAIT" 1 && { status; return; }
     printf 'Console: WARN unit %s is running but %s/api/health does not answer (%s)\n' "$U_CONSOLE" "$URL" "$LOGS"
     return
@@ -209,9 +228,10 @@ ensure() {
     # the gateway's /health on every request).
     bridge=("HEARTBEAT_CONSOLE_BRIDGE=heartbeat_console.orchestrator:HermesApiBridge")
   fi
+  first_start_note
   t0=$EPOCHREALTIME
   if ! start_bg "$U_CONSOLE" "Heartbeat Console web app (127.0.0.1:$PORT)" \
-    HEARTBEAT_CONSOLE_HOST=127.0.0.1 "HEARTBEAT_CONSOLE_PORT=$PORT" "${bridge[@]}" -- "$REPO/scripts/dev.sh"; then
+    HEARTBEAT_CONSOLE_HOST=127.0.0.1 "HEARTBEAT_CONSOLE_PORT=$PORT" "PATH=$PATH" "${bridge[@]}" -- "$REPO/scripts/dev.sh"; then
     printf 'Console: WARN could not start it (%s)\n' "$LOGS"
     return
   fi
@@ -223,11 +243,52 @@ ensure() {
   fi
 }
 
+# This copy's web app processes that no unit tracks: started without systemd, or
+# by hand. Matched by working folder, command line and port, so nothing else is
+# hit. One that a systemd unit runs is never listed: a shell with no user bus
+# cannot ask systemd about it, but its cgroup says so.
+# HEARTBEAT_CGROUP_ROOT stands in for /proc when reading cgroups (tests).
+web_pids() {
+  local d be
+  be="$(cd "$REPO/backend" 2>/dev/null && pwd -P)" || return 0
+  for d in /proc/[0-9]*; do
+    [ "$(readlink "$d/cwd" 2>/dev/null)" = "$be" ] || continue
+    grep -qa 'heartbeat_console\.app:app' "$d/cmdline" 2>/dev/null || continue
+    case " $(tr '\0' ' ' 2>/dev/null <"$d/cmdline")" in *" --port $PORT "*) ;; *) continue ;; esac
+    grep -q '\.service$' "${HEARTBEAT_CGROUP_ROOT:-/proc}/${d#/proc/}/cgroup" 2>/dev/null && continue
+    printf '%s\n' "${d#/proc/}"
+  done
+}
+stop_web_processes() { # 0 when it found any to stop
+  local pids i
+  pids="$(web_pids)"
+  [ -n "$pids" ] || return 1
+  # shellcheck disable=SC2086 # one pid per word
+  kill $pids 2>/dev/null
+  # A session still waiting for that copy holds the start lock for nothing now.
+  rmdir "$LOCK" 2>/dev/null
+  for i in $(seq 1 40); do
+    [ -n "$(web_pids)" ] || return 0
+    sleep 0.25
+  done
+  # shellcheck disable=SC2046
+  kill -9 $(web_pids) 2>/dev/null
+  sleep 0.5
+}
+restart_web() {
+  if [ "${HEARTBEAT_CONSOLE_AUTOSTART:-1}" != 0 ]; then
+    unit_up "$U_CONSOLE" && systemctl --user stop "$U_CONSOLE.service"
+    stop_web_processes
+  fi
+  ensure
+}
+
 stop() {
   local u stopped=()
   for u in "$U_CONSOLE" "$U_ORCH"; do
     unit_up "$u" && systemctl --user stop "$u.service" && stopped+=("$u")
   done
+  if ! have_systemd && stop_web_processes; then stopped+=("$U_CONSOLE"); fi
   if [ "${#stopped[@]}" -gt 0 ]; then printf 'Console: stopped %s\n' "${stopped[*]}"
   else printf 'Console: no units started by this script are running\n'; fi
   health >/dev/null && printf 'Console: still answering at %s (started outside this script; stop it where it was started)\n' "$URL"
@@ -235,7 +296,12 @@ stop() {
 
 # A fresh kit that skipped the Console: say so instead of failing.
 if [ ! -f "$REPO/frontend/dist/index.html" ] && ! curl -fsS --max-time 2 "$URL/api/health" >/dev/null 2>&1; then
-  printf 'Console: not set up yet (build it once: cd "%s/frontend" && npm ci && npm run build)\n' "$REPO"
+  builder="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/console_update.sh" # the public kit ships it
+  if [ -x "$builder" ]; then
+    printf 'Console: not set up yet (build it once: "%s" --build)\n' "$builder"
+  else
+    printf 'Console: not set up yet (build it once: cd "%s/frontend" && npm ci && npm run build)\n' "$REPO"
+  fi
   exit 0
 fi
 
@@ -275,6 +341,7 @@ if [ "${HEARTBEAT_OS:-$(uname -s)}" = Darwin ]; then
     --status) mac_report up; exit 0 ;;
     --stop) bg_stop "$U_CONSOLE"; bg_stop "$U_ORCH"; printf 'Console: stopped\n'; exit 0 ;;
     --restart) bg_stop "$U_CONSOLE"; bg_stop "$U_ORCH"; sleep 1 ;;
+    --restart-web) [ "${HEARTBEAT_CONSOLE_AUTOSTART:-1}" = 0 ] || { bg_stop "$U_CONSOLE"; sleep 1; } ;;
   esac
   if answers "$URL/api/health"; then mac_report up; exit 0; fi
   # Started earlier but unreachable from here (an agent sandbox can block localhost): no second copy.
@@ -286,6 +353,7 @@ if [ "${HEARTBEAT_OS:-$(uname -s)}" = Darwin ]; then
   if grep -q '^API_SERVER_ENABLED=true' "$PHOME/.env" 2>/dev/null && ! answers "$OURL/health"; then
     bg_start "$U_ORCH" "$REPO/scripts/orchestrator-gateway.sh" run
   fi
+  first_start_note
   bg_start "$U_CONSOLE" env HEARTBEAT_CONSOLE_PORT="$PORT" "$REPO/scripts/dev.sh"
   i=0
   while [ "$i" -lt "$WAIT" ]; do
@@ -302,7 +370,8 @@ case "${1:-}" in
   --status) status ;;
   --stop) stop ;;
   --restart) stop; ensure ;;
-  -h | --help) sed -n '2,24p' "$0" ;;
-  *) printf 'usage: %s [--status|--stop|--restart]\n' "$0" >&2; exit 2 ;;
+  --restart-web) restart_web ;;
+  -h | --help) sed -n '2,26p' "$0" ;;
+  *) printf 'usage: %s [--status|--stop|--restart|--restart-web]\n' "$0" >&2; exit 2 ;;
 esac
 exit 0

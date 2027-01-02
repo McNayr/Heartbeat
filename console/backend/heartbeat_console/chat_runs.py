@@ -11,8 +11,10 @@ reloads and second tabs: any number of SSE subscribers replay what the hub kept,
   it never reads the clock: times come from the payloads (Hermes stamps every event), else from ``now``.
 * ``RunHub`` (I/O): starts turns (``bridge.start_run``; one active run per chat), follows each run's stream in
   a consumer thread (reconnecting, then polling the run's status when the stream is gone), keeps every run's
-  events in memory (finished runs for 2 h, the newest 100) and hands them to SSE subscribers, replay first.
+  events (finished runs for 2 h, the newest 100) and hands them to SSE subscribers, replay first.
   ``EventHub.publish("chat", "run")`` tells the browsers when a run starts, changes status or ends.
+* Restarts: with a ``RunStore`` (``chat_store.py``) every run and its events are also on disk. ``recover`` reloads
+  them and follows the ones that were still active again: the gateway keeps running them while the Console is down.
 """
 
 from __future__ import annotations
@@ -28,7 +30,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Callable, TypeGuard
 
+from .chat_store import RunStore
 from .orchestrator import BridgeUnavailable, RunRefused, _approval, _one_line
+from .sources.hermes import log_error
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +44,7 @@ HERMES_FINISHED = frozenset({"completed", "failed", "cancelled", "interrupted"})
 LABEL_MAX = 200  # a step's label: one line
 NOTE_MAX = 300  # a note step's label (mid-turn commentary)
 RESULT_MAX = 500  # a step's result
-MESSAGE_MAX = 200  # a run's message (the operator's)
+MESSAGE_MAX = 200  # a run's message (the operator's) in the ChatRun; kept whole on disk and in the detail
 CURRENT_MAX = 160  # a run's current step, "<tool>: <label>"
 HELPER_OK = frozenset({"completed", "success"})  # subagent.complete statuses that count as ok
 RECONNECTS = 3  # stream reconnects before the hub falls back to polling the run's status
@@ -48,6 +52,10 @@ POLL_GIVE_UP = 30  # consecutive failed status polls (a minute at poll_s=2) befo
 KEEP_S = 7200.0  # finished runs are kept 2 h ...
 KEEP_MAX = 100  # ... at most the newest 100
 LOST_ERROR = "the Console lost the orchestrator's event stream, and the orchestrator no longer knows this run"
+NO_BRIDGE_ERROR = ("the Console restarted without a connection to the orchestrator's runs, so it cannot pick this turn up "
+                   "again; any reply is in the chat's history")
+# RunState fields a saved change carries; the steps are rebuilt from the step events, next_seq from their count
+SAVED_FIELDS = ("status", "approval", "reply", "error", "usage", "ended_at", "last_hermes_seq")
 
 # The plan's Normalizer rules table, one id per row; tests/test_chat_runs.py names a test_r_<id> test after each.
 RULE_IDS = (
@@ -126,6 +134,25 @@ def finish(
     state.reply = reply if status == "completed" else None
     return [_emit(state, "done", {"run_id": state.run_id, "session_id": state.session_id, "status": status,
                                   "reply": state.reply, "error": error, "usage": usage})]
+
+
+def apply_status(state: RunState, answer: dict[str, Any]) -> list[Event]:
+    """What a polled, unfinished ``GET /v1/runs/{id}`` says about approvals, for a run whose event stream is gone
+    (the gateway drops an old run's stream): ``waiting_for_approval`` shows as such, with the approval when the
+    answer carries it (once per prompt); ``running`` again clears it. A stop in progress stays ``stopping``."""
+    if not state.active or state.status == "stopping":
+        return []
+    status = answer.get("status")
+    if status == "running" and state.status == "waiting_for_approval":
+        state.approval = None
+        return set_status(state, "running")
+    if status != "waiting_for_approval":
+        return []
+    raw = answer.get("approval")
+    if not isinstance(raw, dict):
+        return set_status(state, "waiting_for_approval")
+    shown = {key: value for key, value in (state.approval or {}).items() if key != "seq"}
+    return [] if shown == _approval(raw) else _approval_requested(state, raw, state.started_at)
 
 
 def _transition(state: RunState, kind: str) -> list[Event]:
@@ -411,15 +438,16 @@ def summarize(state: RunState) -> dict[str, Any]:
     """The contract's ChatRun: the run without its steps. ``current`` is ``<tool>: <label>`` of the newest running
     step of an active run; a finished run works on nothing, whatever its last steps said."""
     return {"run_id": state.run_id, "session_id": state.session_id, "status": state.status, "active": state.active,
-            "message": state.message, "started_at": state.started_at, "ended_at": state.ended_at, "current": _current(state),
+            "message": _cut(state.message, MESSAGE_MAX), "started_at": state.started_at, "ended_at": state.ended_at,
+            "current": _current(state),
             "step_count": len(state.steps), "error": state.error}
 
 
 def describe(state: RunState) -> dict[str, Any]:
-    """The contract's ChatRunDetail: the ChatRun plus its steps, reply, pending approval and ``last_seq`` (the
-    newest event's seq, -1 before any), from which a client streams on with ``?after=``."""
-    return {**summarize(state), "steps": [dict(step) for step in state.steps.values()], "reply": state.reply,
-            "approval": state.approval, "last_seq": state.next_seq - 1}
+    """The contract's ChatRunDetail: the ChatRun with the whole message, plus its steps, reply, pending approval
+    and ``last_seq`` (the newest event's seq, -1 before any), from which a client streams on with ``?after=``."""
+    return {**summarize(state), "message": state.message, "steps": [dict(step) for step in state.steps.values()],
+            "reply": state.reply, "approval": state.approval, "last_seq": state.next_seq - 1}
 
 
 def _current(state: RunState) -> str | None:
@@ -465,10 +493,27 @@ def start_daemon_thread(target: Callable[[], None]) -> None:
     threading.Thread(target=target, name="console-chat-run", daemon=True).start()
 
 
+def _restore(header: dict[str, Any], records: list[dict[str, Any]]) -> _Run:
+    """A run as it was saved (``RunStore.load``)."""
+    state = RunState(run_id=str(header["run_id"]), session_id=str(header["session_id"]), message=str(header["message"]),
+                     started_at=float(header["started_at"]))
+    run = _Run(state)
+    for record in records:
+        for name, data in record["events"]:
+            run.events.append((name, data))
+            if name == "step":
+                state.steps[data["id"]] = dict(data)
+        for key in SAVED_FIELDS:
+            setattr(state, key, record["state"][key])
+    state.next_seq = len(run.events)
+    return run
+
+
 class RunHub:
-    """The Console's chat runs, in memory. One consumer thread per run reads ``bridge.run_events`` and applies each
+    """The Console's chat runs. One consumer thread per run reads ``bridge.run_events`` and applies each
     payload (``apply_event``); routes, consumer threads and SSE subscribers on the event loop share the runs under
-    one lock. A Console restart forgets them; their chats keep the history (``chat_sessions.py``).
+    one lock. With a ``store`` they outlive a Console restart (``recover``); without one a restart forgets them and
+    only their chats keep the history (``chat_sessions.py``).
 
     ``clock`` stamps starts and the hub's own endings, ``start_thread(target)`` runs a consumer (tests run them
     inline), ``poll_s`` paces the status poll after a lost stream, and ``keep_s`` / ``keep_max`` bound the
@@ -485,8 +530,10 @@ class RunHub:
         poll_s: float = 2.0,
         keep_s: float = KEEP_S,
         keep_max: int = KEEP_MAX,
+        store: RunStore | None = None,
     ) -> None:
         self.bridge = bridge
+        self.store = store
         self.events = events  # EventHub: publish("chat", "run") on a start, a status change and an end
         self.clock = clock
         self.start_thread = start_thread
@@ -496,6 +543,41 @@ class RunHub:
         self._runs: dict[str, _Run] = {}
         self._starting: set[str] = set()  # chats whose POST /v1/runs is in flight
         self._lock = threading.Lock()
+
+    # -- restarts -------------------------------------------------------------------------------
+    def recover(self) -> None:
+        """Call once at startup: reload the saved runs and follow the active ones again. The follower reads the
+        gateway's stream from its start (R-DEDUPE drops what was applied, so seqs continue), and falls back to
+        ``GET /v1/runs/{id}``: a run that finished meanwhile gets its reply, one the gateway no longer knows ends
+        ``lost``."""
+        if self.store is None:
+            return
+        with self._lock:
+            restored: builtins.list[_Run] = []
+            for header, records in self.store.load():
+                try:
+                    restored.append(_restore(header, records))
+                except (KeyError, TypeError, ValueError) as exc:
+                    log_error(logger, f"chat run {header.get('run_id')}: its saved state is unreadable", exc)
+            # what cannot be loaded would never expire: delete it by age, with a crash's temporary files
+            self.store.purge({run.state.run_id for run in restored}, older_than=self.clock() - self.keep_s)
+            for run in sorted(restored, key=lambda run: run.state.started_at):
+                self._runs.setdefault(run.state.run_id, run)
+            self._prune_locked()
+            active = [run_id for run_id, run in self._runs.items() if run.state.active]
+        can_follow = callable(getattr(self.bridge, "run_events", None))
+        for run_id in active:
+            if can_follow:
+                logger.info("chat run %s: following it again after a restart", run_id)
+                self.start_thread(lambda run_id=run_id: self._consume(run_id))
+            else:
+                self._end(run_id, "lost", NO_BRIDGE_ERROR)
+
+    def close(self) -> None:
+        """Shutdown: stop writing, and free the store for the next process."""
+        with self._lock:
+            if self.store is not None:
+                self.store.close()
 
     # -- starting and stopping ------------------------------------------------------------------
     def start(self, message: str, session_id: str | None = None) -> dict[str, Any]:
@@ -520,11 +602,15 @@ class RunHub:
             raise
         run_id = str(started["run_id"])
         state = RunState(run_id=run_id, session_id=str(started.get("session_id") or session_id or ""),
-                         message=_cut(message, MESSAGE_MAX), started_at=self.clock())
+                         message=str(started.get("message", message)),  # the bridge's copy is without the gateway's key
+                         started_at=self.clock())
         with self._lock:  # registered in the same hold that frees the chat: no second start slips in between
             self._starting.discard(session_id or "")
             self._prune_locked()
             self._runs[run_id] = _Run(state)
+            if self.store is not None:
+                self.store.create({"run_id": run_id, "session_id": state.session_id, "message": state.message,
+                                   "started_at": state.started_at})
             run = summarize(state)
         self.events.publish("chat", "run")
         self.start_thread(lambda: self._consume(run_id))
@@ -605,8 +691,8 @@ class RunHub:
         try:
             if not self._follow(run_id):
                 self._poll(run_id)
-        except Exception:  # noqa: BLE001
-            logger.exception("chat run %s: the consumer failed", run_id)
+        except Exception as exc:  # noqa: BLE001
+            log_error(logger, f"chat run {run_id}: the consumer failed", exc)
             self._end(run_id, "lost", "the Console stopped following this run after an internal error")
 
     def _follow(self, run_id: str) -> bool:
@@ -652,6 +738,7 @@ class RunHub:
                 if answer.get("status") in HERMES_FINISHED:
                     self._end_from_status(run_id, answer)
                     return
+                self._update(run_id, lambda state: apply_status(state, answer))
             if self.poll_s > 0:
                 time.sleep(self.poll_s)
         reason = LOST_ERROR if failures < POLL_GIVE_UP else "the orchestrator stayed unreachable, so the Console stopped following this run"
@@ -683,6 +770,9 @@ class RunHub:
             emitted = change(run.state)
             run.events.extend(emitted)
             status = run.state.status
+            if emitted and self.store is not None:  # saved before any subscriber hears of it
+                saved = {key: getattr(run.state, key) for key in SAVED_FIELDS}
+                self.store.append(run_id, {"events": emitted, "state": saved}, sync=not run.state.active)
             waiters = list(run.waiters) if emitted else []
         for wake in waiters:
             try:
@@ -706,12 +796,17 @@ class RunHub:
         now = self.clock()
         for run_id, run in tuple(self._runs.items()):
             if not run.state.active and now - (run.state.ended_at or run.state.started_at) > self.keep_s:
-                del self._runs[run_id]
+                self._drop_locked(run_id)
         excess = len(self._runs) - self.keep_max
         if excess > 0:
             finished = sorted((run.state for run in self._runs.values() if not run.state.active), key=lambda state: state.started_at)
             for state in finished[:excess]:
-                del self._runs[state.run_id]
+                self._drop_locked(state.run_id)
+
+    def _drop_locked(self, run_id: str) -> None:
+        del self._runs[run_id]
+        if self.store is not None:
+            self.store.delete(run_id)
 
     def list(self, active_only: bool = False) -> builtins.list[dict[str, Any]]:
         """ChatRuns, newest first; ``active_only`` keeps the active ones."""

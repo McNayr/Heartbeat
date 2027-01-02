@@ -1,0 +1,36 @@
+name: Suggest an idea
+description: Something you wish Heartbeat could do. Anyone can read this idea.
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This idea is public.** Anyone can read it on GitHub.
+        Do not paste passwords, keys, sign-in codes, or private files.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Heartbeat to do?
+      description: Describe it in plain words, as you would to a friend.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it help you?
+      description: What are you doing today that this would make easier?
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What do you do now? (optional)
+      description: If you have a workaround, describe it.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I understand this idea is public, and I have not pasted any passwords, keys, sign-in codes or private files.
+          required: true

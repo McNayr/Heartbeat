@@ -181,7 +181,7 @@ The same rule lives in `RUNTIMES.md` (Hermes 0.23 surfaces table) and
 - Agents that need no window: `hc run --bg --name <slug>-<lane> …` with the
   labels above; use `herdr-app do tab.new` only when the operator should see it.
 - In practice (2026-11-19) the operator names his spaces himself ("Steam",
-  "hybrid bike", "sean - drone ag", "webull"); they are not renamed. The
+  "bakery site", "garden app"); they are not renamed. The
   Heartbeat Console's Lanes (`scripts/lanes.py ls|show|resume|pin`,
   `GET /api/lanes`, the Lanes view) match them to lanes by name (exact, prefix,
   or word subset after dropping all but letters and digits) or by a pin, and

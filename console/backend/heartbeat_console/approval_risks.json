@@ -1,0 +1,644 @@
+{
+  "about": [
+    "Plain explanations of the approvals Hermes can ask for. Read by approval_risks.py.",
+    "'kinds' are the exact names Hermes uses: its description of a flagged command, which is also what it saves for Always allow.",
+    "{agent} is replaced by who would hold the permission. Describe the kind of command, never one exact command.",
+    "always_ok is false for every kind: Hermes asks about the first rule a command matches and few others, so a saved kind also lets later, riskier steps of the same command through. Reconsider only if Hermes starts asking about every match.",
+    "'opens' is how a prompt starts when its text goes on with file names or advice.",
+    "'alone' are the kinds for which that does not hold: Hermes never saves them, they are not a rule about commands, or Hermes checks each of them by itself. For every other kind approval_risks.py adds a sentence about the other steps to 'always'."
+  ],
+  "alone": [
+    "command too complex to scan fully; review before running",
+    "AppleScript can close or quit apps without saving, delete or move files, send keystrokes, or run shell commands (osascript)",
+    "osascript program comes from a script file, pipe, carrier or expansion and cannot be reviewed",
+    "execute_code",
+    "browser_exec",
+    "protected_instruction_file",
+    "ssh_config_write",
+    "shell_rc_write",
+    "git push to main/master (default branch)",
+    "git push --all/--mirror (includes the default branch)",
+    "gh pr merge (merges a pull request)",
+    "gh release create/delete",
+    "gh release edit (changes a published release)",
+    "gh api write (POST/PUT/PATCH/DELETE or GraphQL mutation)"
+  ],
+  "opens": {
+    "execute_code": "execute_code script execution.",
+    "browser_exec": "browser_exec script execution.",
+    "protected_instruction_file": "Write to protected agent-instruction file(s):",
+    "ssh_config_write": "Write to SSH client config file(s):",
+    "shell_rc_write": "Write to shell startup file(s):"
+  },
+  "groups": [
+    {
+      "kinds": ["recursive delete", "recursive delete (long flag)", "recursive delete (flags after operands)"],
+      "level": "dangerous",
+      "what": "This kind of command deletes a whole folder and everything inside it.",
+      "worst": "The wrong folder is erased for good, because nothing goes to a trash can.",
+      "always": "From then on, {agent} could delete any folder, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["delete in root path"],
+      "level": "dangerous",
+      "what": "This kind of command deletes files or folders anywhere on the computer, not only in the project being worked on.",
+      "worst": "Personal files, or files the computer needs to run, are erased for good.",
+      "always": "From then on, {agent} could delete things anywhere on this computer, not just these, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["xargs with rm", "find -exec/-execdir rm", "find -delete", "find dynamic shell word may expand to destructive flag"],
+      "level": "dangerous",
+      "what": "This kind of command searches for files and deletes everything it finds.",
+      "worst": "The search matches more than expected and a lot of files are erased for good.",
+      "always": "From then on, {agent} could search for and delete any files, not just these, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "Windows cmd destructive delete",
+        "Windows PowerShell destructive delete",
+        "Windows PowerShell destructive delete (later in the script)",
+        "PowerShell destructive delete (Remove-Item)",
+        "PowerShell destructive delete (alias after pipe)",
+        "Windows destructive delete (recursive/quiet switch)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command deletes files or folders on a Windows computer.",
+      "worst": "The wrong files are erased for good, because nothing goes to the Recycle Bin.",
+      "always": "From then on, {agent} could delete any files or folders this way, not just these, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "PowerShell encoded command execution",
+        "pipe decoded content to shell (possible command obfuscation)",
+        "pipe xxd-decoded content to shell (possible command obfuscation)",
+        "pipe tr-transformed output to shell (possible command obfuscation)",
+        "pipe openssl-decoded content to shell (possible command obfuscation)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command runs instructions that are scrambled, so nobody can read them first.",
+      "worst": "The hidden instructions steal, change or erase anything you can reach on this computer.",
+      "always": "From then on, {agent} could run any scrambled instructions, not just these, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["invisible or bidirectional Unicode control character (possible obfuscation)"],
+      "level": "dangerous",
+      "what": "This kind of command contains invisible characters, so what you see may not be what runs.",
+      "worst": "A harmful instruction runs while the screen shows you a harmless one.",
+      "always": "From then on, {agent} could run any command with hidden characters, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "pipe remote content to shell",
+        "pipe remote content to PowerShell (iwr | iex)",
+        "execute remote content via Invoke-Expression",
+        "execute remote script via process substitution",
+        "execute remote content via command substitution",
+        "execute a just-downloaded file"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command downloads something from the internet and runs it straight away.",
+      "worst": "The download is harmful and takes over your files, passwords and accounts.",
+      "always": "From then on, {agent} could download and run anything from the internet, not just this, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["execute_code"],
+      "level": "dangerous",
+      "what": "This runs a small program the agent wrote, and that program can do things without the usual safety questions.",
+      "worst": "The program changes, sends out or erases anything you can reach on this computer.",
+      "always": "From then on, {agent} could run any program it writes, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["browser_exec"],
+      "level": "dangerous",
+      "what": "This runs a small program the agent wrote to drive a web browser, and it can also touch files on this computer.",
+      "worst": "The program acts on websites you are signed in to, or changes or erases your files.",
+      "always": "From then on, {agent} could run any browser program it writes, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "shell command via -c/-lc flag",
+        "shell execution via heredoc",
+        "script execution via -e/-c flag",
+        "script execution via heredoc",
+        "chmod +x followed by immediate execution"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command runs a small program, and a program can do anything you can do on this computer.",
+      "worst": "The program changes, sends out or erases your files.",
+      "always": "From then on, {agent} could run any small program this way, not just this one, without asking you, and that can include deleting things.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "dynamic shell word may expand to arbitrary program execution flag",
+        "arbitrary program execution via sort --compress-program",
+        "arbitrary program execution via rg --pre",
+        "arbitrary program execution via rg --hostname-bin",
+        "arbitrary program execution via ag --pager",
+        "arbitrary program execution via man --pager",
+        "arbitrary program execution via man --html",
+        "arbitrary program execution via man -P",
+        "arbitrary program execution via man -H"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command looks like a simple search or reading tool, but it starts another program as well.",
+      "worst": "The other program changes, sends out or erases your files.",
+      "always": "From then on, {agent} could start any program this way, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["command parser limit exceeded", "command parser limit or malformed executable payload"],
+      "level": "dangerous",
+      "what": "This kind of command is too long or too tangled for Hermes to check for danger.",
+      "worst": "Something harmful is buried in it and runs because nobody could see it.",
+      "always": "From then on, {agent} could run any command Hermes cannot read, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["command too complex to scan fully; review before running"],
+      "level": "dangerous",
+      "what": "This kind of command is too long or too tangled for Hermes to check for danger.",
+      "worst": "Something harmful is buried in it and runs because nobody could see it.",
+      "always": "Hermes never remembers this kind of permission, so {agent} has to ask you every time.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "AppleScript can close or quit apps without saving, delete or move files, send keystrokes, or run shell commands (osascript)",
+        "osascript program comes from a script file, pipe, carrier or expansion and cannot be reviewed"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command controls other apps on a Mac as if someone were sitting at the keyboard.",
+      "worst": "Your open documents are closed without saving, or files are moved or erased.",
+      "always": "Hermes never remembers this kind of permission, so {agent} has to ask you every time.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "sudo with privilege flag (stdin/askpass/shell/list)",
+        "sudo with combined-flag privilege escalation"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command asks for full administrator power over the computer.",
+      "worst": "Anything on the computer can be changed or erased, including what keeps it running and safe.",
+      "always": "From then on, {agent} could use administrator power for any task, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["recursive chown to root", "recursive chown to root (long flag)"],
+      "level": "dangerous",
+      "what": "This kind of command hands a whole folder over to the computer's administrator account.",
+      "worst": "You are locked out of your own files and programs stop working.",
+      "always": "From then on, {agent} could hand over any folder, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "world/other-writable permissions",
+        "recursive world/other-writable (long flag)",
+        "grant Everyone access (icacls)",
+        "reset ACLs recursively (icacls /reset)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command removes the protection on files that decides who may open or change them.",
+      "worst": "Any other person or program on the computer can read or change files that were private.",
+      "always": "From then on, {agent} could remove the protection from any files, not just these, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "reverse shell via /dev/tcp or /dev/udp redirect",
+        "reverse shell via netcat -e/-c",
+        "reverse shell via socat EXEC:/SYSTEM:"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command can let another computer take control of this one, and it is a common trick of attackers.",
+      "worst": "A stranger controls your computer from far away and takes whatever they want.",
+      "always": "From then on, {agent} could open this computer to any other computer, not just this once, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "upload a secret or credential file via curl/wget (possible exfiltration)",
+        "pipe a credential file into a curl/wget upload (possible exfiltration)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command sends something that looks like a password or secret key over the internet.",
+      "worst": "A stranger gets your passwords or keys and uses your accounts.",
+      "always": "From then on, {agent} could send any of your passwords or keys to any website, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["cloud metadata endpoint access (instance credentials)"],
+      "level": "dangerous",
+      "what": "This kind of command asks a rented internet server for the secret keys it runs with.",
+      "worst": "Someone gets those keys and controls your online servers, at your cost.",
+      "always": "From then on, {agent} could fetch those keys any time, not just this once, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["access to SSH keys (Windows path)", "access to Hermes secrets (Windows path)"],
+      "level": "dangerous",
+      "what": "This kind of command touches the files that hold your secret keys and passwords.",
+      "worst": "Your keys are copied or damaged, and someone else can sign in as you.",
+      "always": "From then on, {agent} could touch any of those secret files, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "overwrite system config",
+        "overwrite system file via tee",
+        "overwrite system file via redirection",
+        "copy/move file into system config path",
+        "in-place edit of system config",
+        "in-place edit of system config (long flag)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command changes or replaces protected files, such as the computer's own settings or your sign-in files.",
+      "worst": "The computer stops starting or working properly, or its protection is quietly switched off.",
+      "always": "From then on, {agent} could replace any of those protected files, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "copy/move file into sensitive credential/SSH/shell-rc path",
+        "create a file in a sensitive credential/SSH/shell-rc path",
+        "link a file into a sensitive credential/SSH/shell-rc path",
+        "in-place edit of sensitive credential/SSH/shell-rc path",
+        "in-place edit of sensitive credential/SSH/shell-rc path (long flag)",
+        "in-place edit of sensitive credential/SSH/shell-rc path (perl/ruby)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command changes the files that hold your passwords and keys, or that run each time you sign in.",
+      "worst": "Someone else gets a way into your computer and accounts, or you are locked out.",
+      "always": "From then on, {agent} could change any of those sign-in files, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["ssh_config_write"],
+      "level": "dangerous",
+      "what": "This changes the settings your computer uses to connect to other computers.",
+      "worst": "Your connections are quietly sent through a stranger, or a hidden program runs each time you connect.",
+      "always": "From then on, {agent} could make any change to those settings, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["shell_rc_write"],
+      "level": "dangerous",
+      "what": "This changes a file whose instructions run by themselves each time you sign in or open a command window.",
+      "worst": "A harmful instruction runs every day without you noticing.",
+      "always": "From then on, {agent} could make any change to those files, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["protected_instruction_file"],
+      "level": "dangerous",
+      "what": "This changes the written rules that tell your agents how to behave.",
+      "worst": "Your agents quietly start following bad rules in everything they do later.",
+      "always": "Hermes never remembers this kind of permission, so {agent} has to ask you every time.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "overwrite project env/config via tee",
+        "overwrite project env/config via redirection",
+        "overwrite project env/config file"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command replaces a project's settings file, which often holds its passwords and keys.",
+      "worst": "The old passwords and settings are lost and the project stops working.",
+      "always": "From then on, {agent} could replace the settings file of any project, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "in-place edit of Hermes config/env",
+        "in-place edit of Hermes config/env (long flag)",
+        "in-place edit of Hermes config/env (perl/ruby)",
+        "hermes config set approval settings"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command changes Hermes's own settings, including the ones that decide when it must ask you.",
+      "worst": "The safety questions are switched off and agents do anything without you knowing.",
+      "always": "From then on, {agent} could make any change to those safety settings, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "delete/move/wipe Hermes home or session store",
+        "overwrite Hermes session/credential store",
+        "modify Hermes session store via sqlite3"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command changes or removes the place where Hermes keeps its memory, conversations and sign-ins.",
+      "worst": "All conversations and sign-ins of your agents are lost for good.",
+      "always": "From then on, {agent} could change or erase any of that, not just this part, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "format filesystem",
+        "format filesystem (Format-Volume)",
+        "format drive (format.com)",
+        "wipe disk (Clear-Disk)",
+        "disk partitioning (diskpart)",
+        "write to block device",
+        "disk copy"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command works directly on a whole disk and can wipe or overwrite it.",
+      "worst": "Everything on the disk is lost for good.",
+      "always": "From then on, {agent} could do this to any disk, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["wipe free space (cipher /w)"],
+      "level": "dangerous",
+      "what": "This kind of command scrubs the empty part of a disk so that deleted files can never be brought back.",
+      "worst": "Files you deleted by mistake can no longer be rescued.",
+      "always": "From then on, {agent} could scrub any disk, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "delete volume shadow copies (vssadmin)",
+        "delete volume shadow copies (wmic)",
+        "delete backups (wbadmin)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command deletes the computer's backup copies, which is what ransom attackers do first.",
+      "worst": "When something goes wrong later, there is nothing left to restore from.",
+      "always": "From then on, {agent} could delete any backups on this computer, not just these, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["modify boot configuration (bcdedit /set)"],
+      "level": "dangerous",
+      "what": "This kind of command changes how the computer starts up.",
+      "worst": "The computer no longer starts.",
+      "always": "From then on, {agent} could make any change to how the computer starts, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["registry delete (reg delete)", "registry value delete (Remove-ItemProperty -Force)"],
+      "level": "dangerous",
+      "what": "This kind of command deletes settings that Windows and its programs rely on.",
+      "worst": "Windows or some of its programs stop working.",
+      "always": "From then on, {agent} could delete any Windows setting, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "registry write (reg add/import/copy/restore/load/unload)",
+        "registry write (regedit /s silent .reg import)",
+        "registry write (sp/ni/Set-Item/New-Item on a registry path)",
+        "registry write (setx persistent environment variable)",
+        "registry value write (Set-ItemProperty / New-ItemProperty)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command changes lasting Windows settings, including which programs start by themselves.",
+      "worst": "Windows stops working properly, or a harmful program starts every time the computer does.",
+      "always": "From then on, {agent} could change any Windows setting, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["SQL DROP", "SQL TRUNCATE", "SQL DELETE without WHERE"],
+      "level": "dangerous",
+      "what": "This kind of command erases whole lists of records from a database.",
+      "worst": "All the records, such as customers or orders, are gone for good.",
+      "always": "From then on, {agent} could erase any records from any database it can reach, not just these, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "git reset --hard (destroys uncommitted changes)",
+        "git clean with force (deletes untracked files)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command throws away work in a project that has not been saved into its history yet.",
+      "worst": "Hours or days of unsaved work are gone for good.",
+      "always": "From then on, {agent} could throw away unsaved work in any project, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "git branch force delete",
+        "git branch force delete (long flags)",
+        "git branch force delete (long flags, force-first)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command deletes a separate line of work in a project, even when it was never added to the main version.",
+      "worst": "Finished work that was not added yet is lost.",
+      "always": "From then on, {agent} could delete any line of work in any project, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "git force push (rewrites remote history)",
+        "git force push short flag (rewrites remote history)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command replaces the shared online copy of a project, including its history.",
+      "worst": "Other people's work disappears from the shared copy.",
+      "always": "From then on, {agent} could replace the online copy of any project, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["git push --all/--mirror (includes the default branch)"],
+      "level": "dangerous",
+      "what": "This kind of command sends every version of a project to its shared online copy at once.",
+      "worst": "Unfinished work goes public, or versions that exist only online are deleted.",
+      "always": "From then on, {agent} could do this to any project, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["git push to main/master (default branch)"],
+      "level": "careful",
+      "what": "This kind of command sends changes straight into the main online version of a project.",
+      "worst": "A mistake goes live for everyone who uses the project before anyone has checked it.",
+      "always": "From then on, {agent} could change the main online version of any project, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["gh pr merge (merges a pull request)"],
+      "level": "careful",
+      "what": "This kind of command accepts proposed changes into an online project.",
+      "worst": "Changes nobody has checked become part of the project.",
+      "always": "From then on, {agent} could accept any proposed changes in any of your projects, not just these, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["gh release edit (changes a published release)"],
+      "level": "careful",
+      "what": "This kind of command changes a version of a project that is offered to the public.",
+      "worst": "People see or download the wrong thing until someone corrects it.",
+      "always": "From then on, {agent} could change any published version, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["gh release create/delete"],
+      "level": "dangerous",
+      "what": "This kind of command publishes a version of a project to the public, or deletes a published one.",
+      "worst": "Something unfinished goes public, or a version people rely on disappears.",
+      "always": "From then on, {agent} could publish or delete any version, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["gh api write (POST/PUT/PATCH/DELETE or GraphQL mutation)"],
+      "level": "dangerous",
+      "what": "This kind of command makes changes in your GitHub account, where projects are kept online.",
+      "worst": "Online projects, or who may get into them, are changed or deleted.",
+      "always": "From then on, {agent} could make any change in your GitHub account, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "docker/podman rm (container destruction)",
+        "docker compose rm (container destruction)",
+        "docker compose restart/stop/kill/down (container lifecycle)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command stops or removes packaged apps that run on this computer, such as a website or a database.",
+      "worst": "The app goes offline and anything stored only inside it is lost for good.",
+      "always": "From then on, {agent} could stop or remove any packaged app, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "docker/podman volume rm/prune (volume data destruction)",
+        "docker/podman container/system prune, podman system reset (deletes stopped containers and unused data)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command deletes the stored data of packaged apps, or cleans up the ones that look unused.",
+      "worst": "A database or other stored data is erased for good.",
+      "always": "From then on, {agent} could delete the stored data of any packaged app, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["docker restart/stop/kill (container lifecycle)"],
+      "level": "careful",
+      "what": "This kind of command stops or restarts a packaged app that runs on this computer, such as a website or a database.",
+      "worst": "The app is offline until someone starts it again, and what it was doing is cut off.",
+      "always": "From then on, {agent} could stop or restart any packaged app, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "docker with remote daemon redirect (-H/--host)",
+        "docker with daemon redirect (--context: alternate daemon)",
+        "docker context use (switches default daemon for future commands)",
+        "podman with remote daemon redirect (--url/--connection/--identity)",
+        "podman remote mode (-r/--remote: remote daemon)",
+        "docker/podman daemon redirect via environment (DOCKER_HOST/CONTAINER_HOST)"
+      ],
+      "level": "dangerous",
+      "what": "This kind of command controls packaged apps in another place, often on a different computer that real customers use.",
+      "worst": "A live website or its data is stopped or erased while everyone thinks it was only a test.",
+      "always": "From then on, {agent} could do anything to the apps on any computer it can reach this way, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "stop/restart hermes gateway (kills running agents)",
+        "stop/restart hermes gateway via shell-spliced verb (kills running agents)",
+        "stop/restart hermes launchd service (kills running agents)",
+        "kill hermes/gateway process (self-termination)"
+      ],
+      "level": "careful",
+      "what": "This kind of command stops or restarts Hermes, the program all your agents run on.",
+      "worst": "Every agent is cut off in the middle of its work, and Hermes may stay off until someone starts it.",
+      "always": "From then on, {agent} could stop or restart Hermes at any time, not just this once, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["start gateway outside systemd (use 'systemctl --user restart hermes-gateway')"],
+      "level": "careful",
+      "what": "This kind of command starts Hermes in a way the computer does not keep an eye on.",
+      "worst": "Two copies get in each other's way, or Hermes stops later and nothing starts it again.",
+      "always": "From then on, {agent} could start Hermes this way at any time, not just this once, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["hermes update (restarts gateway, kills running agents)"],
+      "level": "dangerous",
+      "what": "This kind of command downloads and installs a new version of Hermes and restarts it.",
+      "worst": "Every agent is cut off in the middle of its work, and the new version may not work with your setup.",
+      "always": "From then on, {agent} could install any new version at any time, not just this once, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": [
+        "force kill processes",
+        "force kill processes (taskkill /F)",
+        "force kill processes (Stop-Process -Force)",
+        "force kill processes (killall -KILL)",
+        "force kill processes (killall -s KILL)",
+        "kill processes by regex (killall -r)",
+        "kill process via pgrep/pidof expansion (self-termination)",
+        "kill process via backtick pgrep/pidof expansion (self-termination)"
+      ],
+      "level": "careful",
+      "what": "This kind of command forces running programs to close at once.",
+      "worst": "Unsaved work is lost, or a program that protects this computer stops without you noticing.",
+      "always": "From then on, {agent} could force any program to close, or many at once, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["kill all processes"],
+      "level": "dangerous",
+      "what": "This kind of command forces every program you are running to close at once.",
+      "worst": "All unsaved work is lost and the computer has to be restarted.",
+      "always": "From then on, {agent} could close everything at any time, not just this once, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["fork bomb"],
+      "level": "dangerous",
+      "what": "This kind of command makes endless copies of itself until the computer freezes.",
+      "worst": "The computer locks up and all unsaved work is lost.",
+      "always": "From then on, {agent} could freeze the computer at any time, not just this once, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["stop/restart system service", "force stop service (Stop-Service -Force)"],
+      "level": "careful",
+      "what": "This kind of command stops, restarts or switches off something that runs in the background on this computer.",
+      "worst": "The protection against attackers, the backups or the network stay off until someone notices.",
+      "always": "From then on, {agent} could stop or switch off for good any background program, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["stop/delete service (sc)"],
+      "level": "dangerous",
+      "what": "This kind of command stops or removes something that runs in the background on a Windows computer.",
+      "worst": "Something Windows or your work relies on is gone and has to be installed again.",
+      "always": "From then on, {agent} could stop or remove any background program, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["shut down or reboot a remote host (ssh)"],
+      "level": "dangerous",
+      "what": "This kind of command turns off or restarts a different computer over the network.",
+      "worst": "A server people use goes offline, and someone may have to go there to turn it on.",
+      "always": "From then on, {agent} could turn off any computer it can reach, not just this one, without asking you.",
+      "always_ok": false
+    },
+    {
+      "kinds": ["package manager uninstall"],
+      "level": "dangerous",
+      "what": "This kind of command removes installed software.",
+      "worst": "Programs or projects that needed that software stop working.",
+      "always": "From then on, {agent} could remove any installed software, not just this, without asking you.",
+      "always_ok": false
+    }
+  ]
+}

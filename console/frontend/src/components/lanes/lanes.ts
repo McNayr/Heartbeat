@@ -118,8 +118,8 @@ export function orList(items: string[]): string {
 
 // ------------------------------------------------------------------ row labels
 
-const shellTone: Tone = { label: 'shell', color: 'var(--color-fg-3)', chip: 'text-fg-2 bg-white/5 border-line-strong' }
-const noneTone: Tone = { label: 'none', color: 'var(--color-fg-4)', chip: 'text-fg-3 bg-white/[0.03] border-line' }
+const shellTone: Tone = { label: 'shell', color: 'var(--color-fg-3)', chip: 'text-fg-2 bg-tint/5 border-line-strong' }
+const noneTone: Tone = { label: 'none', color: 'var(--color-fg-4)', chip: 'text-fg-3 bg-tint/[0.03] border-line' }
 
 /** The Agents view's state colours (lib/status herdrTone) plus the two lane-only states. */
 export function laneTone(state: LaneState | string): Tone {

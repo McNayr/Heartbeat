@@ -1,8 +1,10 @@
 @import "tailwindcss";
 @import "@xyflow/react/dist/style.css";
+@import "./themes/themes.css";
 
 /* ------------------------------------------------------------------ */
-/* Design tokens — dark command-center. Luminance steps, not shadows. */
+/* Design tokens. Luminance steps, not shadows. Colour names only here: */
+/* the values per theme and mode are in themes/themes.css.              */
 /* ------------------------------------------------------------------ */
 @theme {
   --font-sans: "Inter", "Inter Variable", ui-sans-serif, system-ui, -apple-system,
@@ -11,39 +13,46 @@
     "Cascadia Code", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
   /* surfaces */
-  --color-canvas: #07080a;
-  --color-panel: #0e1013;
-  --color-elevated: #15181d;
-  --color-hover: #1b1f26;
-  --color-line: rgba(255, 255, 255, 0.07);
-  --color-line-strong: rgba(255, 255, 255, 0.13);
+  --color-canvas: transparent;
+  --color-panel: transparent;
+  --color-elevated: transparent;
+  --color-hover: transparent;
+  --color-line: transparent;
+  --color-line-strong: transparent;
 
   /* text */
-  --color-fg: #f2f4f7;
-  --color-fg-2: #aeb6c2;
-  --color-fg-3: #717a88;
-  --color-fg-4: #4b515c;
+  --color-fg: transparent;
+  --color-fg-2: transparent;
+  --color-fg-3: transparent;
+  --color-fg-4: transparent;
 
   /* brand / interaction */
-  --color-accent: #7c8cff;
-  --color-accent-strong: #9aa6ff;
-  --color-accent-soft: rgba(124, 140, 255, 0.14);
+  --color-accent: transparent;
+  --color-accent-strong: transparent;
+  --color-accent-soft: transparent;
 
   /* status (projects) */
-  --color-active: #34d399;
-  --color-unranked: #fbbf24;
-  --color-paused: #64748b;
+  --color-active: transparent;
+  --color-unranked: transparent;
+  --color-paused: transparent;
 
   /* status (agents / board) */
-  --color-attention: #ff4d6d;
-  --color-attention-soft: rgba(255, 77, 109, 0.16);
-  --color-running: #22d3ee;
-  --color-review: #c084fc;
-  --color-done: #818cf8;
-  --color-ready: #38bdf8;
-  --color-idle: #64748b;
-  --color-unknown: #52525b;
-  --color-tool: #f59e0b;
+  --color-attention: transparent;
+  --color-attention-soft: transparent;
+  --color-running: transparent;
+  --color-review: transparent;
+  --color-done: transparent;
+  --color-ready: transparent;
+  --color-idle: transparent;
+  --color-unknown: transparent;
+  --color-tool: transparent;
+
+  /* overlays and text on solid fills */
+  --color-tint: transparent;
+  --color-well: transparent;
+  --color-scrim: transparent;
+  --color-on-accent: transparent;
+  --color-on-attention: transparent;
 
   --radius-panel: 12px;
   --radius-card: 10px;
@@ -55,7 +64,6 @@
 /* Base                                                                */
 /* ------------------------------------------------------------------ */
 :root {
-  color-scheme: dark;
   font-size: 13.5px;
   line-height: 1.5;
   font-synthesis: none;
@@ -78,23 +86,24 @@ body {
   font-family: var(--font-sans);
   overflow: hidden;
   background-image:
-    radial-gradient(1200px 600px at 20% -10%, rgba(124, 140, 255, 0.10), transparent 60%),
-    radial-gradient(900px 500px at 110% 110%, rgba(52, 211, 153, 0.06), transparent 60%);
+    var(--grid-pattern),
+    radial-gradient(1200px 600px at 20% -10%, color-mix(in srgb, var(--color-glow) 10%, transparent), transparent 60%),
+    radial-gradient(900px 500px at 110% 110%, color-mix(in srgb, var(--color-active) 6%, transparent), transparent 60%);
 }
 
 ::selection {
-  background: rgba(124, 140, 255, 0.35);
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 
 :focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
-  border-radius: 6px;
+  border-radius: var(--focus-radius);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+  scrollbar-color: color-mix(in srgb, var(--color-tint) 14%, transparent) transparent;
 }
 
 /* In @layer base (like Tailwind's own preflight) so text-* utilities on buttons and inputs win: unlayered,
@@ -121,30 +130,40 @@ body {
 /* Utilities                                                           */
 /* ------------------------------------------------------------------ */
 @utility glass {
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--glass-bg);
   border: 1px solid var(--color-line);
   backdrop-filter: blur(14px) saturate(130%);
   -webkit-backdrop-filter: blur(14px) saturate(130%);
   box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.03) inset,
-    0 12px 40px -24px rgba(0, 0, 0, 0.9);
+    0 1px 0 var(--glass-edge) inset,
+    0 12px 40px -24px var(--shadow-color),
+    var(--glow-line);
 }
 
 @utility glass-strong {
-  background: rgba(14, 16, 19, 0.82);
+  background: color-mix(in srgb, var(--color-panel) 88%, transparent);
   border: 1px solid var(--color-line-strong);
   backdrop-filter: blur(20px) saturate(140%);
   -webkit-backdrop-filter: blur(20px) saturate(140%);
   box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.04) inset,
-    0 30px 80px -30px rgba(0, 0, 0, 0.95);
+    0 1px 0 var(--glass-edge) inset,
+    0 30px 80px -30px var(--shadow-color),
+    var(--glow-line);
 }
 
 @utility text-micro {
   font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--label-font);
+  letter-spacing: var(--label-tracking);
+  text-transform: var(--label-case);
   font-weight: 600;
+}
+
+/* Small capitals outside text-micro (column and role headings); a theme may turn the capitals off. */
+@utility label-caps {
+  font-family: var(--label-font);
+  letter-spacing: var(--label-caps-tracking);
+  text-transform: var(--label-case);
 }
 
 @utility clamp-2 {
@@ -200,10 +219,10 @@ body {
 
 @keyframes hb-ring {
   0% {
-    box-shadow: 0 0 0 0 rgba(255, 77, 109, 0.55);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-attention) 55%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 10px rgba(255, 77, 109, 0);
+    box-shadow: 0 0 0 10px transparent;
   }
 }
 
@@ -274,26 +293,44 @@ body {
 .md li {
   margin: 0.2em 0;
 }
+/* Tailwind's preflight removes list marks. */
+.md ul {
+  list-style: disc;
+}
+.md ol {
+  list-style: decimal;
+}
+.md ul ul {
+  list-style: circle;
+}
+/* A task's checkbox is its mark. */
+.md .task-list-item {
+  list-style: none;
+}
+/* A live view's lists are its rows, cards and calendar entries. */
+.md .live-block ul {
+  list-style: none;
+}
 .md li::marker {
   color: var(--color-fg-3);
 }
 .md a {
   color: var(--color-accent-strong);
   text-decoration: underline;
-  text-decoration-color: rgba(154, 166, 255, 0.35);
+  text-decoration-color: color-mix(in srgb, var(--color-accent-strong) 35%, transparent);
   text-underline-offset: 2px;
 }
 .md code {
   font-family: var(--font-mono);
   font-size: 12px;
-  background: rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--color-tint) 6%, transparent);
   border: 1px solid var(--color-line);
   border-radius: 4px;
   padding: 0.05em 0.35em;
   color: var(--color-fg);
 }
 .md pre {
-  background: rgba(0, 0, 0, 0.45);
+  background: color-mix(in srgb, var(--color-well) 45%, transparent);
   border: 1px solid var(--color-line);
   border-radius: 8px;
   padding: 10px 12px;
@@ -327,7 +364,7 @@ body {
 }
 .md th {
   color: var(--color-fg);
-  background: rgba(255, 255, 255, 0.03);
+  background: color-mix(in srgb, var(--color-tint) 3%, transparent);
 }
 .md hr {
   border: 0;
@@ -344,20 +381,22 @@ body {
 /* ------------------------------------------------------------------ */
 .react-flow {
   background: transparent;
+  /* Its dark mode would paint the dots' layer grey-black over the theme's ground. */
+  --xy-background-color: transparent;
 }
 .react-flow__node {
   cursor: pointer;
 }
 .react-flow__edge-path {
-  stroke: rgba(255, 255, 255, 0.10);
+  stroke: color-mix(in srgb, var(--color-tint) 12%, transparent);
   stroke-width: 1.2;
 }
 .react-flow__edge.edge-active .react-flow__edge-path {
-  stroke: rgba(124, 140, 255, 0.28);
+  stroke: color-mix(in srgb, var(--color-accent) 32%, transparent);
 }
 .react-flow__edge.edge-paused .react-flow__edge-path {
   stroke-dasharray: 4 4;
-  stroke: rgba(255, 255, 255, 0.07);
+  stroke: color-mix(in srgb, var(--color-tint) 9%, transparent);
 }
 .react-flow__attribution {
   background: transparent;

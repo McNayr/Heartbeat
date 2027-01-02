@@ -5,7 +5,7 @@
 # Exit 1 only when the core (the kit itself) is broken.
 set -uo pipefail
 KIT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-ok=0 todo=0 skip=0 fail=0
+ok=0 todo=0 skip=0 fail=0 wsl=0
 line() {  # state, part, text
   printf '%-5s %-17s %s\n' "$1" "$2" "$3"
   case "$1" in ok) ok=$((ok + 1)) ;; todo) todo=$((todo + 1)) ;; skip) skip=$((skip + 1)) ;; fail) fail=$((fail + 1)) ;; esac
@@ -24,6 +24,7 @@ case "$(uname -s)" in
     case "$(uname -r)" in
       *[Mm]icrosoft-standard* | *WSL2*)
         line ok system "Windows (WSL 2): $name"
+        wsl=1
         case "$KIT" in
           /mnt/*) line todo windows-files "the kit is on the Windows drive: move it into your Linux home, e.g. ~/Projects/Heartbeat (much faster, and file permissions work there)" ;;
         esac ;;
@@ -119,15 +120,46 @@ fi
 
 # Console and orchestrator
 url="http://127.0.0.1:${HEARTBEAT_CONSOLE_PORT:-8787}"
-if [ ! -f "$KIT/console/frontend/dist/index.html" ]; then
+dist="$KIT/console/frontend/dist"
+cu="$KIT/scripts/console_update.sh"
+port="${HEARTBEAT_CONSOLE_PORT:-8787}"
+# What the Console needs: on Windows always shown, elsewhere once it is built.
+if [ "$wsl" = 1 ] || [ -f "$dist/index.html" ]; then
+  if ! problem="$(bash "$cu" --node 2>/dev/null)"; then
+    line todo console-node "$problem. Fix: ask your agent \"install Node.js 22.12 or newer inside Ubuntu for the Heartbeat Console\" (SETUP.md step 1)"
+  elif ! have uv; then
+    line todo console-node "uv is missing. Fix: ask your agent \"install uv for the Heartbeat Console\" (SETUP.md step 1)"
+  else
+    line ok console-node "Node.js and uv are ready"
+  fi
+  if answers "$url/api/health"; then
+    line ok console-port "the Console is answering on port $port"
+  elif python3 -c 'import socket, sys
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1])))' "$port" 2>/dev/null; then
+    line ok console-port "port $port is free"
+  else
+    line todo console-port "another program is using port $port, so the Console cannot start. Fix: restart the computer, then type hb console"
+  fi
+fi
+# A working build: the page and every script and style it names are there.
+broken=""
+if [ -f "$dist/index.html" ]; then
+  for f in $(grep -Eo '/assets/[A-Za-z0-9._-]+' "$dist/index.html"); do
+    [ -f "$dist$f" ] || broken=1
+  done
+fi
+if [ ! -f "$dist/index.html" ]; then
   line skip console "not built (optional: SETUP.md step 6)"
-elif [ -n "$(find "$KIT/console/frontend/src" "$KIT/console/frontend/index.html" "$KIT/console/frontend/package.json" \
-  "$KIT/console/frontend/package-lock.json" -type f -newer "$KIT/console/frontend/dist/index.html" 2>/dev/null | head -n 1)" ]; then
-  line todo console "built, but older than its code (an update changed it): (cd console/frontend && npm ci && npm run build), then scripts/console_up.sh --restart"
+elif [ -n "$broken" ]; then
+  line todo console "its pages are incomplete. Fix: ask your agent \"rebuild the Heartbeat Console pages\""
+elif bash "$cu" --status 2>/dev/null; then
+  line todo console "an update is not finished. Fix: type hb update (details: ${XDG_STATE_HOME:-$HOME/.local/state}/heartbeat-kit/console-update.log)"
 elif answers "$url/api/health"; then
   line ok console "up at $url"
 else
-  line todo console "built but not running: hb console"
+  line todo console "built but not running. Fix: type hb console"
 fi
 ph="$HOME/.hermes/profiles/orchestrator"
 if [ -d "$ph" ]; then

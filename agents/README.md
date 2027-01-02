@@ -16,10 +16,22 @@ setup runs.
 
 ## Install
 
+Copy the agents in. A file you changed is left alone:
+
 ```bash
-agents/install_agents.sh            # copies them in; a file you changed is left alone
-agents/install_agents.sh --check    # only reports
-agents/install_agents.sh --force    # also replaces changed files (your copies are backed up first)
+agents/install_agents.sh
+```
+
+Only report, and change nothing:
+
+```bash
+agents/install_agents.sh --check
+```
+
+Also replace the files you changed. Your copies are backed up first:
+
+```bash
+agents/install_agents.sh --force
 ```
 
 Add `--claude` or `--codex` to install just one catalog.

@@ -12,6 +12,11 @@
 # orchestrator would attach to the operator's pane (seen 2026-11-18 after `hermes update` in a
 # pane relaunched this gateway). HOME/PATH/XDG/DBUS stay so systemd scopes and CLIs work.
 #
+# Then AI_AGENT=hermes-agent is set again, with the value Hermes gives its children. Hermes also sets
+# it inside its running process, but /proc/<pid>/environ shows only what a process started with, and
+# that is what the Console reads (docs/TRUST_GUARD.md): without it, a browser her browser tool starts
+# counts as the CEO's.
+#
 # Usage: scripts/orchestrator-gateway.sh [run|status|stop|log]
 set -euo pipefail
 
@@ -41,7 +46,7 @@ case "$cmd" in
     grep -Eq '^\s*standalone:\s*true' "$PROFILE_HOME/config.yaml" || { echo "gateway.standalone: true missing in $PROFILE_HOME/config.yaml — refusing (the host gateway would own this profile)" >&2; exit 1; }
     grep -Eq '^\s*dispatch_in_gateway:\s*false' "$PROFILE_HOME/config.yaml" || { echo "kanban.dispatch_in_gateway: false missing in $PROFILE_HOME/config.yaml — refusing (two kanban dispatchers)" >&2; exit 1; }
     cd "$HOME"
-    clean_env hermes -p "$PROFILE" gateway run
+    clean_env AI_AGENT=hermes-agent hermes -p "$PROFILE" gateway run
     ;;
   status)
     hermes -p "$PROFILE" gateway status

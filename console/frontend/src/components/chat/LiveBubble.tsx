@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
 import { isActiveStatus } from '../../api/chatRuns'
 import type { ChatStep } from '../../api/types'
+import { MASTER_CONTROL } from '../../lib/names'
 import { ApprovalCard } from './ApprovalCard'
 import { activityHref, type LiveRun, type StreamTurn } from './chatState'
 import { StepMark } from './StepMark'
@@ -84,7 +85,7 @@ export function StreamBubble({ turn }: { turn: StreamTurn }) {
       <div className="glass min-w-0 max-w-[78%] rounded-card px-3 py-2 text-[12px] text-fg-3">
         {turn.progress.length === 0 && turn.approvals.length === 0 && !turn.text && <Thinking />}
         {shown.length > 0 && (
-          <ol aria-label="Orchestrator progress" className="flex flex-col gap-0.5 font-mono text-[11px]">
+          <ol aria-label={`${MASTER_CONTROL} progress`} className="flex flex-col gap-0.5 font-mono text-[11px]">
             {shown.map((p) => (
               <li key={p.id} data-testid="chat-progress-line" className="flex min-w-0 gap-2">
                 <span className="shrink-0 text-fg-2">{p.tool}</span>

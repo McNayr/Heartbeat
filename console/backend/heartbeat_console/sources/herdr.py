@@ -36,7 +36,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
-from .. import util
+from .. import approval_risks, util
 
 DEFAULT_CONFIG_DIR = Path.home() / ".config" / "herdr"
 DEFAULT_TIMEOUT = 2.0
@@ -312,6 +312,13 @@ class HcClient:
             sock.close()
 
 
+def _clean(screen: str) -> str:
+    """A screen without the chat gateway's key, before its rows are split. Raises ``tool_calls.RedactionUnavailable``."""
+    from .. import tool_calls  # here, because tool_calls imports the sources
+
+    return tool_calls.screen_without_gateway_key(screen)
+
+
 class HerdrSource:
     """Dual-backend Herdr source: herdr-core (``hc``) rows first, legacy ``herdr`` rows as fallback."""
 
@@ -403,6 +410,8 @@ class HerdrSource:
             "status": status,
             "activity": activity,  # the agent's own status message (hc 0.1.19+), else None
             "blocked_kind": blocked_kind,  # permission | question | auth while blocked, when the program said; else None
+            # the approval it waits on in plain words (approval_risks.py); None when it waits on none, or an unknown kind
+            "explain": approval_risks.explain_pane(activity, blocked_kind, program) if status == "blocked" else None,
             "lifecycle": lifecycle,
             "where": where,
             "parent": t.get("parent") or None,
@@ -441,7 +450,7 @@ class HerdrSource:
         text = result.get("text")
         if not isinstance(text, str):
             return []
-        return [ln.rstrip() for ln in text.splitlines() if ln.strip() and not self._decorative(ln)]
+        return [ln.rstrip() for ln in _clean(text).splitlines() if ln.strip() and not self._decorative(ln)]
 
     # ------------------------------------------------------------------ legacy helpers
     def _labels(self) -> tuple[dict[str, str], dict[str, str]]:
@@ -471,7 +480,7 @@ class HerdrSource:
         text = read.get("text") if isinstance(read, dict) else None
         if not isinstance(text, str):
             return []
-        out = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+        out = [ln.rstrip() for ln in _clean(text).splitlines() if ln.strip()]
         return out[-(keep or lines) :]
 
     @staticmethod
@@ -557,11 +566,12 @@ class HerdrSource:
     @staticmethod
     def _error_text(exc: Exception) -> str:
         if isinstance(exc, HerdrError):
-            return f"api error {exc.code}: {exc.message}"
+            return f"api error {exc.code}"  # the server's message can quote a terminal's name
         return str(exc)
 
     # ------------------------------------------------------------------ public
-    def agents(self, limit: int = 50) -> dict[str, Any]:
+    def agents(self, limit: int = 50, screens: bool = True) -> dict[str, Any]:
+        """Both backends' rows. ``screens=False`` reads no terminal's text: every ``last_output`` is then []."""
         cap = max(1, limit)
         backends: dict[str, dict[str, Any]] = {}
         agents: list[dict[str, Any]] = []
@@ -575,9 +585,10 @@ class HerdrSource:
             backends["hc"] = {"available": False, "error": self._error_text(exc)}
         except HC_SCHEMA_ERRORS as exc:  # hc self-updates with herdr-app; its next schema change costs only the hc rows
             hc_rows = []
-            backends["hc"] = {"available": False, "error": f"hc response not understood: {type(exc).__name__}: {exc}"}
+            backends["hc"] = {"available": False, "error": f"hc response not understood: {type(exc).__name__}"}
         for row in hc_rows[:cap]:
-            row["last_output"] = self._hc_screen(row["id"])[-PANE_OUTPUT_LINES:]
+            if screens:
+                row["last_output"] = self._hc_screen(row["id"])[-PANE_OUTPUT_LINES:]
             agents.append(row)
 
         # legacy herdr 0.9.5 server: detected agents, then plain panes.
@@ -590,7 +601,8 @@ class HerdrSource:
         legacy: list[dict[str, Any]] = []
         for info, row in legacy_rows[: max(0, cap - len(agents))]:
             self._stamp(row, info)
-            row["last_output"] = self._last_output(row["pane"], keep=LAST_OUTPUT_LINES if row["role"] == "agent" else PANE_OUTPUT_LINES)
+            if screens:
+                row["last_output"] = self._last_output(row["pane"], keep=LAST_OUTPUT_LINES if row["role"] == "agent" else PANE_OUTPUT_LINES)
             legacy.append(row)
         agents.extend(self._sorted(legacy))
 

@@ -16,11 +16,13 @@ It runs on Windows, Mac and Linux.
 - [How it works](#how-it-works)
 - [What's in the box](#whats-in-the-box)
 - [Get started](#get-started): Windows, Mac and Linux
-- [Your first day](#your-first-day)
+- [Windows, step by step](#windows-step-by-step): for a first terminal
+- [Your first day](#your-first-day), and the [first hour guide](docs/FIRST_HOUR.md)
 - [Everyday commands](#everyday-commands)
 - [Updates](#updates)
 - [Questions](#questions)
 - [Troubleshooting](#troubleshooting)
+- [Report a problem or suggest a change](#report-a-problem-or-suggest-a-change)
 - For the technically minded: [Setup by hand](#setup-by-hand),
   [Tools](#tools), [Map](#map)
 
@@ -37,8 +39,8 @@ If you can describe it, an agent can start on it. Some things to ask for:
 | "Write down what we learned about solar panels in my notes." | With the vault brain, agents save what they find in your Obsidian notes and look it up again later. |
 | "Help me find out whether my business idea could work." | Business skills go through the idea, the market and the paperwork, one step at a time. |
 | "Check this folder for passwords before I share it." | The opsec skill scans it for secrets and personal details before anything goes public. |
-| "Let me talk with my Chief of Staff out loud." | The Console's Chat page has a microphone button: talk, pause, and she answers on screen and out loud. It's free: your voice becomes text on your own computer, and her replies use Microsoft's free online voice. |
-| "Run my agents like a company and show me who is doing what." | Your agents become named staff in an org chart, with you as the CEO. The Console's Office page shows who is working, who needs you and who is done, and you can pause anyone or let them go. |
+| "Let me talk with my Chief of Staff out loud." | The Console's Master Control page (its chat) has a microphone button: talk, pause, and she answers on screen and out loud. It's free: your voice becomes text on your own computer, and her replies use Microsoft's free online voice. It needs Hermes and the orchestrator (SETUP.md step 7). On a Mac, voice needs Apple Silicon and macOS 14 or newer. |
+| "Run my agents like a company and show me who is doing what." | Your agents become named staff in an org chart, with you as the CEO. The Console's Team page, on its Office floor tab, shows who is working, who needs you and who is done. You can pause anyone or let them go. |
 
 All of it carries over from day to day: close the window tonight, type `hb`
 tomorrow, and the agent knows where you left off.
@@ -76,6 +78,9 @@ flowchart LR
 The core is always installed. Everything after it is optional: the setup
 asks which parts you want.
 
+For your first time, choose only the Console. Tell your agent: "Only the
+Console. Skip the rest for now." You can add more later.
+
 ### The Heartbeat core
 
 The rules agents follow, the start and close-out routines, templates for
@@ -91,15 +96,44 @@ checks your setup, and `hb update` gets the latest Heartbeat.
 
 ### The Heartbeat Console
 
-A web app that runs on your own computer, at http://127.0.0.1:8787:
+A web app that runs on your own computer, at http://127.0.0.1:8787 (on
+Windows, open that address in Edge or Chrome). It opens on **Today**, the
+home page: what needs you, who is working, what got done, and what is next.
 
-- **Map**: your projects; click one to see where it stands.
-- **Agents**: every agent session running on your computer, live. For
-  agents running in Herdr you can answer their permission questions from
-  here.
-- **Board**: your kanban board, the cards agents are working on.
-- **Usage**: how much of your AI plan's limits you have used.
-- **Chat**: talk to the orchestrator.
+The menu on the left lists these pages, in this order. Press a page's key
+when you are not typing to jump to it:
+
+- **Today** (`/`, key 0): the home page.
+- **Projects** (`/projects`, key 2): your projects, in three tabs. **List**
+  is your project list. **Map** (key 1) shows your projects; click one to see
+  where it stands. **Lanes** (key 7) shows your work lanes by project
+  priority, with the ones that need you listed first.
+- **Team** (`/team`, key 3): who is doing what, in four tabs. **Office floor**
+  (key 9) shows your agents as a company, once you name your company. **Sessions**
+  shows every agent session running on your computer, live. For agents
+  running in Herdr you can answer their permission questions there. **Tool
+  calls** and **History** are the other two tabs.
+- **Work** (`/work`, key 4): what is being built and what got done, in three
+  tabs. **Board** is your kanban board, the cards agents are working on.
+  **Finished today** and **Next up** are the other two tabs.
+- **Master Control** (`/chat`, key 5): talk to the orchestrator, by typing or
+  by voice.
+- **Usage** (`/usage`, key 6): how much of your AI plan's limits you have used.
+- **Vault** (`/vault`, key v): read and search your Obsidian notes.
+
+Three more places are not on the menu. **Activity** (key 8) shows what the
+orchestrator does in a chat, step by step. **Help** (`/help`) opens from the
+**Computer help** link at the bottom of Today. The **Ask** button in the top
+bar (a speech bubble marked `.`; on a smaller screen the word is hidden), or
+the `.` key, opens a drawer where you can ask Master Control about the
+page you are on.
+
+Old addresses still open their new pages: `/map`, `/lanes`, `/board`,
+`/office`, `/agents` and `/activity`.
+
+In the address bar these come after `/#`, for example `http://127.0.0.1:8787/#/projects`.
+
+All the addresses are in [console/README.md](./console/README.md#pages).
 
 It answers only on your own computer and only reads your agents' files;
 anything that changes something goes through the orchestrator or Herdr
@@ -129,7 +163,7 @@ sequenceDiagram
 
 When an agent wants to do something risky, it asks first. You can answer in
 its own window, or in the Console: in the chat for the orchestrator's own
-steps, and in the Agents view for agents running in Herdr. The first answer
+steps, and on the Team page's Sessions tab for agents running in Herdr. The first answer
 counts. The orchestrator needs Hermes and the Console: [SETUP.md](./SETUP.md)
 step 7, and [console/docs/ORCHESTRATOR.md](./console/docs/ORCHESTRATOR.md)
 for worker agents.
@@ -184,8 +218,10 @@ too ([BRAIN.md](./integrations/obsidian/BRAIN.md)).
 - An account with one AI service:
   - **Claude Code** needs a paid Claude plan (Pro or higher); the free plan
     does not include it.
-  - **Codex** works with a ChatGPT plan (Plus or higher).
-  - **Hermes** works with the AI provider you choose.
+  - **Codex** works with a ChatGPT plan.
+  - **Hermes** is optional. Skip it for your first time. If a setup question
+    asks for a card, a key or a payment, stop and ask the person who gave you
+    this.
 - About half an hour. Heartbeat itself is free (MIT license).
 
 ### Step 1: Open a terminal
@@ -196,32 +232,119 @@ edge), paste it into the terminal, and press Enter. To paste: right-click
 in the Ubuntu window on Windows, `Cmd + V` on a Mac, `Ctrl + Shift + V` on
 Linux.
 
-**Windows.** Heartbeat runs inside Ubuntu, a Linux that Windows can install
-for you (WSL, the Windows Subsystem for Linux):
+**Windows.** Heartbeat runs inside Ubuntu, a Linux that Windows installs for
+you (WSL, the Windows Subsystem for Linux). The full walk-through, with what
+each screen looks like, is in [Windows, step by step](#windows-step-by-step).
+Use the Ubuntu window for every step after that.
 
-1. Right-click the Start button and choose **Terminal (Admin)** (on Windows
-   10: **Windows PowerShell (Admin)**).
-2. Type this and press Enter, then restart the computer when it asks:
-
-   ```text
-   wsl --install
-   ```
-
-3. After the restart an **Ubuntu** window opens (if it does not, find
-   **Ubuntu** in the Start menu). Choose a username and a password. The
-   password stays invisible while you type it: that is normal.
-4. Use the Ubuntu window for every step below. Later, open it again from
-   the Start menu.
+In these instructions, `~` means your Ubuntu home folder, the one you land in
+when Ubuntu opens. If `hb` is not found, ask the person who gave you this.
 
 **Mac.** Press `Cmd + Space`, type **Terminal**, and press Enter.
 
 **Linux.** Press `Ctrl + Alt + T`, or open **Terminal** from your apps.
 
+### Windows, step by step
+
+This is for a first terminal. Do the steps in order, and do not skip the
+restart. Windows 10 (version 2004 or newer) or Windows 11 is needed.
+
+**How long:** about 20 to 40 minutes, plus one restart. The Ubuntu download is
+the longest part. These are estimates; nobody has timed these steps on
+Windows yet.
+
+**What you need:** an administrator account on the computer, and a few minutes
+where the computer can stay on.
+
+**Step W1. Open PowerShell as administrator.**
+
+1. Click **Start** (the Windows logo, bottom left) and type `powershell`.
+2. Right-click **Windows PowerShell** and choose **Run as administrator**. On
+   Windows 11 it may say **Terminal (Admin)** instead.
+3. Windows asks "Do you want to allow this app to make changes to your
+   device?" Click **Yes**.
+
+You should see a window with a dark or blue background and a line ending in
+`>`, such as `PS C:\Users\...>`. That is the PowerShell prompt. Type nothing
+else yet.
+
+**Step W2. Install Ubuntu.**
+
+1. Type `wsl --install` and press Enter.
+2. You will see text and a percentage as Ubuntu downloads. A pause at one
+   percentage for a few minutes is normal. Do not close the window.
+3. When it finishes it asks you to restart. Save your open work and restart
+   the computer.
+
+**Step W3. Finish Ubuntu.**
+
+1. After the restart, an **Ubuntu** window usually opens by itself and says
+   "Installing, this may take a few minutes". If none opens, click Start, type
+   `Ubuntu`, and open it.
+2. It asks for a **username**. Type a short name in lowercase letters with no
+   spaces, and press Enter.
+3. It asks for a **password** and then to type it again. Nothing appears while
+   you type: no dots, no stars. That is normal. Type it, press Enter, type it
+   again, press Enter.
+4. Keep this password. Ubuntu asks for it when an install needs
+   administrator rights, so write it down somewhere safe.
+5. When you see a line ending in `$`, Ubuntu is ready.
+
+**Step W4. Check Ubuntu.** Type this, press Enter:
+
+```text
+uname -r
+```
+
+You should see a line that includes the word `microsoft`. Now go back to
+[Step 2](#step-2-install-an-ai-agent-and-sign-in) and continue in this
+window.
+
+**Normal, but it looks wrong:**
+
+| What you see | What it means |
+| --- | --- |
+| The password does not show while you type | Normal, on purpose. Type it and press Enter. |
+| A long pause at one percentage, or a blinking cursor with no text | The download or install is still working. Wait a few minutes. |
+| Many lines in yellow or grey that say `warn` or `deprecated` | Warnings, not failures. Keep going. |
+| A box asking you to allow a change | Read the box. Click **Yes** only if it appears right after a step this guide told you to run. If it appears at any other time, click **No** and ask your agent. |
+| Your browser opens during a sign-in | Sign in there, then go back to the Ubuntu window. |
+| The text stops at a question, often ending in `?` or `[Y/n]` | Read the question first. If it is about the install this guide asked for, type `y` and press Enter. If it is about anything else, or you do not understand it, press `n` and Enter, or press `Ctrl + C` to stop, then ask your agent what it means. |
+| The Ubuntu window closed in the middle of a step | Open Ubuntu again. For `wsl --install`, you may type it again in the administrator PowerShell window. For any other step, do not run its command again until you have asked your agent what state things are in or, once Heartbeat is set up, typed `hb doctor`. |
+
+**If a step fails:**
+
+1. Do not type random commands to fix it. Stop and read the last few lines.
+2. If the message says **virtualization** (for example, error `0x80370102`),
+   virtualization is switched off in the computer's settings. Ask whoever set
+   up the computer to turn it on. Do not change those settings yourself.
+3. For anything else, copy the text: select it with the mouse, then press
+   `Ctrl + C` in PowerShell, or `Ctrl + Shift + C` in the Ubuntu window. If the
+   keys do not copy, select the text with the mouse and right-click it. In
+   Ubuntu, plain `Ctrl + C` stops whatever is running.
+   Before you paste it anywhere, first delete your name, your computer's
+   name, and any sign-in link or code. Then ask the person who gave you this,
+   and paste it there.
+   Or report it: see
+   [Report a problem or suggest a change](#report-a-problem-or-suggest-a-change).
+
 ### Step 2: Install an AI agent and sign in
 
-Pick one; you can add others later. Paste its install line, wait until it
+**Windows only:** first, in the Ubuntu window, type this and press Enter:
+
+```bash
+sudo apt update && sudo apt install -y git curl
+```
+
+It asks for the password you made in step W3. Type it (nothing shows), press
+Enter, and wait for the `$` line to come back.
+
+Pick one; you can add others later. If you pay for ChatGPT and not Claude, pick Codex and skip the Claude Code block. Paste its install line, wait until it
 finishes, then close the terminal and open a new one, so the new command is
-found.
+found. On Windows, to open Ubuntu again: close the black window with the X,
+click Start, type `Ubuntu`, and press Enter. If anything on this screen is
+unclear, stop and ask the person who gave you this. Stopping here is fine;
+nothing is broken.
 
 **Claude Code** (https://code.claude.com/docs):
 
@@ -229,8 +352,16 @@ found.
 curl -fsSL https://claude.ai/install.sh | bash
 ```
 
-Then type `claude` and follow the sign-in steps. (On a Mac with Homebrew,
-`brew install --cask claude-code` works too.)
+Then type `claude` and press Enter. You should see a welcome message and a
+question about signing in. Answer only the sign-in questions; if you are
+unsure what one means, stop and ask the person who gave you this first. (On a
+Mac with Homebrew, `brew install --cask claude-code` works too.)
+
+If a link or code appears instead of a browser, select the link, press
+`Ctrl + Shift + C` in the Ubuntu window, then paste it into Edge with `Ctrl + V`
+and sign in there. If the keys do not copy, select the link and right-click it.
+Your web password goes into that page, never into the Ubuntu window. Then
+return to Ubuntu.
 
 **Codex** (https://github.com/openai/codex):
 
@@ -238,7 +369,19 @@ Then type `claude` and follow the sign-in steps. (On a Mac with Homebrew,
 curl -fsSL https://chatgpt.com/codex/install.sh | sh
 ```
 
-Then type `codex` and choose **Sign in with ChatGPT**.
+Then type `codex` and choose **Sign in with ChatGPT**. If a link or code
+appears instead of a browser, follow the same steps as for Claude Code above.
+
+**Only ChatGPT, no Claude?** Hermes can chat through ChatGPT: in
+`hermes setup` or `hermes model`, choose **OpenAI Codex** and sign in with
+ChatGPT (its own sign-in). If it offers to import the Codex CLI login, answer
+No and sign in separately. Then tell Master Control once: "I have no Claude.
+Use Codex for every job, and never switch a card to an Anthropic model." That
+has not been tested yet. Without Claude Code installed, Codex jobs run at
+most 2 at once (`codex_only_cap` in `console/config/runtimes.json` can lower it). Staff jobs also need Herdr. On Usage, "Anthropic: n/a"
+is expected, and staff cards may still show Claude model names. For now, finished work is not
+passed to a reviewer automatically without Claude. The same notes are in
+[SETUP.md](./SETUP.md), step 7.
 
 **Hermes** (https://hermes-agent.nousresearch.com):
 
@@ -258,12 +401,22 @@ Set up Heartbeat from https://github.com/McNayr/Heartbeat by following its SETUP
 ```
 
 It explains each step, asks which extras you want, asks before it installs
-anything, and leaves passwords and sign-ins to you. Say yes to the steps you
-agree with. At the end it tells you what is ready and what is left for you.
+anything, and leaves passwords and sign-ins to you. Say yes only to steps you
+understand. If you do not understand one, ask what it does first. At the end
+it tells you what is ready and what is left for you.
+
+Your agent may stop and ask a question with numbered choices. Codex may show
+its own Yes or No box, and may offer "don't ask again". During setup, never
+pick "don't ask again" or "always allow". This is your agent asking, not
+Windows. Choose Yes for a setup step it has just explained.
+Choose No when it did not explain the step, or when it is about deleting files,
+spending money, passwords, accounts, or putting things online, and ask what it
+means. Unsure? Choose No, then ask your agent what it means. It can ask again.
+A box from Windows itself follows the table above, not this rule.
 
 ### Step 4: Every day after that
 
-Open a terminal and type:
+Open a terminal (on Windows, the Ubuntu window: click Start, type Ubuntu, and open it) and type:
 
 ```bash
 hb
@@ -274,7 +427,9 @@ which one to continue.
 
 ## Your first day
 
-An example of what it looks like:
+The [first hour guide](docs/FIRST_HOUR.md) walks through one small project,
+from `hb` to Today to closing out, with a checklist. An example of what it
+looks like:
 
 ```text
 you:    hb
@@ -324,6 +479,9 @@ Heartbeat checks GitHub for a newer version when it starts, at most every
 - Unsaved edits that are in an update's way hold it back until your agent
   saves them (close out).
 - `hb update` checks right away.
+- If an update changed the Console, `hb` rebuilds and restarts it for you
+  before your agent opens. It can take a few minutes; then reload the page in
+  your browser. If it fails, the old pages stay and `hb` tries again next time.
 - To only be told about updates, add `export HEARTBEAT_AUTO_UPDATE=check`
   to your shell startup file (`~/.bashrc`, or `~/.zshrc` on a Mac); `off`
   turns the check off. Your agent can do that for you.
@@ -340,7 +498,9 @@ writes the code and explains what it did, and you decide what happens next.
 
 **Is my work private?** Your projects stay on your computer as plain files.
 The Console answers only on your own computer (127.0.0.1). What you type to
-an agent goes to that agent's AI provider, as in any AI chat.
+an agent goes to that agent's AI provider, as in any AI chat. If you use the
+Console's voice, the reply text (not your voice) goes to Microsoft's free
+online voice service, which needs the internet.
 
 **Can an agent break something?** It asks before anything risky
 ([How it works](#how-it-works), point 4). Heartbeat's files are kept in git,
@@ -352,9 +512,12 @@ use Claude Code; if you pay for ChatGPT, use Codex. Hermes works with many
 providers, and the orchestrator needs it. You can install more than one;
 `hb claude`, `hb codex` or `hb hermes` picks which one opens.
 
-**Does it work on Windows?** Yes, inside WSL ([Step 1](#step-1-open-a-terminal)).
-The Console opens in your normal Windows browser. Herdr and the vault brain
-are not tested on Windows yet.
+**Does it work on Windows?** It is designed to, inside WSL (Ubuntu), with the
+steps in [Windows, step by step](#windows-step-by-step). The Console opens in
+your normal Windows browser. Be aware that Windows has not been tested end to
+end yet: if a step fails for you, that is exactly the report we want
+([Report a problem](#report-a-problem-or-suggest-a-change)). Herdr and the
+vault brain are not tested on Windows yet.
 
 **Where are my files?** Heartbeat lives in `~/Projects/Heartbeat`, and your
 projects usually sit next to it in `~/Projects` (`~` is your home folder).
@@ -365,12 +528,23 @@ On Windows, File Explorer shows them at
 
 - **`hb: command not found`**: open a new terminal. Still missing? Run
   `~/Projects/Heartbeat/scripts/doctor.sh`, the same check as `hb doctor`,
-  and follow its `todo` lines, or ask your agent: "the hb command is
+  and follow the steps it lists, or ask your agent: "the hb command is
   missing".
 - **Something else looks wrong**: `hb doctor` lists every part of the setup
   with what to do next.
 - **The Console does not open**: run `hb console`. On Windows, open
   http://127.0.0.1:8787 in Edge or Chrome.
+- **Windows: the Ubuntu window will not open after the restart**: click Start,
+  type `Ubuntu`, and open it. If it is not in the list, run `wsl --install`
+  again from an administrator PowerShell window.
+- **Windows: `wsl --install` mentions virtualization**: it is switched off in
+  the computer's settings. Ask whoever set up the computer; do not change it
+  yourself.
+- **Any step failed and the message makes no sense**: copy the last lines.
+  Before you paste them anywhere, delete your name, your computer's name, and
+  any sign-in link or code. Then [report it](#report-a-problem-or-suggest-a-change).
+  Do not run the install lines again to see what happens: ask your agent what
+  state things are in or, once Heartbeat is set up, type `hb doctor`.
 - **Windows: `bad interpreter` or `$'\r': command not found`**: the files
   got Windows line endings, usually because Heartbeat was downloaded on the
   Windows side. Set it up inside the Ubuntu window instead
@@ -407,7 +581,7 @@ and the install commands for each system.
    `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`,
    pick a model and log in with `hermes setup`, then run
    `integrations/hermes/install_heartbeat_skill.sh`,
-   `install_opsec_skill.sh`, `install_program_status_plugin.sh` and
+   `install_opsec_skill.sh`, `install_thinking_skills.sh` (run it with `bash`), `install_program_status_plugin.sh` and
    `skills/install_skills.sh`, and link
    `integrations/hermes/bin/hermes-hb` into `~/.local/bin`: it starts Hermes
    with the Heartbeat skill loaded.
@@ -416,9 +590,9 @@ and the install commands for each system.
    Heartbeat roles with `integrations/herdr/install_herdr_templates.sh`, and
    give each project its own Herdr space with Hermes in a pane
    ([HERMES_IN_HERDR.md](./integrations/herdr/HERMES_IN_HERDR.md)).
-5. Console (optional, needs `uv` and Node.js 22+): build it once with
-   `cd console/frontend && npm ci && npm run build`, then start it with
-   `scripts/console_up.sh` and open http://127.0.0.1:8787.
+5. Console (optional, needs `uv` and Node.js 22.12 or newer): build and start it with
+   `scripts/console_update.sh --build` (a few minutes the first time), then
+   open http://127.0.0.1:8787. Later, `scripts/console_up.sh` starts it.
 6. Orchestrator (optional): a Hermes profile that plans work and hands it to
    other agents, with its chat in the Console: [SETUP.md](./SETUP.md) step 7.
 7. Vault brain (optional): `python3 integrations/obsidian/check_obsidian.py`
@@ -450,6 +624,24 @@ Then start your agent and say **"Open Heartbeat"**.
 | Recall from your Obsidian vault | `python3 scripts/vault_brain.py search '<words>'` | [BRAIN.md](./integrations/obsidian/BRAIN.md) |
 | Install the skills or the agents | `skills/install_skills.sh`, `agents/install_agents.sh` | [skills/README.md](./skills/README.md), [agents/README.md](./agents/README.md) |
 | Publish without leaking | the opsec skill | [opsec SKILL.md](./integrations/hermes/skills/opsec/SKILL.md) |
+
+## Report a problem or suggest a change
+
+Heartbeat is public on GitHub, and so are the reports. Anyone can read what
+you post, including your GitHub username. Never paste a password, a key, a
+sign-in code or a private file. Before you paste any error text, delete your
+name, your computer's name, and any sign-in link or code. Describe it instead.
+
+- **The easiest way, from the Console:** press **Send feedback** in its top
+  bar. On a smaller screen it is only a speech bubble with a +. Point at it to
+  see its name. It opens a short form. **Open on GitHub** sends your text to GitHub to
+  fill in the form, and it is public once you press the button there.
+- **Something did not work:** [report a problem](https://github.com/McNayr/Heartbeat/issues/new?template=problem.yml).
+- **Something you wish it did:** [suggest an idea](https://github.com/McNayr/Heartbeat/issues/new?template=idea.yml).
+- **You changed something yourself:** open a pull request. Read
+  [CONTRIBUTING.md](./CONTRIBUTING.md) first.
+- **No GitHub account:** it is free to make one at https://github.com/signup.
+  Or tell the person who showed you Heartbeat, and they can post it for you.
 
 ## Map
 

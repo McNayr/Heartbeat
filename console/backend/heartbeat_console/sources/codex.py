@@ -55,6 +55,14 @@ def _id_from_filename(path: Path) -> str:
     return m.group(1) if m else path.stem
 
 
+def _mtime(path: Path) -> float:
+    """The sort key: 0 for a transcript that cannot be looked at, such as one deleted since it was listed."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0
+
+
 class CodexSource:
     def __init__(self, home: Path | str, process_lister: ProcessLister | None = None) -> None:
         self.home = Path(home)
@@ -76,7 +84,7 @@ class CodexSource:
             files = [p for p in self.sessions_dir.rglob("*.jsonl") if p.is_file()]
         except OSError:
             return []
-        files.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
+        files.sort(key=_mtime, reverse=True)
         return files
 
     def _parse(self, path: Path, with_tail: bool) -> dict[str, Any] | None:

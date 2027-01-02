@@ -27,13 +27,13 @@ export function StepRow({ step, live }: { step: ChatStep; live: boolean }) {
   const running = live && step.status === 'running'
   const result = readableResult(step.result)
   return (
-    <li data-testid="activity-step" data-kind={step.kind} data-status={step.status} className={cn('rounded-md', open && 'bg-white/[0.03]')}>
+    <li data-testid="activity-step" data-kind={step.kind} data-status={step.status} className={cn('rounded-md', open && 'bg-tint/[0.03]')}>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         title={open ? 'Hide the result' : 'Show the result'}
-        className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-1 text-left transition-colors duration-150 hover:bg-white/[0.04]"
+        className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-1 text-left transition-colors duration-150 hover:bg-tint/[0.04]"
       >
         <span className="w-[56px] shrink-0 font-mono text-[10.5px] tabular-nums text-fg-4">{time}</span>
         <span className={cn('w-[96px] shrink-0 truncate text-[12px] font-medium', step.kind === 'subagent' ? 'text-review' : 'text-fg-2')}>{stepName(step)}</span>

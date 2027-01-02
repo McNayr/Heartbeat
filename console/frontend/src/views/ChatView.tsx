@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Send, Sparkles } from 'lucide-react'
 import { RunsUnsupported } from '../api/chatRuns'
+import { add, queueKey } from '../chat/queue'
 import { useHealth } from '../api/queries'
 import { isAutoCheck } from '../components/chat/autoCheck'
 import { ChatSidebar, type SidebarChat, type SidebarState } from '../components/chat/ChatSidebar'
@@ -19,6 +20,8 @@ import {
   type ConversationRole,
 } from '../components/chat/chatState'
 import { LiveRunBubble, StreamBubble } from '../components/chat/LiveBubble'
+import { QueuePanel } from '../components/chat/QueuePanel'
+import { newQueueId, readQueue, updateQueue } from '../components/chat/queueStore'
 import { SubjectCard } from '../components/chat/SubjectCard'
 import { stepSummary } from '../components/chat/toolNames'
 import { WorkingBar, type WorkingPhase } from '../components/chat/WorkingBar'
@@ -27,6 +30,7 @@ import { Markdown } from '../components/ui/Markdown'
 import { VoiceButton, VoiceStatusLine } from '../components/voice/VoiceButton'
 import { useVoiceChat, type Reply } from '../components/voice/useVoiceChat'
 import { cn } from '../lib/cn'
+import { MASTER_CONTROL } from '../lib/names'
 import { clockTime } from '../lib/time'
 
 /** "07:26 PM" / "19:26": the auto check chip's time, in the locale's clock like the bubbles' times, without seconds. */
@@ -42,7 +46,7 @@ function AutoCheckChip({ text, at }: { text: string; at: number | null }) {
         data-testid="chat-auto-check"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        title={open ? 'Hide what the Console asked' : 'The Console asked the orchestrator to read this project’s Hermes screen. Click to see the question.'}
+        title={open ? 'Hide what the Console asked' : `The Console asked ${MASTER_CONTROL} to read this project’s Hermes screen. Click to see the question.`}
         className="rounded-full border border-line px-2.5 py-0.5 text-[11px] text-fg-3 transition-colors duration-150 hover:border-line-strong hover:text-fg-2"
       >
         Auto check{at != null ? ` · ${hourMinute(at)}` : ''}
@@ -120,7 +124,7 @@ export function ChatView() {
   const lastLine = turn?.progress.at(-1)
   const current = doing ? stepSummary(doing) : lastLine ? stepSummary({ kind: 'tool', tool: lastLine.tool, label: lastLine.preview }) : null
   const busy = phase !== 'idle' || chat.streamTurn != null || chat.pending != null
-  const disabled = unconfigured || busy
+  const disabled = unconfigured
 
   const items = buildConversation({ history: history.data?.messages ?? [], runs: runsOf(chat, openId), local: chat.local, pending, streamTurn: turn })
   // F-CARD: the project this chat is about (GET /api/chat/sessions/{id} `subject`), for the card above the messages.
@@ -128,6 +132,8 @@ export function ChatView() {
 
   // The sidebar: the server's chats plus the open one while the server does not list it yet; working chats first.
   const signals = workingChats(chat, activeRuns.data, sessions.data)
+  // Also true for a turn the server runs that this tab has not attached to yet (just after a reload).
+  const working = busy || (openId != null && signals.has(openId))
   const chats: SidebarChat[] = (sessions.data ?? []).map((s) => ({ id: s.id, title: s.title, startedAt: s.started_at, signal: signals.get(s.id) ?? null }))
   if (openId && chat.runsSupported !== false && sessions.data && !chats.some((c) => c.id === openId)) {
     const first = runsOf(chat, openId)[0]
@@ -135,7 +141,7 @@ export function ChatView() {
   }
   chats.sort((a, b) => Number(b.signal != null) - Number(a.signal != null) || (b.startedAt ?? Number.MAX_SAFE_INTEGER) - (a.startedAt ?? Number.MAX_SAFE_INTEGER))
   const sidebarState: SidebarState = sessions.data
-    ? { kind: 'ready' }
+    ? { kind: 'ready', failed: sessions.isError, paused: sessions.fetchStatus === 'paused' }
     : sessions.error instanceof RunsUnsupported || (chat.runsSupported === false && !sessions.isLoading)
       ? { kind: 'unavailable' }
       : sessions.error
@@ -148,12 +154,28 @@ export function ChatView() {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight })
   }, [items.length, stepCount, approvalShown, turn, openId])
 
+  const enqueue = (sessionId: string | null, text: string) => updateQueue(queueKey(sessionId), (q) => add(q, text, newQueueId(), Date.now()))
+
+  /** Sends now when the chat is free; while it works (or others wait their turn) the words join the queue. */
+  const deliver = async (text: string): Promise<boolean> => {
+    const waiting = readQueue(queueKey(openId))
+    if (working || (waiting.items.length > 0 && !waiting.held)) {
+      enqueue(openId, text)
+      return true
+    }
+    const result = await chat.send(text)
+    if (!result.ok && result.reason === 'busy') {
+      enqueue(openId, text) // the server already runs a turn here: never interrupt it
+      return true
+    }
+    return result.ok
+  }
+
   const submit = async () => {
     const text = draft.trim()
     if (!text || disabled) return
     setDraft('')
-    const result = await chat.send(text)
-    if (!result.ok && result.reason === 'busy') setDraft((d) => d || text) // not sent: keep the words
+    await deliver(text)
   }
 
   // Part 3: talk with her. His spoken words are sent like typed ones; approvals stay buttons (the fallback stream's
@@ -163,11 +185,7 @@ export function ChatView() {
     typing: draft !== '',
     approval: run?.approval != null || run?.status === 'waiting_for_approval' || (turn?.approvals.length ?? 0) > 0,
     latestReply: newestReply(items),
-    send: async (text) => {
-      const result = await chat.send(text)
-      if (!result.ok && result.reason === 'busy') setDraft((d) => d || text) // not sent: keep the words
-      return result.ok
-    },
+    send: deliver,
     blocked: unconfigured ? 'The chat isn’t set up yet, so voice can’t start.' : null,
   })
 
@@ -186,7 +204,7 @@ export function ChatView() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-3 border-b border-line px-5 py-2.5">
-          <h1 className="text-[14px] font-semibold tracking-[-0.01em] text-fg">Orchestrator</h1>
+          <h1 className="text-[14px] font-semibold tracking-[-0.01em] text-fg">{MASTER_CONTROL}</h1>
           <span className="hidden truncate text-[12px] text-fg-3 lg:inline">Hermes `orchestrator` profile · plans and dispatches across runtimes</span>
           <span className="ml-auto flex shrink-0 items-center gap-2 font-mono text-[11px] text-fg-3" title="This chat's session id">
             session
@@ -196,13 +214,13 @@ export function ChatView() {
           </span>
         </div>
 
-        <WorkingBar phase={phase} since={since} current={current} onStop={run ? () => void chat.stop() : undefined} />
+        <WorkingBar phase={phase} who={voice.name} since={since} current={current} onStop={run ? () => void chat.stop() : undefined} />
 
         {unconfigured && (
           <div role="alert" data-testid="chat-unconfigured" className="mx-5 mt-4 flex items-start gap-3 rounded-card border border-unranked/40 bg-unranked/10 px-4 py-3 anim-fade-up">
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-unranked" aria-hidden />
             <div className="min-w-0 text-[12.5px] leading-relaxed">
-              <div className="font-semibold text-fg">Orchestrator not configured yet</div>
+              <div className="font-semibold text-fg">{MASTER_CONTROL} not configured yet</div>
               <div className="text-fg-2">
                 {orchestratorReady === false ? (
                   <>
@@ -221,7 +239,7 @@ export function ChatView() {
                   chat.clearRefused()
                   void health.refetch()
                 }}
-                className="mt-2 rounded-md border border-line-strong bg-white/5 px-2 py-0.5 text-[11.5px] text-fg-2 transition-colors duration-150 hover:text-fg"
+                className="mt-2 rounded-md border border-line-strong bg-tint/5 px-2 py-0.5 text-[11.5px] text-fg-2 transition-colors duration-150 hover:text-fg"
               >
                 Retry
               </button>
@@ -241,7 +259,7 @@ export function ChatView() {
               <div className="mx-auto flex size-10 items-center justify-center rounded-full border border-accent/40 bg-accent-soft">
                 <Sparkles className="size-4 text-accent-strong" aria-hidden />
               </div>
-              <h2 className="mt-3 text-[14px] font-semibold text-fg">Ask the orchestrator</h2>
+              <h2 className="mt-3 text-[14px] font-semibold text-fg">Ask {MASTER_CONTROL}</h2>
               <p className="mt-1 text-[12.5px] leading-relaxed text-fg-3">
                 It reads the Heartbeat portfolio, creates kanban cards and dispatches local workers (Hermes, Claude Code, Codex) per the routing policy. Remote, production and money actions stay gated.
               </p>
@@ -254,7 +272,7 @@ export function ChatView() {
                       setDraft(s)
                       inputRef.current?.focus()
                     }}
-                    className="rounded-full border border-line-strong bg-white/[0.03] px-2.5 py-1 text-[11.5px] text-fg-2 transition-colors duration-150 hover:border-accent/50 hover:text-fg"
+                    className="rounded-full border border-line-strong bg-tint/[0.03] px-2.5 py-1 text-[11.5px] text-fg-2 transition-colors duration-150 hover:border-accent/50 hover:text-fg"
                   >
                     {s}
                   </button>
@@ -300,7 +318,7 @@ export function ChatView() {
                   void submit()
                 }
               }}
-              placeholder={unconfigured ? 'Composer disabled — orchestrator not configured' : busy ? 'This chat is working… (Stop ends the turn)' : 'Message the orchestrator…  (Enter to send, Shift+Enter for newline)'}
+              placeholder={unconfigured ? `Composer disabled — ${MASTER_CONTROL} not configured` : working ? `${voice.name ?? MASTER_CONTROL} is working… (Enter adds to the queue)` : `Message ${MASTER_CONTROL}…  (Enter to send, Shift+Enter for newline)`}
               aria-label="Message"
               data-testid="chat-composer"
               className="min-h-[40px] flex-1 resize-none bg-transparent px-2 py-1 text-[13px] text-fg placeholder:text-fg-4 focus:outline-none"
@@ -311,12 +329,13 @@ export function ChatView() {
               disabled={disabled || !draft.trim()}
               aria-label="Send"
               data-testid="chat-send"
-              className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12.5px] font-medium text-white transition-colors duration-150 hover:bg-accent-strong disabled:bg-white/10 disabled:text-fg-4"
+              className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12.5px] font-medium text-on-accent transition-colors duration-150 hover:bg-accent-strong disabled:bg-tint/10 disabled:text-fg-4"
             >
               <Send className="size-3.5" aria-hidden />
               Send
             </button>
           </div>
+          <QueuePanel sessionId={openId} working={working} onStop={run ? () => void chat.stop() : undefined} />
           <div className="mx-auto mt-1.5 flex max-w-[860px] items-center gap-2 text-[10.5px] text-fg-4">
             <Kbd>Enter</Kbd> send <Kbd>Shift</Kbd>+<Kbd>Enter</Kbd> newline
             <VoiceStatusLine view={voice.view} name={voice.name} />

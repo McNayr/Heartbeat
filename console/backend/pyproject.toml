@@ -3,7 +3,7 @@ name = "heartbeat-console"
 version = "0.1.0"
 description = "Heartbeat Console backend: read-only local command-center API (FastAPI)"
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.14,<3.15"  # the voice packages have no builds for 3.15 yet, and uv would pick it
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",

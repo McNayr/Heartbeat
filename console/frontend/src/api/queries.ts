@@ -18,6 +18,14 @@ export const qk = {
   board: ['board'] as const,
   /** GET /api/office. LiveProvider also invalidates it on `agents` and `board` events (it joins both). */
   office: ['office'] as const,
+  today: ['today'] as const,
+}
+
+export const TODAY_POLL_MS = 10_000
+
+/** The Today page's snapshot, every 10 s (the event stream does not announce it, so it does not slow down). */
+export function useToday() {
+  return useQuery({ queryKey: qk.today, queryFn: api.today, refetchInterval: TODAY_POLL_MS, retry: 1 })
 }
 
 export function useHealth() {
@@ -38,12 +46,15 @@ export function useProject(slug: string | null) {
   })
 }
 
+/** Polled while a drawer tab shows it. Not while never read: each poll would swap the error for "Reading…". */
 export function useProjectContext(slug: string | null, enabled = true) {
+  const { pollInterval } = useLive()
   return useQuery({
     queryKey: qk.context(slug ?? '∅'),
     queryFn: () => api.projectContext(slug!),
     enabled: !!slug && enabled,
     staleTime: 15_000,
+    refetchInterval: (query) => (query.state.data === undefined ? false : pollInterval * 3),
   })
 }
 
@@ -148,6 +159,11 @@ export function startCompany(name: string): Promise<CompanyActionResult> {
 /** Rename the company (company.py rename --name). */
 export function renameCompany(name: string): Promise<CompanyActionResult> {
   return postOffice<CompanyActionResult>('/api/office/company/rename', { name }, { action: 'rename' })
+}
+
+/** The CEO's "No, start the record" (company.py found), for an Office that says `record_missing`. */
+export function startRecord(): Promise<CompanyActionResult> {
+  return postOffice<CompanyActionResult>('/api/office/company/record', { recorded_before: false }, { action: 'found' })
 }
 
 export function isApiError(e: unknown): e is ApiError {

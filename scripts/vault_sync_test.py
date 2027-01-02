@@ -5,11 +5,15 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import random
+import re
 import shutil
+import signal
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -21,6 +25,25 @@ _spec.loader.exec_module(vs)
 
 FAKE_TOKEN = "gh" + "p_" + "A1b2C3d4" * 5  # assembled so no scanner sees a token in this file
 FAKE_SSN = "-".join(["123", "45", "6789"])
+EYJ = "ey" + "J"
+FAKE_JWT = ".".join([EYJ + "A1b2" * 6, EYJ + "C3d4" * 4, "E5f6" * 4])
+JWT = dict(vs.HOLD_PATTERNS)["JSON web token"]
+# the pattern before 2027-01: right about what a token is, but slow on a long run of 'eyJ-'
+OLD_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
+
+
+@contextmanager
+def time_limit(seconds: float):
+    """Fail instead of hanging: Python's re lets a signal handler stop a running match."""
+    def stop(_signum, _frame):
+        raise AssertionError(f"still running after {seconds} s")
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
 
 
 def put(path: Path, text: str, age: float = 30) -> Path:
@@ -237,6 +260,76 @@ class VaultSyncTest(unittest.TestCase):
         self.env.run(dry_run=True)
         self.assertFalse((self.env.vault / "Projects").exists())
         self.assertFalse((self.env.state / "state.json").exists())
+
+    def test_web_token_is_held_back(self):
+        put(self.env.repo("jwt.md"), f"see x-{FAKE_JWT}\n")
+        self.assertEqual([h.split(" ")[0] for h in self.env.run().held], ["alpha/jwt.md"])
+        self.assertFalse(self.env.vlt("jwt.md").exists())
+
+    def test_note_full_of_token_starts_does_not_stall_the_sync(self):
+        put(self.env.repo("slow.md"), (EYJ + "-") * 500_000)
+        with time_limit(10):
+            runner = self.env.run()
+        self.assertEqual((runner.errors, runner.held), ([], []))
+        self.assertTrue(self.env.vlt("slow.md").exists())
+
+
+class HoldPatternTest(unittest.TestCase):
+    def test_web_tokens_are_still_found(self):
+        shortest = ".".join([EYJ + "a" * 20, EYJ + "b" * 10, "c" * 10])
+        for token in (FAKE_JWT, shortest):
+            for before in ("", "Bearer ", "token=", '"', "/", ".", "é ", "a.b."):
+                with self.subTest(before=before):
+                    found = JWT.search(before + token + " after")
+                    self.assertEqual(found and found.group(0), token)
+            for prefix in ("x-", "-", "my-note-", EYJ + "-", "é-"):   # the run's own prefix is masked too
+                with self.subTest(prefix=prefix):
+                    self.assertEqual(JWT.sub("#", f"see {prefix}{token} after").replace("é", ""), "see # after")
+        self.assertEqual(JWT.sub("#", f"{FAKE_JWT} and x-{FAKE_JWT}\n{FAKE_JWT}"), "# and #\n#")
+
+    def test_what_was_no_web_token_still_is_none(self):
+        for text in ("x" + FAKE_JWT, "_" + FAKE_JWT, FAKE_JWT.rsplit(".", 1)[0],
+                     ".".join([EYJ + "a" * 19, EYJ + "b" * 10, "c" * 10]),
+                     ".".join([EYJ + "a" * 20, EYJ + "b" * 9, "c" * 10]),
+                     ".".join([EYJ + "a" * 20, EYJ + "b" * 10, "c" * 9])):
+            with self.subTest(text=text):
+                self.assertIsNone(OLD_JWT.search(text))
+                self.assertIsNone(JWT.search(text))
+
+    def test_web_token_pattern_agrees_with_the_old_one(self):
+        rng = random.Random(1)
+
+        def part():
+            return (rng.choice(["", "", "", "x-", "x", "-", "_", "é", "é-", EYJ + "-"]) + rng.choice([EYJ, EYJ, ""])
+                    + "a" * rng.choice([9, 10, 19, 20, 25]))
+        matches = 0
+        for _ in range(20_000):
+            text = " ".join(".".join(part() for _ in range(rng.randint(2, 6))) for _ in range(rng.randint(1, 3)))
+            old, new = list(OLD_JWT.finditer(text)), list(JWT.finditer(text))
+            self.assertEqual([m.end() for m in new], [m.end() for m in old], text)
+            for a, b in zip(old, new):
+                self.assertLessEqual(b.start(), a.start(), text)
+                self.assertRegex(text[b.start():a.start()], r"\A[A-Za-z0-9_-]*\Z")
+            matches += len(old)
+        self.assertGreater(matches, 100, "the random texts must contain tokens")
+
+    def test_web_token_pattern_is_fast_on_hostile_text(self):
+        run = (EYJ + "-") * 500_000
+        for name, text in (("no dot", run), ("no third part", run + "." + EYJ + "a" * 30),
+                           ("long second part", EYJ + "a" * 30 + "." + run), ("no start", "a-" * 1_000_000),
+                           ("many short runs", (EYJ + "a" * 30 + ". ") * 60_000)):
+            with self.subTest(name), time_limit(5):
+                self.assertIsNone(JWT.search(text))
+
+    def test_every_hold_pattern_is_fast_on_its_own_start_repeated(self):
+        starts = ("-----BEGIN ", "-----BEGIN " + "PRIVATE KEY" * 20, "AKIA", "gh" + "p_", "github" + "_pat_",
+                  "gl" + "pat-", "xox" + "b-", "sk" + "-", "sk" + "-ant-", "syt" + "_", "AIza", "hf" + "_",
+                  "npm" + "_", EYJ + "-", "123-45-", "1", " ")
+        for start in starts:
+            text = start * (1_000_000 // len(start))
+            for label, pattern in vs.HOLD_PATTERNS:
+                with self.subTest(start=start[:20], label=label), time_limit(5):
+                    pattern.sub("", text)
 
 
 if __name__ == "__main__":

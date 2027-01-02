@@ -1,0 +1,6 @@
+# must stay true: the Console's "Send feedback" button opens a plain new issue with the text filled in
+blank_issues_enabled: true
+contact_links:
+  - name: No GitHub account?
+    url: https://github.com/McNayr/Heartbeat/blob/main/CONTRIBUTING.md
+    about: Read how to get a free account, or tell the person who showed you Heartbeat. They can post it for you.

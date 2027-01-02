@@ -1,5 +1,6 @@
 ---
 name: heartbeat
+evals: "Proven wrong by: an 'open heartbeat' reply whose project list disagrees with the hermes-bag prime output."
 description: Open and operate Heartbeat, the user's workflow OS and project registry (the folder in $HEARTBEAT_HOME). Use when the user says "Open Heartbeat", "where are we", "what's next", asks to resume or list their projects, start a new tracked project, run preflight, or save/close out a session (CURRENT_STATE.md, SESSION_SAVE.md, TODO.md, CHRONOLOGY.md).
 ---
 
@@ -35,7 +36,7 @@ answer with a name (1 to 60 characters), run that line's `init --name
 "<name>"` command with their exact words, then tell them their Office is open
 under that name and has a Rename button. When they say not now, run the
 line's `later` command and tell them the startup won't ask again; the Office
-page keeps its "Start my company" box. No answer: ask nothing more this
+floor (on the Team page) keeps its "Start my company" box. No answer: ask nothing more this
 session. Never make up a name, never run either command without their answer,
 and never ask them to type it: you run it. If init says a company already
 exists, point them to Rename.
@@ -57,6 +58,12 @@ Full ladder: `START_HERE.md`. Runtime notes: `RUNTIMES.md`. Setup problems:
 - Delegation: smallest team that answers the question (`AGENT_STRATEGY.md`).
 - Respect the project's autonomy level and hard gates (`AUTONOMY.md`); ask
   before destructive, remote, identity, or financial actions.
+- A fix reads as verified only with a recorded proof: the command, its output,
+  and where it is written down. Without one, say fixed but unverified.
+- A new or changed check counts only after it has failed input it must reject.
+- The Console opens on Today. Its chat is with the orchestrator, shown as
+  Master Control. Staff jobs are reviewed by their lead first; bring the user
+  only what touches a hard gate (`AUTONOMY.md`).
 - If two fixes fail on the same issue, stop and realign (`MID_SESSION_CHECK.md`).
 - Near a usage limit, switch to handoff mode (`USAGE_AND_LIMITS.md`).
 - Recall first: search Heartbeat and the project's docs for the words a doc

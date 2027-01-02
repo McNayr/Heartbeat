@@ -1,5 +1,6 @@
 import { MessageSquare, ShieldAlert } from 'lucide-react'
 import { cn } from '../../lib/cn'
+import { MASTER_CONTROL } from '../../lib/names'
 import { clockOf, plural } from '../chat/toolNames'
 import type { ActivityTurn } from './activity'
 import { StepRow } from './StepRow'
@@ -40,7 +41,7 @@ export function TurnBlock({ turn, selected, onOpenChat }: { turn: ActivityTurn; 
           ))}
         </ol>
       ) : (
-        <p className="px-2 py-1 text-[12px] text-fg-4">{turn.live ? 'Starting…' : 'No steps: the orchestrator answered straight away.'}</p>
+        <p className="px-2 py-1 text-[12px] text-fg-4">{turn.live ? 'Starting…' : `No steps: ${MASTER_CONTROL} answered straight away.`}</p>
       )}
       {turn.live && run?.approval && (
         <div data-testid="activity-approval" className="mx-2 mt-1.5 flex items-center gap-2 rounded-md border border-unranked/40 bg-unranked/10 px-2.5 py-1.5 text-[12px] text-fg-2">

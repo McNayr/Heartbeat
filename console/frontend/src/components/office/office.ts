@@ -5,7 +5,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { qk } from '../../api/queries'
-import type { HerdrAgent, Office, OfficeRoom, StaffActionResult, StaffMember, StaffStatus, StaffTier, Vacancy, Visitor } from '../../api/types'
+import type { HerdrAgent, Office, OfficeJob, OfficeRoom, StaffActionResult, StaffMember, StaffStatus, StaffTier, Vacancy, Visitor } from '../../api/types'
+import { MASTER_CONTROL } from '../../lib/names'
 import { parseTs } from '../../lib/time'
 
 // ------------------------------------------------------------------ words
@@ -17,24 +18,19 @@ export const TIER_LABEL: Record<StaffTier, string> = {
   employee: 'Employee',
 }
 
-/** Lower case, for the character's spoken label: "Kai Nakamura, Frontend Developer: working. Editing …". */
+/** Lower case, for the character's spoken label: "Parker Reed, Frontend Developer: working. Editing …". */
 export const STATUS_WORDS: Record<StaffStatus, string> = {
   working: 'working',
   blocked: 'waiting for you',
-  done: 'finished, waiting for your review',
+  done: 'finished, waiting for review',
   error: 'stopped with a problem',
   idle: 'idle, no job right now',
   paused: 'paused, on a break',
+  unknown: 'state unknown',
 }
 
 export function statusWords(status: StaffStatus | string): string {
   return STATUS_WORDS[status as StaffStatus] ?? status
-}
-
-/** Sentence case, for chips and the employee card. */
-export function statusText(status: StaffStatus | string): string {
-  const w = statusWords(status)
-  return w.charAt(0).toUpperCase() + w.slice(1)
 }
 
 export const STATUS_COLOR: Record<StaffStatus, string> = {
@@ -44,14 +40,132 @@ export const STATUS_COLOR: Record<StaffStatus, string> = {
   error: 'var(--color-attention)',
   idle: 'var(--color-idle)',
   paused: 'var(--color-paused)',
+  unknown: 'var(--color-unknown)',
 }
 
 export function statusColor(status: StaffStatus | string): string {
   return STATUS_COLOR[status as StaffStatus] ?? 'var(--color-unknown)'
 }
 
-export function staffLabel(s: StaffMember): string {
-  return `${s.name}, ${s.title}: ${statusWords(s.status)}${s.activity ? `. ${s.activity}` : ''}`
+/** Whether the verdict on a job is the CEO's: escalated to him, or nobody but him reviews it. Never guessed from its state. */
+export function isHisToReview(job: OfficeJob | null | undefined): boolean {
+  return job?.stage === 'escalated' || (job?.stage === 'awaiting_lead' && job.reviewer === 'ceo')
+}
+
+const REVIEW_UNKNOWN = 'Review status unknown'
+
+/**
+ * A job that ended with an error goes to Master Control, not to its lead: Master Control's own tick goes through every
+ * finished job of every mode, failed ones included (scripts/handoff.py lists edit jobs only). His own stays his.
+ */
+function failedToMasterControl(job: OfficeJob): boolean {
+  return job.state === 'error' && job.stage === 'awaiting_lead' && job.reviewer !== 'ceo' && !!job.waiting_on
+}
+
+/** Whether verdicts may be missing: a job not marked as his may then have been escalated to him. */
+export function reviewsUnread(office: Office): boolean {
+  return office.unread.includes('ledger')
+}
+
+/** The employee card's one line on a finished job that is not his to decide. `unread`: see reviewsUnread. */
+export function reviewLine(job: OfficeJob, name: string, unread: boolean): string {
+  if (unread && !isHisToReview(job)) return `${REVIEW_UNKNOWN}: some company records could not be read.`
+  // An unread exit file stops the handoff (scripts/handoff.py): say who is next, not that a review is running.
+  if (job.state === 'unknown' && job.waiting_on && (job.stage === 'awaiting_lead' || job.stage === 'awaiting_avery')) {
+    return `It is not known whether this job finished. ${job.stage === 'awaiting_avery' ? MASTER_CONTROL : job.waiting_on} is next to review it.`
+  }
+  switch (job.stage) {
+    case 'awaiting_lead':
+      return job.waiting_on ? `${failedToMasterControl(job) ? MASTER_CONTROL : job.waiting_on} is next to review this.` : 'Review status unknown.'
+    case 'awaiting_avery':
+      return job.waiting_on ? `${MASTER_CONTROL} is next to review this.` : 'Review status unknown.'
+    case 'sent_back':
+      return `Sent back to ${firstName(name)}.`
+    case 'closed':
+      return 'Closed.'
+    default:
+      return 'Review status unknown.'
+  }
+}
+
+/** Where a job stands in the review chain: "Waiting for Morgan", "Sent back for rework", "Escalated to you". */
+export function reviewText(job: OfficeJob | null | undefined, unread: boolean): string | null {
+  const text = stageText(job)
+  return text && unread && !isHisToReview(job) ? REVIEW_UNKNOWN : text
+}
+
+function stageText(job: OfficeJob | null | undefined): string | null {
+  if (job?.stage === 'escalated') return 'Escalated to you'
+  if (job?.stage === 'sent_back') return 'Sent back for rework'
+  if (job?.stage === 'closed') return 'Closed'
+  if (job && failedToMasterControl(job)) return `Waiting for ${MASTER_CONTROL}`
+  if (job?.stage === 'awaiting_avery' && job.waiting_on) return `Waiting for ${MASTER_CONTROL}`
+  const who = job?.waiting_on
+  if (who) return `Waiting for ${who === 'the CEO' ? who : firstName(who)}`
+  return hasEnded(job) ? 'Review status unknown' : null
+}
+
+/** A job that is over: finished, stopped, or ended in a way nobody could read (state `unknown`). */
+export function hasEnded(job: OfficeJob | null | undefined): boolean {
+  return job?.state === 'done' || job?.state === 'error' || job?.state === 'unknown'
+}
+
+/** A desk showing a job whose exit file could not be read. A desk can be `unknown` for other reasons (the tick). */
+function endingUnknown(s: StaffMember): boolean {
+  return s.status === 'unknown' && s.job?.state === 'unknown'
+}
+
+/** What happens next to a finished job, from its stage and reviewer; null when the backend gives no stage. */
+function nextStep(job: OfficeJob): string | null {
+  switch (job.stage) {
+    case undefined:
+      return null
+    case 'awaiting_lead':
+      if (job.reviewer === 'ceo') return 'Waiting for your review'
+      if (failedToMasterControl(job)) return `Waiting for ${MASTER_CONTROL}`
+      return job.waiting_on ? `Waiting for ${firstName(job.waiting_on)}'s review` : 'Review status unknown'
+    case 'awaiting_avery':
+      return job.waiting_on ? `Waiting for ${MASTER_CONTROL}` : 'Review status unknown'
+    case 'sent_back':
+      return 'Sent back, not restarted yet'
+    case 'escalated':
+      return 'Waiting for your decision'
+    case 'closed':
+      return 'Closed'
+    default:
+      return 'Review status unknown'
+  }
+}
+
+/** A finished person waiting longer than this stands out. */
+const LATE_AFTER_MIN = 30
+
+/** A finished person's next step and the whole minutes since finished_at; null for everyone else. */
+export function waitingLine(s: StaffMember, unread: boolean, now: number = Date.now()): { text: string; late: boolean } | null {
+  if ((s.status !== 'done' && s.status !== 'error' && !endingUnknown(s)) || !s.job) return null
+  const step = nextStep(s.job)
+  if (!step) return null
+  const next = unread && !isHisToReview(s.job) ? REVIEW_UNKNOWN : step
+  const finished = s.job.finished_at ? parseTs(s.job.finished_at) : null
+  if (finished == null) return { text: `${next} · waited n/a`, late: false }
+  const minutes = Math.max(0, Math.floor((now - finished) / 60_000))
+  return { text: `${next} · ${minutes} min`, late: minutes > LATE_AFTER_MIN }
+}
+
+/** A person's status in words; a finished job says where its review stands. */
+export function staffWords(s: StaffMember, unread: boolean): string {
+  const review = s.status === 'done' ? reviewText(s.job, unread) : null
+  return review ? `finished, ${review.charAt(0).toLowerCase()}${review.slice(1)}` : statusWords(s.status)
+}
+
+/** What a person is doing, to read. A blocked desk's own `activity` can be the raw prompt, secrets included: the page only sends that back. */
+export function shownActivity(s: StaffMember): string | null {
+  return s.status === 'blocked' ? (s.approval?.description ?? s.activity) : s.activity
+}
+
+export function staffLabel(s: StaffMember, unread: boolean): string {
+  const activity = shownActivity(s)
+  return `${s.name}, ${s.title}: ${staffWords(s, unread)}${activity ? `. ${activity}` : ''}`
 }
 
 export function vacancyLabel(v: Vacancy): string {
@@ -118,9 +232,10 @@ export function modeLabel(mode: string | null | undefined): string {
 const JOB_STATE_TEXT: Record<string, string> = {
   working: 'Working on it',
   blocked: 'Waiting for you',
-  done: 'Finished, waiting for your review',
+  done: 'Finished',
   error: 'Stopped with a problem',
   idle: 'Not running',
+  unknown: 'Unknown: its exit file could not be read',
 }
 
 export function jobStateText(state: string | null | undefined): string {
@@ -189,6 +304,8 @@ export function approvalAgent(s: StaffMember): HerdrAgent | null {
     lifecycle: 'live',
     blocked_kind: a.kind,
     activity: s.activity,
+    explain: a.explain ?? null,
+    ...(a.choices ? { choices: a.choices } : {}),
   }
 }
 
@@ -203,21 +320,13 @@ function hash(text: string): number {
   return h >>> 0
 }
 
-const ROOM_COLOURS: Record<string, string> = {
-  board: '#a78bfa',
-  ceo: '#8b9bff',
-  ventures: '#e3a857',
-  technology: '#3ccfc0',
-  operations: '#f0906a',
-  security: '#7fa6d8',
-  knowledge: '#a3d27f',
-  breakroom: '#c9a27e',
-}
-const SPARE_COLOURS = ['#e58fb5', '#6cc4e8', '#d4c25a', '#8fd0b0', '#c49ae8', '#e8a46c']
+/** Rooms with a colour of their own; the values are the --office-room-* tokens in themes/themes.css. */
+const NAMED_ROOMS = ['board', 'ceo', 'ventures', 'technology', 'operations', 'security', 'knowledge', 'breakroom']
+const SPARE_COUNT = 6
 
 /** A department's colour: the people's shirts, the carpet tint and the room sign. */
 export function roomColour(roomId: string): string {
-  return ROOM_COLOURS[roomId] ?? SPARE_COLOURS[hash(roomId) % SPARE_COLOURS.length]!
+  return `var(--office-room-${NAMED_ROOMS.includes(roomId) ? roomId : `spare-${(hash(roomId) % SPARE_COUNT) + 1}`})`
 }
 
 const SKIN = ['#f3d2b3', '#e6b691', '#cf9671', '#a8724e', '#7c5239']
@@ -237,18 +346,10 @@ export function looksFor(slug: string): Looks {
   return { skin: SKIN[h % SKIN.length]!, hair: HAIR[(h >>> 4) % HAIR.length]!, decor: DECOR[(h >>> 9) % DECOR.length]! }
 }
 
-/** Mixes a #rrggbb colour toward black (amount < 0) or white (amount > 0). */
-export function shade(hex: string, amount: number): string {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex)
-  if (!m) return hex
-  const n = parseInt(m[1]!, 16)
-  const target = amount < 0 ? 0 : 255
-  const a = Math.min(1, Math.abs(amount))
-  const mix = (c: number) => Math.round(c + (target - c) * a)
-  const r = mix((n >> 16) & 255)
-  const g = mix((n >> 8) & 255)
-  const b = mix(n & 255)
-  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`
+/** Mixes any CSS colour (a hex or a var()) toward black (amount < 0) or white (amount > 0). */
+export function shade(colour: string, amount: number): string {
+  const keep = 100 - Math.round(Math.min(1, Math.abs(amount)) * 100)
+  return `color-mix(in srgb, ${colour} ${keep}%, ${amount < 0 ? 'black' : 'white'})`
 }
 
 // ------------------------------------------------------------------ floor plan
@@ -299,7 +400,7 @@ export function desksPerRow(n: number): number {
 /** The header's counts. */
 export function staffCounts(office: Office) {
   const by = (status: StaffStatus) => office.staff.filter((s) => s.status === status).length
-  return { staff: office.staff.length, working: by('working'), waiting: by('blocked'), review: by('done'), problem: by('error'), paused: by('paused'), vacant: office.vacancies.length }
+  return { staff: office.staff.length, working: by('working'), waiting: by('blocked'), review: office.staff.filter((s) => s.status === 'done' && !isHisToReview(s.job) && s.job?.stage !== 'sent_back').length, problem: by('error'), unknownEnding: office.staff.filter(endingUnknown).length, paused: by('paused'), vacant: office.vacancies.length }
 }
 
 // ------------------------------------------------------------------ org chart
@@ -344,7 +445,7 @@ export function buildOrg(office: Office): { board: StaffMember[]; boardVacancies
   return { board: office.staff.filter((s) => s.tier === 'board'), boardVacancies: office.vacancies.filter((v) => v.tier === 'board'), top }
 }
 
-/** "Owen Mercer, Software Lead" for the person in a seat, "Software Lead (vacant)", or "CEO" for no seat. */
+/** "Morgan Hale, Software Lead" for the person in a seat, "Software Lead (vacant)", or "CEO" for no seat. */
 export function seatHolderLabel(office: Office, seat: string | null): string {
   if (!seat) return 'CEO'
   const s = office.staff.find((x) => x.seat === seat)
@@ -424,7 +525,8 @@ export interface OfficeOutcome {
 
 /**
  * Fire / Pause / Resume / review for every person: runs the call, keeps its outcome per staff slug (so it stays
- * visible after the refetch, even once a fired person left the staff list) and refetches the office.
+ * visible after the refetch, even once a fired person left the staff list) and refetches the office. Work's verdicts
+ * are kept per escalation instead.
  */
 export function useOfficeActions() {
   const qc = useQueryClient()

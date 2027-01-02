@@ -13,13 +13,18 @@ open dispatch jobs (``GET /api/lanes``; ``docs/API_CONTRACT.md`` "Lanes").
   nothing. Operator pins (``lanes.json``, written only by ``scripts/lanes.py pin``) are applied first.
 
 The readers do the I/O and ``gather`` turns each failing source into ``available[<source>] = false`` plus an
-``errors`` note, so the endpoint never 500s on a source. ``build_lanes`` is a pure function of what they read,
+``errors`` note, so the endpoint never 500s on a source. A kanban board that cannot be read is named there, and
+the main lanes' cards are marked partial (``cards_partial``, ``boards_unread``); an absent board is not unreadable,
+but when no board is listed and the board reader gives an ``error``, the note is that error and the cards are partial.
+``build_lanes`` is a pure function of what they read,
 which is how the tests feed it the real snapshots. Nothing here writes anywhere.
 """
 
 from __future__ import annotations
 
+import errno
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -29,6 +34,10 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, NamedTuple
 
 from . import util
+from .sources.herdr import HerdrUnavailable
+from .sources.hermes import log_error, masked
+
+logger = logging.getLogger(__name__)
 
 SOURCES = ("portfolio", "checkpoints", "herdr_app", "board", "dispatch")  # the payload's `available` keys
 SOURCE_LABELS = {"herdr_app": "herdr-app"}  # errors notes read `herdr-app: <reason>`
@@ -43,6 +52,7 @@ CLOSED_CARD_STATUSES = frozenset({"done", "archived"})
 CARD_FIELDS = ("id", "board", "title", "status", "assignee", "priority", "project_slug", "updated_at")
 JOB_FIELDS = ("name", "runtime", "mode", "cwd", "project", "lane", "address", "started_at", "closed_at")
 HERDR_APP_LS_TIMEOUT = 5.0  # it answers in ~4 ms; a hung window must not hold the request
+HERDR_APP_ERROR_MAX = 200  # characters of herdr-app's own error line
 ACTIVITY_MAX_CHARS = 200  # a terminal's `activity`: the Herdr source's (sources/herdr.py) cap, kept here too
 HERDR_APP_FALLBACK = Path.home() / ".local" / "bin" / "herdr-app"
 UNAVAILABLE_HINT = "the Herdr window is not running; open it and retry"
@@ -80,10 +90,6 @@ def match_score(space_name: str, key: str) -> int:
     if (ta <= tb or tb <= ta) and any(len(t) >= 4 for t in ta & tb):
         return 1
     return 0
-
-
-def _reason(exc: BaseException) -> str:
-    return str(exc) or type(exc).__name__
 
 
 # --------------------------------------------------------------------------- checkpoints
@@ -154,14 +160,15 @@ def read_checkpoints(directory: Path) -> tuple[list[dict[str, Any]], list[str]]:
     A missing directory raises ``FileNotFoundError``: hermes-bag is not where the settings say, so the whole
     source is unavailable (unlike one unreadable file, which only drops that lane)."""
     if not directory.is_dir():
-        raise FileNotFoundError(f"{directory} is not a directory")
+        raise FileNotFoundError(errno.ENOENT, f"{directory.name} is not a directory")
     entries: list[dict[str, Any]] = []
     errors: list[str] = []
     for path in sorted(directory.glob("*.md")):
         try:
             entries.append(parse_checkpoint(path))
         except (OSError, UnicodeDecodeError) as exc:
-            errors.append(f"checkpoints: skipped {path.name}: {_reason(exc)}")
+            log_error(logger, f"checkpoints: skipped {masked(str(path))}", exc)
+            errors.append(f"checkpoints: skipped {path.name}: {util.safe_reason(exc)}")
     return entries, errors
 
 
@@ -176,20 +183,26 @@ def read_pins(path: Path) -> tuple[dict[str, dict[str, Any]], list[str]]:
     except FileNotFoundError:
         return {}, []
     except (OSError, UnicodeDecodeError) as exc:
-        return {}, [f"pins: cannot read {path}: {_reason(exc)}"]
+        log_error(logger, f"pins: cannot read {masked(str(path))}", exc)
+        return {}, [f"pins: cannot read {path.name}: {util.safe_reason(exc)}"]
     try:
         data = json.loads(text)
     except ValueError as exc:
-        return {}, [f"pins: {path} is not valid JSON ({exc}); no pins applied"]
+        log_error(logger, f"pins: {masked(str(path))} is not valid JSON; no pins applied", exc)
+        return {}, [f"pins: {path.name} is not valid JSON; no pins applied"]
     pins = data.get("pins") if isinstance(data, dict) else None
     if not isinstance(pins, dict):
-        return {}, [f'pins: {path} has no "pins" object; no pins applied']
+        logger.warning('pins: %s has no "pins" object; no pins applied', masked(str(path)))
+        return {}, [f'pins: {path.name} has no "pins" object; no pins applied']
     good = {
         key: value
         for key, value in pins.items()
         if isinstance(key, str) and key and isinstance(value, dict) and isinstance(value.get("space_id"), str) and value["space_id"]
     }
-    return good, [f"pins: ignored the malformed pin for {key!r} in {path}" for key in pins if key not in good]
+    for key in pins:
+        if key not in good:
+            logger.warning("pins: ignored the malformed pin for %r in %s", masked(str(key)), masked(str(path)))
+    return good, [f"pins: ignored the malformed pin for {key!r} in {path.name}" for key in pins if key not in good]
 
 
 # --------------------------------------------------------------------------- dispatch jobs
@@ -209,7 +222,8 @@ def read_dispatch_jobs(root: Path) -> tuple[list[dict[str, Any]], list[str]]:
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            errors.append(f"dispatch: skipped {job.name}: {_reason(exc)}")
+            log_error(logger, f"dispatch: skipped {masked(str(meta_path))}", exc)
+            errors.append(f"dispatch: skipped {job.name}: {util.safe_reason(exc)}")
             continue
         if not isinstance(meta, dict) or meta.get("name") != job.name or meta.get("closed_at"):
             continue
@@ -243,10 +257,12 @@ def herdr_app_ls_runner(binary: Path | str | None = None, timeout: float = HERDR
         except subprocess.TimeoutExpired as exc:
             raise HerdrAppError(f"`herdr-app ls` did not answer within {timeout:g} s") from exc
         except OSError as exc:
-            raise HerdrAppError(f"cannot run {exe}: {exc.strerror or exc}") from exc
+            raise HerdrAppError(f"cannot run {Path(exe).name}: {util.safe_reason(exc)}") from exc
         if done.returncode != 0:
-            tail = (done.stderr or done.stdout or "").strip().splitlines()
-            raise HerdrAppError(f"`herdr-app ls` exited {done.returncode}: {tail[-1] if tail else 'no output'}")
+            # stderr only: stdout is the listing, with terminal names. Masked before the cut, which could split a secret.
+            tail = done.stderr.strip().splitlines()
+            said = util.truncate(masked(tail[-1]), HERDR_APP_ERROR_MAX) if tail else "no error output"
+            raise HerdrAppError(f"`herdr-app ls` exited {done.returncode}: {said}")
         return done.stdout
 
     return run
@@ -318,8 +334,9 @@ def spaces_from_hc_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def herdr_activity(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """address -> ``{"activity", "last_active_at"}`` from the Herdr source's terminal rows (``HerdrSource._hc_rows``:
-    the agent's own status line, at most ``ACTIVITY_MAX_CHARS``, and when it last changed). The first row of an
-    address wins (hc lists live terminals first); a value that is not a non-empty string is null."""
+    the agent's own status line, here with its secrets masked, at most ``ACTIVITY_MAX_CHARS``, and when it last
+    changed). The first row of an address wins (hc lists live terminals first); a value that is not a non-empty string
+    is null."""
     out: dict[str, dict[str, Any]] = {}
     for row in rows:
         address = row.get("id") if isinstance(row, dict) else None
@@ -327,7 +344,8 @@ def herdr_activity(rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             continue
         activity, last = row.get("activity"), row.get("last_active_at")
         out[address] = {
-            "activity": (activity.strip()[:ACTIVITY_MAX_CHARS] or None) if isinstance(activity, str) else None,
+            # masked before the cut, which could split a secret
+            "activity": (masked(activity.strip())[:ACTIVITY_MAX_CHARS] or None) if isinstance(activity, str) else None,
             "last_active_at": last if isinstance(last, str) and last else None,
         }
     return out
@@ -343,6 +361,20 @@ def _with_activity(spaces: list[dict[str, Any]], activity: Mapping[str, dict[str
 
 
 # --------------------------------------------------------------------------- gathering the sources
+def _hc_reason(exc: BaseException) -> str:
+    """The Herdr source's own message says what failed (``hc socket not found``); its socket path is cut."""
+    return util.without_paths(str(exc)) if isinstance(exc, HerdrUnavailable) else util.safe_reason(exc)
+
+
+def _unread_boards(payload: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The boards the payload says it could not read (sources/hermes.py gives their entries a ``reason``)."""
+    return [
+        {"slug": str(b.get("slug") or ""), "name": str(b.get("name") or b.get("slug") or ""), "reason": str(b["reason"])}
+        for b in payload.get("boards") or []
+        if isinstance(b, dict) and "reason" in b
+    ]
+
+
 @dataclass
 class LaneInputs:
     """Everything ``build_lanes`` joins, as the readers found it (see ``gather``)."""
@@ -353,6 +385,8 @@ class LaneInputs:
     spaces_have_ids: bool = True  # False: rebuilt from hc (or no Herdr data at all), so pins bind by name
     pins: dict[str, dict[str, Any]] = field(default_factory=dict)
     tasks: list[dict[str, Any]] = field(default_factory=list)
+    boards_unread: list[dict[str, str]] = field(default_factory=list)  # {slug, name, reason}
+    cards_partial: bool = False  # True: `tasks` may be missing cards
     jobs: list[dict[str, Any]] = field(default_factory=list)
     activity: dict[str, dict[str, Any]] = field(default_factory=dict)  # address -> herdr_activity's fields
     available: dict[str, bool] = field(default_factory=lambda: dict.fromkeys(SOURCES, True))
@@ -381,19 +415,24 @@ def gather(
     herdr-app fails. An hc failure is a note only then; otherwise it just leaves the status lines null."""
     inputs = LaneInputs()
     try:
-        projects = [p for p in portfolio().get("projects") or [] if isinstance(p, dict) and isinstance(p.get("slug"), str) and p["slug"]]
+        listing = portfolio()
+        projects = [p for p in listing.get("projects") or [] if isinstance(p, dict) and isinstance(p.get("slug"), str) and p["slug"]]
         if projects:
             inputs.projects = projects
         else:
             inputs.fail("portfolio", "no Heartbeat projects (is the workspace readable?)")
+        # what the source could not read, even with projects listed: parts of their rows are then unknown
+        inputs.errors.extend(f"portfolio: {note}" for note in listing.get("errors") or [])
     except Exception as exc:  # noqa: BLE001 - one broken source must not break the join
-        inputs.fail("portfolio", _reason(exc))
+        log_error(logger, "lanes: the portfolio source failed", exc)
+        inputs.fail("portfolio", util.safe_reason(exc))
 
     try:
         inputs.checkpoints, notes = read_checkpoints(checkpoints_dir)
         inputs.errors.extend(notes)
     except Exception as exc:  # noqa: BLE001
-        inputs.fail("checkpoints", _reason(exc))
+        log_error(logger, "lanes: the checkpoints source failed", exc)
+        inputs.fail("checkpoints", util.safe_reason(exc))
 
     hc: list[dict[str, Any]] | None = None
     hc_note: str | None = None
@@ -402,18 +441,23 @@ def gather(
             hc = [row for row in hc_rows() if isinstance(row, dict)]
             inputs.activity = herdr_activity(hc)
         except Exception as hc_exc:  # noqa: BLE001
-            hc_note = f"hc: {_reason(hc_exc)}"
+            log_error(logger, "lanes: hc could not be read", hc_exc, own_message=isinstance(hc_exc, HerdrUnavailable))
+            hc_note = f"hc: {_hc_reason(hc_exc)}"
 
     try:
         inputs.spaces = parse_herdr_app_ls(herdr_app_ls())
     except Exception as exc:  # noqa: BLE001
-        inputs.fail("herdr_app", _reason(exc) if isinstance(exc, HerdrAppError) else f"unexpected `herdr-app ls` output: {_reason(exc)}")
+        why = util.without_paths(str(exc)) if isinstance(exc, HerdrAppError) else f"unexpected `herdr-app ls` output: {util.safe_reason(exc)}"
+        log_error(logger, "lanes: the herdr-app source failed", exc, own_message=isinstance(exc, HerdrAppError))
+        inputs.fail("herdr_app", why)
         inputs.spaces_have_ids = False
         if hc is not None:
             try:
                 inputs.spaces = spaces_from_hc_rows(hc)
             except Exception as hc_exc:  # noqa: BLE001
-                inputs.errors.append(f"hc: {_reason(hc_exc)}")
+                log_error(logger, "lanes: spaces could not be rebuilt from hc", hc_exc,
+                          own_message=isinstance(hc_exc, HerdrUnavailable))
+                inputs.errors.append(f"hc: {_hc_reason(hc_exc)}")
         elif hc_note is not None:
             inputs.errors.append(hc_note)
 
@@ -423,16 +467,30 @@ def gather(
     try:
         payload = board()
         inputs.tasks = [t for t in payload.get("tasks") or [] if isinstance(t, dict)]
+        inputs.boards_unread = _unread_boards(payload)
+        inputs.cards_partial = bool(inputs.boards_unread)
+        for b in inputs.boards_unread:  # the `named-boards` entry stands for a folder, not for one board
+            what = "the named boards" if b["slug"] == "named-boards" else f"the {b['name']} board"
+            inputs.errors.append(f"board: {what} could not be read: {b['reason']}")
         if payload.get("available") is False:
-            inputs.fail("board", "no Hermes kanban board is readable")
+            absent = payload.get("boards") == []
+            problem = payload.get("error") if absent else None
+            if problem:  # no board is listed, yet something is there that cannot be read: the cards are unknown
+                inputs.fail("board", masked(str(problem)))
+                inputs.cards_partial = True
+            else:
+                inputs.fail("board", "no Hermes kanban board was found" if absent else "no Hermes kanban board is readable")
     except Exception as exc:  # noqa: BLE001
-        inputs.fail("board", _reason(exc))
+        log_error(logger, "lanes: the board source failed", exc)
+        inputs.fail("board", util.safe_reason(exc))
+        inputs.cards_partial = True
 
     try:
         inputs.jobs, notes = read_dispatch_jobs(dispatch_dir)
         inputs.errors.extend(notes)
     except Exception as exc:  # noqa: BLE001
-        inputs.fail("dispatch", _reason(exc))
+        log_error(logger, "lanes: the dispatch source failed", exc)
+        inputs.fail("dispatch", util.safe_reason(exc))
     return inputs
 
 
@@ -655,8 +713,11 @@ def _checkpoint_view(entry: dict[str, Any] | None, now: datetime) -> dict[str, A
     }
 
 
-def _render(lane: _Lane, now: datetime, herdr_app: bool, space_names: Mapping[str, str]) -> dict[str, Any]:
+def _render(
+    lane: _Lane, now: datetime, herdr_app: bool, space_names: Mapping[str, str], cards_partial: bool, boards_unread: list[dict[str, str]]
+) -> dict[str, Any]:
     project = lane.project or {}
+    partial = cards_partial and lane.kind == "main"  # only main lanes carry cards
     row: dict[str, Any] = {
         "lane": lane.lane,
         "project": lane.slug,
@@ -666,13 +727,15 @@ def _render(lane: _Lane, now: datetime, herdr_app: bool, space_names: Mapping[st
         "status": project.get("status"),
         "home": project.get("home") or None,
         "superseded": bool(lane.checkpoint and lane.checkpoint["superseded"]),
-        "quiet": lane.kind == "main" and lane.space is None and lane.checkpoint is None and not lane.cards and not lane.jobs,
+        "quiet": lane.kind == "main" and lane.space is None and lane.checkpoint is None and not lane.cards and not lane.jobs and not partial,
         "space": lane.space,
         "other_spaces": lane.other_spaces,
         "terminals": lane.terminals,
         "state": rollup_state(lane.terminals),
         "checkpoint": _checkpoint_view(lane.checkpoint, now),
         "cards": lane.cards,
+        "cards_partial": partial,
+        "boards_unread": [dict(b) for b in boards_unread] if partial else [],
         "jobs": lane.jobs,
     }
     row["resume"] = resume_preview(row, herdr_app=herdr_app, space_names=space_names)
@@ -709,7 +772,7 @@ def build_lanes(inputs: LaneInputs, *, now: datetime | None = None) -> dict[str,
     for task in inputs.tasks:
         slug = task.get("project_slug")
         if isinstance(slug, str) and slug.lower() in mains and task.get("status") not in CLOSED_CARD_STATUSES:
-            mains[slug.lower()].cards.append({key: task.get(key) for key in CARD_FIELDS})
+            mains[slug.lower()].cards.append({**{key: task.get(key) for key in CARD_FIELDS}, "title": masked(task.get("title"))})
     for job in inputs.jobs:
         target = lanes_by_key.get(str(job.get("lane") or "").lower()) if job.get("lane") else None
         if target is None and job.get("project"):
@@ -732,7 +795,7 @@ def build_lanes(inputs: LaneInputs, *, now: datetime | None = None) -> dict[str,
         "generated_at": util.now_iso(),
         "available": dict(inputs.available),
         "errors": errors,
-        "lanes": [_render(lane, now, herdr_app, space_names) for lane in ordered],
+        "lanes": [_render(lane, now, herdr_app, space_names, inputs.cards_partial, inputs.boards_unread) for lane in ordered],
         "spaces_unmatched": [
             {"id": spaces[i]["id"], "name": spaces[i]["name"], "terminals": [dict(t) for tab in spaces[i]["tabs"] for t in tab["terminals"]],
              "candidates": tied}

@@ -1,4 +1,5 @@
 import type { UsageAntigravity } from '../../api/types'
+import { Section } from '../chrome/Section'
 import { fmtInt, windowLabel } from './format'
 
 /**
@@ -7,13 +8,12 @@ import { fmtInt, windowLabel } from './format'
  */
 export function AntigravityActivity({ agy }: { agy: UsageAntigravity }) {
   return (
-    <section aria-label="Antigravity activity" data-testid="usage-antigravity" className="glass flex min-w-0 flex-col gap-2 rounded-panel px-4 py-3">
-      <header className="flex flex-wrap items-baseline gap-x-2">
-        <h2 className="text-[12.5px] font-semibold text-fg">Antigravity</h2>
-        <span className="text-[11px] text-fg-4">
-          conversations and steps per day · agy&apos;s store keeps no token counts, so agy is not in the token totals · a conversation lands on the day it last changed
-        </span>
-      </header>
+    <Section
+      title="Antigravity"
+      data-testid="usage-antigravity"
+      hint="conversations and steps per day · agy's store keeps no token counts, so agy is not in the token totals · a conversation lands on the day it last changed"
+    >
+      <div className="px-4 pb-3">
       {!agy.available ? (
         <p className="text-[12px] text-fg-3">
           Could not read <span className="font-mono">~/.gemini/antigravity-cli/conversation_summaries.db</span>: <span className="font-mono text-attention">{agy.error ?? 'unknown error'}</span>
@@ -55,6 +55,7 @@ export function AntigravityActivity({ agy }: { agy: UsageAntigravity }) {
           </tfoot>
         </table>
       )}
-    </section>
+      </div>
+    </Section>
   )
 }

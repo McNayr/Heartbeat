@@ -47,7 +47,7 @@ export function autoCheckPrompt(name: string, terminal: string): string {
   return (
     `${AUTO_CHECK_PREFIX} what is the ${name} Hermes session (terminal ${terminal}) doing right now? ` +
     `Read its screen only (hc read ${terminal}); do not type into it. ` +
-    'Reply in at most three short lines: what it is doing, whether it is waiting on me and for what, and what comes next.'
+    'Reply in at most three short lines: what it is doing, whether it is waiting for me and why, and what comes next.'
   )
 }
 

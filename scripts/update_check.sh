@@ -91,21 +91,18 @@ ago() {
 
 # What a person or their agent should do next, worked out when it is printed.
 fresh_apply() { num "$s_applied" && [ $((now - s_applied)) -lt 900 ]; }
-console_stale() {
-  local dist="$KIT/console/frontend/dist/index.html" f
-  [ -f "$dist" ] || return 1
-  f="$(find "$KIT/console/frontend/src" "$KIT/console/frontend/index.html" \
-    "$KIT/console/frontend/package.json" "$KIT/console/frontend/package-lock.json" \
-    -type f -newer "$dist" 2>/dev/null | head -n 1)"
-  [ -n "$f" ]
+console_pending() {
+  [ -f "$KIT/scripts/console_update.sh" ] && bash "$KIT/scripts/console_update.sh" --status
+}
+# hb brings the Console up to date itself, right after this check.
+hb_will_do_it() {
+  [ "${HEARTBEAT_FROM_HB:-}" = 1 ] && [ "$mode" != check ] && { [ "$startup" = 0 ] || [ "$policy" = on ]; }
 }
 hints() {
   read_state
   [ "$s_kit" = "$KIT" ] || return 0
-  if console_stale; then
-    say "the Console's screens changed: rebuild them with (cd console/frontend && npm ci && npm run build), then restart it: scripts/console_up.sh --restart"
-  elif fresh_apply && [ "$s_console" = 1 ] && [ -f "$KIT/console/frontend/dist/index.html" ]; then
-    say "the Console's code changed: restart it with scripts/console_up.sh --restart"
+  if ! hb_will_do_it && console_pending; then
+    say "the Console changed and is not up to date yet. To bring it up to date, type: hb update"
   fi
   if fresh_apply && [ "$s_skills" = 1 ]; then
     say "the kit's Hermes skills changed: skills/install_skills.sh --check lists them; skills/install_skills.sh adds new ones and never replaces yours"

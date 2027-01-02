@@ -1,28 +1,32 @@
-import { Gauge } from 'lucide-react'
+import { Gauge as GaugeIcon } from 'lucide-react'
 import type { RateLimitBlock, RateLimits } from '../../api/types'
+import { Gauge } from '../chrome/Gauge'
+import { Section } from '../chrome/Section'
 import { Chip } from '../ui/Chip'
 import { EmptyState } from '../ui/EmptyState'
 import { cn } from '../../lib/cn'
 import { absoluteTime, relativeTime } from '../../lib/time'
-import { fmtPct } from './format'
 
-const PROVIDER_LABEL: Record<string, string> = { anthropic: 'Anthropic', codex: 'Codex' }
+type ProviderId = 'anthropic' | 'codex'
 
-function barColor(pct: number | null): string {
+const PROVIDER_LABEL: Record<ProviderId, string> = { anthropic: 'Anthropic', codex: 'Codex' }
+const PROVIDERS: readonly ProviderId[] = ['anthropic', 'codex']
+
+function ringColor(pct: number | null): string {
   if (pct == null) return 'var(--color-unknown)'
   if (pct >= 95) return 'var(--color-attention)'
   if (pct >= 75) return 'var(--color-unranked)'
   return 'var(--color-active)'
 }
 
-function GaugeBlock({ id, block }: { id: 'anthropic' | 'codex'; block: RateLimitBlock }) {
+function GaugeBlock({ id, block, onOpen }: { id: ProviderId; block: RateLimitBlock; onOpen: (id: ProviderId) => void }) {
   const windows = block.windows.length ? block.windows : [{ name: 'weekly', used_percent: block.weekly_pct_used, resets_at: block.resets_at }]
   const headline = block.weekly_pct_used ?? Math.max(-1, ...windows.map((w) => w.used_percent ?? -1))
   const pct = headline >= 0 ? headline : null
   return (
     <div data-testid={`gauge-${id}`} data-pct={pct == null ? '' : String(Math.round(pct))} data-band={block.band ?? ''} className={cn('flex flex-col gap-2 px-4 py-3', block.stale && 'opacity-80')}>
       <div className="flex items-center gap-2">
-        <span className="text-[12.5px] font-semibold text-fg">{PROVIDER_LABEL[id] ?? id}</span>
+        <span className="text-[12.5px] font-semibold text-fg">{PROVIDER_LABEL[id]}</span>
         {block.plan_type && <Chip dot={false}>{block.plan_type}</Chip>}
         {block.band && block.band !== 'normal' && (
           <Chip dot={false} className={cn(block.band === 'exhausted' && 'border-attention/40 text-attention')}>
@@ -31,29 +35,32 @@ function GaugeBlock({ id, block }: { id: 'anthropic' | 'codex'; block: RateLimit
         )}
         {block.stale && (
           <Chip dot={false} className="border-unranked/40 text-unranked" title={block.observed_at ? `last observed ${absoluteTime(block.observed_at)}` : undefined}>
-            stale
+            old
           </Chip>
         )}
-        <span className="ml-auto font-mono text-[18px] leading-none font-medium tabular-nums text-fg">{fmtPct(pct, 0)}</span>
+        <button
+          type="button"
+          onClick={() => onOpen(id)}
+          aria-label={`Show the ${PROVIDER_LABEL[id]} limit reading`}
+          className="ml-auto text-[11px] text-fg-3 underline underline-offset-2 hover:text-fg"
+        >
+          reading
+        </button>
       </div>
-      <ul className="flex flex-col gap-1.5">
+      <ul className="flex flex-wrap justify-around gap-3">
         {windows.map((w) => (
-          <li key={w.name} className="flex flex-col gap-1">
-            <span className="flex items-center justify-between text-[11px]">
-              <span className="font-mono text-fg-2">{w.name}</span>
-              <span className="text-fg-3">
-                {w.used_percent != null ? `${fmtPct(w.used_percent, 0)} used` : 'no data'}
-                {w.resets_at && (
-                  <span title={absoluteTime(w.resets_at)}>
-                    {' '}
-                    · resets {relativeTime(w.resets_at)}
-                  </span>
-                )}
+          <li key={w.name} className="flex flex-col items-center gap-0.5 text-center">
+            {/* The button lies over the ring: inside a button the progressbar would lose its meaning to screen readers. */}
+            <span className="relative">
+              <Gauge label={`${PROVIDER_LABEL[id]} ${w.name} used`} percent={w.used_percent} color={ringColor(w.used_percent)} />
+              <button type="button" onClick={() => onOpen(id)} aria-label={`Open the ${PROVIDER_LABEL[id]} ${w.name} reading`} className="absolute inset-0 rounded-full" />
+            </span>
+            <span className="font-mono text-[11px] text-fg-2">{w.name}</span>
+            {w.resets_at && (
+              <span className="text-[10.5px] text-fg-3" title={absoluteTime(w.resets_at)}>
+                resets {relativeTime(w.resets_at)}
               </span>
-            </span>
-            <span className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]" role="progressbar" aria-label={`${PROVIDER_LABEL[id] ?? id} ${w.name} used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={w.used_percent ?? undefined}>
-              <span className="block h-full rounded-full transition-[width] duration-300" style={{ width: `${Math.max(0, Math.min(100, w.used_percent ?? 0))}%`, background: barColor(w.used_percent) }} />
-            </span>
+            )}
           </li>
         ))}
       </ul>
@@ -63,7 +70,7 @@ function GaugeBlock({ id, block }: { id: 'anthropic' | 'codex'; block: RateLimit
 }
 
 /** Anthropic weekly + Codex 5h/weekly windows from hermes-bag; a failed probe gets the command to run. */
-export function RateLimitGauges({ limits }: { limits: RateLimits }) {
+export function RateLimitGauges({ limits, onOpen }: { limits: RateLimits; onOpen: (id: ProviderId) => void }) {
   if (!limits.available || (!limits.anthropic && !limits.codex)) {
     const reasons = Object.entries(limits.errors ?? {})
       .filter(([, v]) => v)
@@ -71,25 +78,27 @@ export function RateLimitGauges({ limits }: { limits: RateLimits }) {
     return (
       <div data-testid="rate-limits-unavailable">
         <EmptyState
-          icon={Gauge}
+          icon={GaugeIcon}
           tone="warn"
           title="Rate limits unavailable"
           detail={reasons.length ? reasons.join(' · ') : 'hermes-bag did not report any rate-limit window.'}
-          hint="cd $HEARTBEAT_HOME/hermes-bag && python -m hermes_bag.cli usage --format json"
+          hint="python -m hermes_bag.cli usage --format json   (run in your hermes-bag checkout)"
           className="max-w-none"
         />
       </div>
     )
   }
   return (
-    <section aria-label="Rate limits" className="glass flex flex-col divide-y divide-line rounded-panel">
-      <header className="flex items-center gap-2 px-4 py-2.5">
-        <Gauge className="size-3.5 text-fg-3" aria-hidden />
-        <h2 className="text-[12.5px] font-semibold text-fg">Rate limits</h2>
-        <span className="ml-auto text-[10.5px] text-fg-4">via hermes-bag</span>
-      </header>
-      {limits.anthropic && <GaugeBlock id="anthropic" block={limits.anthropic} />}
-      {limits.codex && <GaugeBlock id="codex" block={limits.codex} />}
-    </section>
+    <Section title="Rate limits" right={<span className="text-[10.5px] text-fg-4">via hermes-bag</span>} className="divide-y divide-line">
+      {PROVIDERS.map((id) => {
+        const block = limits[id]
+        if (block) return <GaugeBlock key={id} id={id} block={block} onOpen={onOpen} />
+        return (
+          <p key={id} data-testid={`gauge-${id}-missing`} className="px-4 py-3 text-[12px] text-fg-3">
+            {PROVIDER_LABEL[id]}: n/a · {limits.errors?.[id] ?? 'no window reported'}
+          </p>
+        )
+      })}
+    </Section>
   )
 }

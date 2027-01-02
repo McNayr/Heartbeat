@@ -57,7 +57,7 @@ export function SidePanel({ open, onClose, title, subtitle, header, children, wi
           data-autofocus
           onClick={onClose}
           aria-label="Close panel"
-          className="rounded-md border border-transparent p-1 text-fg-3 transition-colors duration-150 hover:border-line-strong hover:bg-white/5 hover:text-fg"
+          className="rounded-md border border-transparent p-1 text-fg-3 transition-colors duration-150 hover:border-line-strong hover:bg-tint/5 hover:text-fg"
         >
           <X className="size-4" aria-hidden />
         </button>

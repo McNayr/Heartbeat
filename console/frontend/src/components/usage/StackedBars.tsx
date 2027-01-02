@@ -1,18 +1,29 @@
 import { useMemo } from 'react'
 import type { UsageResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { storeNames } from '../value/value'
 import { buildColumns, fmtTokens, fmtUsd, modelColor, modelOrder } from './format'
 
 /**
  * Stacked bars per day by model. Hand-rolled with flex columns instead of SVG: it scales with the
  * container, needs no measuring, and every segment is a real element with a tooltip.
  */
-export function StackedBars({ usage }: { usage: UsageResponse }) {
+export function StackedBars({ usage, notCurrent }: { usage: UsageResponse; notCurrent: boolean }) {
   const order = useMemo(() => modelOrder(usage), [usage])
   const columns = useMemo(() => buildColumns(usage, order), [usage, order])
   const max = Math.max(1, ...columns.map((c) => c.total))
   const labelEvery = columns.length > 45 ? 10 : columns.length > 14 ? 5 : 1
   const gridlines = [0.25, 0.5, 0.75, 1]
+  const unread = usage.unread?.length ? `${storeNames(usage.unread)} could not be read in full` : null
+  // A day with nothing read is not a day with nothing used while a store is unread. A reading that is not current also
+  // does not know the rest of its last day (every day, when it does not name that one); the days before it were over.
+  const none = (date: string) =>
+    notCurrent && (!usage.window_end || date === usage.window_end)
+      ? 'usage unknown: the usage reading is not current'
+      : unread
+        ? `usage unknown: ${unread}`
+        : 'no usage'
+  const short = unread ? ` · may be short: ${unread}` : ''
   const legendModels = order.filter((m) => usage.by_day.some((d) => d.model === m))
 
   return (
@@ -38,7 +49,7 @@ export function StackedBars({ usage }: { usage: UsageResponse }) {
                 data-testid="chart-day"
                 data-date={col.date}
                 className="group relative flex h-full min-w-0 flex-1 flex-col-reverse justify-start"
-                title={col.total ? `${col.date} · ${fmtTokens(col.total)} tokens · ${fmtUsd(col.cost)}` : `${col.date} · no usage`}
+                title={col.total ? `${col.date} · ${fmtTokens(col.total)} tokens · ${fmtUsd(col.cost)}${short}` : `${col.date} · ${none(col.date)}`}
               >
                 {col.segments.map((s) => (
                   <div
@@ -47,7 +58,7 @@ export function StackedBars({ usage }: { usage: UsageResponse }) {
                     data-model={s.model}
                     className="w-full min-h-px opacity-90 transition-opacity duration-150 first:rounded-b-[2px] last:rounded-t-[2px] group-hover:opacity-100"
                     style={{ height: `${(s.tokens / max) * 100}%`, background: modelColor(s.model, order) }}
-                    title={`${s.model} · ${col.date} · ${fmtTokens(s.tokens)} tokens · ${fmtUsd(s.cost)}`}
+                    title={`${s.model} · ${col.date} · ${fmtTokens(s.tokens)} tokens · ${fmtUsd(s.cost)}${short}`}
                   />
                 ))}
               </div>

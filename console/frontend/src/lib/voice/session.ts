@@ -56,6 +56,8 @@ export interface VoiceHandlers {
   /** His words, to send to the chat; may answer whether they went (false: it listens again). */
   heard(text: string): void | Promise<boolean>
   change(view: VoiceView): void
+  /** True while she is about to say, or is saying, a reply: nothing queued should start a turn meanwhile. */
+  hold?(held: boolean): void
 }
 
 /** A microphone problem the browser does not name with a DOMException. */
@@ -117,6 +119,9 @@ export class VoiceSession {
   private busy = false
   private typing = false
   private approval = false
+  /** A turn ran and its reply has not been handed over yet. */
+  private replyDue = false
+  private held = false
 
   constructor(deps: VoiceDeps, handlers: VoiceHandlers, options: { turn?: Partial<TurnOptions> } = {}) {
     this.deps = deps
@@ -174,7 +179,10 @@ export class VoiceSession {
   /** The chat is working on a turn (from any source): no listening until it is done. */
   setBusy(busy: boolean): void {
     this.busy = busy
-    if (!busy || !this.active) return
+    if (!busy) return
+    this.replyDue = true
+    this.publishHold()
+    if (!this.active) return
     if (this.view.phase === 'speaking') this.silence()
     if (['listening', 'hearing', 'paused', 'speaking'].includes(this.view.phase)) {
       this.stopTicker()
@@ -202,9 +210,12 @@ export class VoiceSession {
 
   /** The turn ended: say her reply (already shortened for speaking), then listen; null listens again. */
   reply(text: string | null): void {
-    if (!this.active) return
-    if (text) void this.say(text, 'listen')
-    else if (this.view.phase === 'thinking') this.listen()
+    this.replyDue = false
+    if (this.active) {
+      if (text) void this.say(text, 'listen')
+      else if (this.view.phase === 'thinking') this.listen()
+    }
+    this.publishHold()
   }
 
   /** A run waits for his OK: say so once, and stop listening until approvalDone. */
@@ -236,7 +247,15 @@ export class VoiceSession {
   private set(phase: VoicePhase, message: string | null): void {
     if (this.view.phase === phase && this.view.message === message) return
     this.view = { phase, message }
+    this.publishHold()
     this.handlers.change(this.view)
+  }
+
+  private publishHold(): void {
+    const held = this.active && (this.replyDue || this.view.phase === 'speaking')
+    if (held === this.held) return
+    this.held = held
+    this.handlers.hold?.(held)
   }
 
   private fail(message: string): void {
@@ -245,6 +264,7 @@ export class VoiceSession {
   }
 
   private stopAll(): void {
+    this.replyDue = false
     this.stopTicker()
     this.silence()
     this.mic?.release()

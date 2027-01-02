@@ -26,7 +26,7 @@ Read-only, and nothing in ``~/.gemini`` is ever written, sidecars included. The 
   ``mode=ro`` reader of a WAL database creates empty ``-wal``/``-shm`` files next to it.
 
 Any failure (missing file or table, a lock, corruption, a ``-wal`` without its ``-shm``) is
-``available: false`` plus the error.
+``available: false`` plus the reason, never a database error's own text.
 
 ``active`` (best effort): a live ``agy`` process whose command line names the conversation id, or whose
 cwd is a workspace of the conversation that is the newest top-level, not-killed one there; or the store
@@ -47,6 +47,7 @@ from typing import Any, Callable
 from urllib.parse import unquote, urlparse
 
 from .. import procs, util
+from .hermes import _sqlite_reason
 
 DB_NAME = "conversation_summaries.db"
 DEFAULT_LIMIT = 50
@@ -168,13 +169,15 @@ class AntigravitySource:
             return [], f"{DB_NAME} not found in {self.home}"
         try:
             con = self._connect()
-        except (sqlite3.Error, OSError) as exc:
-            return [], f"{type(exc).__name__}: {exc}"
+        except sqlite3.Error as exc:
+            return [], _sqlite_reason(exc)
+        except OSError as exc:
+            return [], util.safe_reason(exc)
         try:
             con.row_factory = sqlite3.Row
             raw = con.execute(_SQL).fetchall()
         except sqlite3.Error as exc:
-            return [], f"{type(exc).__name__}: {exc}"
+            return [], _sqlite_reason(exc)  # SQLite's own text can quote a title or preview
         finally:
             con.close()
         rows = [self._row(r) for r in raw]

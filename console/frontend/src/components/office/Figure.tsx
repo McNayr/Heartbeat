@@ -10,8 +10,10 @@ import { initials, looksFor, shade, type DeskDecor } from './office'
 /** Where a person sits: their own desk, the boardroom table (drawn by the room), or the breakroom sofa. */
 export type Setting = 'desk' | 'table' | 'sofa'
 
-const DESK_TOP = '#4c4339'
-const DESK_FRONT = '#3a332c'
+// Furniture follows the --office-* tokens (themes/themes.css). The literals left here are fixed in both modes:
+// faces, what is on a screen, and small objects with a colour of their own (mugs, plants, papers, badges, lamp).
+const DESK_TOP = 'var(--office-desk-top)'
+const DESK_FRONT = 'var(--office-desk-front)'
 const INK = '#1d2128'
 
 const SCREEN_BG: Record<string, string> = {
@@ -24,10 +26,10 @@ const SCREEN_BG: Record<string, string> = {
 function Screen({ status }: { status: StaffStatus | 'off' }) {
   return (
     <g>
-      <rect x="16" y="41.5" width="4.5" height="6.5" fill="#262c35" />
-      <rect x="11.5" y="46.4" width="13.5" height="2.2" rx="1.1" fill="#262c35" />
-      <rect x="5" y="24.5" width="26.5" height="18" rx="2.4" fill="#141820" stroke="#3a4352" strokeWidth="0.8" />
-      <rect x="7" y="26.5" width="22.5" height="14" rx="1.1" fill={SCREEN_BG[status] ?? '#0b0e12'} />
+      <rect x="16" y="41.5" width="4.5" height="6.5" fill="var(--office-screen-stand)" />
+      <rect x="11.5" y="46.4" width="13.5" height="2.2" rx="1.1" fill="var(--office-screen-stand)" />
+      <rect x="5" y="24.5" width="26.5" height="18" rx="2.4" fill="var(--office-screen-frame)" stroke="var(--office-screen-edge)" strokeWidth="0.8" />
+      <rect x="7" y="26.5" width="22.5" height="14" rx="1.1" fill={SCREEN_BG[status] ?? 'var(--office-screen-off)'} />
       {status === 'working' && (
         <g fill="#6ee7b7">
           <rect x="9" y="29" width="12" height="1.6" rx="0.8" />
@@ -85,13 +87,13 @@ function DeskFurniture({ status, decor }: { status: StaffStatus | 'off'; decor: 
   return (
     <g>
       <rect x="2.5" y="47" width="91" height="7" rx="2" fill={DESK_TOP} />
-      <rect x="2.5" y="47" width="91" height="1.3" rx="0.65" fill="rgba(255,255,255,0.10)" />
+      <rect x="2.5" y="47" width="91" height="1.3" rx="0.65" fill="var(--office-highlight)" />
       <rect x="5" y="53.5" width="86" height="17" rx="2" fill={DESK_FRONT} />
-      <rect x="5" y="53.5" width="86" height="1.6" fill="rgba(0,0,0,0.28)" />
-      <rect x="10" y="58" width="16" height="1.2" rx="0.6" fill="rgba(255,255,255,0.07)" />
+      <rect x="5" y="53.5" width="86" height="1.6" fill="var(--office-shade)" />
+      <rect x="10" y="58" width="16" height="1.2" rx="0.6" fill="var(--office-highlight)" />
       <Screen status={status} />
-      <rect x="39.5" y="48" width="17" height="3.2" rx="1" fill="#8d97a6" />
-      <rect x="40.5" y="48.8" width="15" height="1.6" rx="0.6" fill="#aab3bf" />
+      <rect x="39.5" y="48" width="17" height="3.2" rx="1" fill="var(--office-keyboard)" />
+      <rect x="40.5" y="48.8" width="15" height="1.6" rx="0.6" fill="var(--office-keys)" />
       <Decor decor={decor} />
     </g>
   )
@@ -100,8 +102,8 @@ function DeskFurniture({ status, decor }: { status: StaffStatus | 'off'; decor: 
 function Chair() {
   return (
     <g>
-      <rect x="33" y="15" width="30" height="35" rx="8" fill="#232931" />
-      <rect x="35.5" y="17.5" width="25" height="29" rx="6" fill="#2d343f" />
+      <rect x="33" y="15" width="30" height="35" rx="8" fill="var(--office-chair)" />
+      <rect x="35.5" y="17.5" width="25" height="29" rx="6" fill="var(--office-chair-pad)" />
     </g>
   )
 }
@@ -180,8 +182,8 @@ export function Figure({ slug, name, status, colour, setting = 'desk' }: { slug:
           <rect x="51.5" y="38.6" width="6.6" height="7.4" rx="1.4" fill="#e9edf2" />
           <path d="M58.1 40.4h1.3a1.8 1.8 0 0 1 0 3.6h-1.3" stroke="#e9edf2" strokeWidth="1.1" fill="none" />
           <circle cx="56" cy="44.4" r="2.3" fill={looks.skin} />
-          <path className="office-steam" d="M53.6 36.8q-1.1-1.5 0-3t0-3" stroke="rgba(255,255,255,0.55)" strokeWidth="0.9" fill="none" strokeLinecap="round" />
-          <path className="office-steam office-steam-late" d="M56.2 36.8q-1.1-1.5 0-3t0-3" stroke="rgba(255,255,255,0.45)" strokeWidth="0.9" fill="none" strokeLinecap="round" />
+          <path className="office-steam" d="M53.6 36.8q-1.1-1.5 0-3t0-3" stroke="var(--office-steam)" strokeWidth="0.9" fill="none" strokeLinecap="round" />
+          <path className="office-steam office-steam-late" d="M56.2 36.8q-1.1-1.5 0-3t0-3" stroke="var(--office-steam)" strokeWidth="0.9" fill="none" strokeLinecap="round" />
         </g>
       ) : pose === 'blocked' ? (
         <>
@@ -200,9 +202,9 @@ export function Figure({ slug, name, status, colour, setting = 'desk' }: { slug:
 
       {pose === 'error' && setting === 'desk' && (
         <g>
-          <rect x="82" y="46.4" width="5.4" height="1.8" rx="0.9" fill="#c6ccd5" />
-          <rect x="84" y="25" width="1.3" height="22.5" rx="0.6" fill="#c6ccd5" />
-          <path className="office-flag" d="M85.3 25.5h9.2l-2.6 3.6 2.6 3.6h-9.2z" fill="#ff4d6d" />
+          <rect x="82" y="46.4" width="5.4" height="1.8" rx="0.9" fill="var(--office-metal)" />
+          <rect x="84" y="25" width="1.3" height="22.5" rx="0.6" fill="var(--office-metal)" />
+          <path className="office-flag" d="M85.3 25.5h9.2l-2.6 3.6 2.6 3.6h-9.2z" fill="var(--color-attention)" />
         </g>
       )}
     </svg>
@@ -231,18 +233,18 @@ export function ExecutiveDesk() {
           <stop offset="100%" stopColor="rgba(255,214,150,0)" />
         </radialGradient>
       </defs>
-      <rect x="49" y="4" width="34" height="46" rx="10" fill="#2a2130" />
-      <rect x="52" y="7" width="28" height="38" rx="8" fill="#372b3f" />
+      <rect x="49" y="4" width="34" height="46" rx="10" fill="var(--office-exec-chair)" />
+      <rect x="52" y="7" width="28" height="38" rx="8" fill="var(--office-exec-chair-pad)" />
       {[60, 66, 72].map((x) => (
         <circle key={x} cx={x} cy="18" r="0.9" fill="rgba(255,255,255,0.18)" />
       ))}
       {[63, 69].map((x) => (
         <circle key={x} cx={x} cy="26" r="0.9" fill="rgba(255,255,255,0.18)" />
       ))}
-      <rect x="2" y="46" width="128" height="8" rx="2.5" fill="#5a4636" />
-      <rect x="2" y="46" width="128" height="1.3" rx="0.65" fill="rgba(255,255,255,0.12)" />
-      <rect x="5" y="53" width="122" height="18" rx="2.5" fill="#46362a" />
-      <rect x="5" y="53" width="122" height="1.6" fill="rgba(0,0,0,0.3)" />
+      <rect x="2" y="46" width="128" height="8" rx="2.5" fill="var(--office-exec-desk-top)" />
+      <rect x="2" y="46" width="128" height="1.3" rx="0.65" fill="var(--office-highlight)" />
+      <rect x="5" y="53" width="122" height="18" rx="2.5" fill="var(--office-exec-desk-front)" />
+      <rect x="5" y="53" width="122" height="1.6" fill="var(--office-shade)" />
       <rect x="9" y="60" width="114" height="0.9" fill="rgba(227,181,104,0.35)" />
       <ellipse cx="20" cy="47" rx="16" ry="6" fill={`url(#${glow})`} />
       <rect x="18.2" y="31" width="1.4" height="15.5" fill="#b9a27a" />
@@ -263,9 +265,9 @@ export function VisitorFigure({ id }: { id: string }) {
   const looks = looksFor(`visitor-${id}`)
   return (
     <svg viewBox="0 0 40 56" className="office-visitor-figure" aria-hidden="true" focusable="false">
-      <rect x="13.5" y="40" width="5.5" height="14" rx="2.5" fill="#2b313b" />
-      <rect x="21" y="40" width="5.5" height="14" rx="2.5" fill="#2b313b" />
-      <path d="M9 44V28q0-8.5 8.5-8.5h5q8.5 0 8.5 8.5v16z" fill="#5b6675" />
+      <rect x="13.5" y="40" width="5.5" height="14" rx="2.5" fill="var(--office-trousers)" />
+      <rect x="21" y="40" width="5.5" height="14" rx="2.5" fill="var(--office-trousers)" />
+      <path d="M9 44V28q0-8.5 8.5-8.5h5q8.5 0 8.5 8.5v16z" fill="var(--office-visitor-shirt)" />
       <path d="M15 20l5 9 5-9" stroke="#fbbf24" strokeWidth="1.3" fill="none" />
       <rect x="16" y="28.5" width="8" height="6" rx="1.2" fill="#fde68a" />
       <rect x="17.5" y="30.4" width="5" height="1.1" rx="0.5" fill="#7a5d12" />
@@ -281,17 +283,17 @@ export function VisitorFigure({ id }: { id: string }) {
 export function CoffeeMachine() {
   return (
     <svg viewBox="0 0 44 60" className="office-prop" aria-hidden="true" focusable="false">
-      <rect x="6" y="6" width="32" height="50" rx="4" fill="#2f3742" />
-      <rect x="6" y="6" width="32" height="11" rx="4" fill="#3b4451" />
+      <rect x="6" y="6" width="32" height="50" rx="4" fill="var(--office-machine)" />
+      <rect x="6" y="6" width="32" height="11" rx="4" fill="var(--office-machine-top)" />
       <rect x="10" y="9" width="13" height="5" rx="1" fill="#34d399" opacity="0.55" />
       <circle cx="28" cy="11.5" r="1.6" fill="#fbbf24" />
       <circle cx="33" cy="11.5" r="1.6" fill="#94a3b8" />
-      <rect x="18" y="20" width="8" height="5" rx="1" fill="#1c2128" />
-      <rect x="10" y="27" width="24" height="22" rx="2" fill="#1b2027" />
+      <rect x="18" y="20" width="8" height="5" rx="1" fill="var(--office-machine-dark)" />
+      <rect x="10" y="27" width="24" height="22" rx="2" fill="var(--office-machine-dark)" />
       <rect x="17" y="38" width="10" height="9" rx="1.6" fill="#e9edf2" />
-      <path className="office-steam" d="M20 36q-1.2-1.6 0-3.2t0-3.2" stroke="rgba(255,255,255,0.5)" strokeWidth="1" fill="none" strokeLinecap="round" />
-      <path className="office-steam office-steam-late" d="M24 36q-1.2-1.6 0-3.2t0-3.2" stroke="rgba(255,255,255,0.4)" strokeWidth="1" fill="none" strokeLinecap="round" />
-      <rect x="8" y="50" width="28" height="3" rx="1.5" fill="#262d36" />
+      <path className="office-steam" d="M20 36q-1.2-1.6 0-3.2t0-3.2" stroke="var(--office-steam)" strokeWidth="1" fill="none" strokeLinecap="round" />
+      <path className="office-steam office-steam-late" d="M24 36q-1.2-1.6 0-3.2t0-3.2" stroke="var(--office-steam)" strokeWidth="1" fill="none" strokeLinecap="round" />
+      <rect x="8" y="50" width="28" height="3" rx="1.5" fill="var(--office-machine-dark)" />
     </svg>
   )
 }

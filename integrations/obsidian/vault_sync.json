@@ -9,12 +9,8 @@
   "exclude_projects": [],
   "suffixes": [".md"],
   "skip_dir_names": ["node_modules", "__pycache__", "venv", "site-packages", "target", "build", "dist", "vendor", "obj", "coverage"],
-  "skip_paths": {
-    "McNayr Knowledge": ["50 Imports", "60 Projects"]
-  },
-  "project_suffixes": {
-    "McNayr Knowledge": [".base", ".canvas", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf"]
-  },
+  "skip_paths": {},
+  "project_suffixes": {},
   "skip_nested_repos": true,
   "max_file_bytes": 5000000,
   "max_deletes": 25,

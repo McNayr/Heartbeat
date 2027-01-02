@@ -29,7 +29,7 @@ export function Transcript({ entries }: { entries: TranscriptEntry[] }) {
             <span className={cn('rounded-full', role.bar)} aria-hidden />
             <div className="min-w-0">
               <div className="flex items-baseline gap-2">
-                <span className={cn('text-[10.5px] font-semibold tracking-[0.06em] uppercase', role.cls)}>{role.label}</span>
+                <span className={cn('text-[10.5px] font-semibold label-caps', role.cls)}>{role.label}</span>
                 {e.ts && (
                   <span className="text-[10.5px] text-fg-4" title={absoluteTime(e.ts)}>
                     {clockTime(e.ts)}
@@ -205,7 +205,7 @@ export function AgentDetailPanel() {
           </Section>
           {isHerdr(d) && d.last_output.length > 0 && (
             <Section title="Last output">
-              <pre className="rounded-md border border-line bg-black/40 p-2.5 font-mono text-[11.5px] whitespace-pre-wrap text-fg-2">{d.last_output.join('\n')}</pre>
+              <pre className="rounded-md border border-line bg-well/40 p-2.5 font-mono text-[11.5px] whitespace-pre-wrap text-fg-2">{d.last_output.join('\n')}</pre>
             </Section>
           )}
           <section>

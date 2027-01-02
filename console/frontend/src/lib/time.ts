@@ -57,3 +57,22 @@ export function clockTime(iso: string | null | undefined): string {
   if (t == null) return ''
   return new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
+
+/**
+ * When a reading was taken: "3:42 PM EST", or "Jan 2, 3:42 PM EST" when that is not today or `date` asks for it. Day and
+ * time are in the browser's zone, which may not be the Console's, so it names it. Always US English, so that a page never
+ * names one zone in two ways.
+ * Takes an ISO string or epoch milliseconds; null when there is no readable time.
+ */
+export function zonedTime(at: string | number | null | undefined, { date = false }: { date?: boolean } = {}): string | null {
+  const t = typeof at === 'number' ? at : parseTs(at)
+  if (t == null || Number.isNaN(t)) return null
+  const d = new Date(t)
+  const otherDay = d.toDateString() !== new Date().toDateString()
+  return d.toLocaleString('en-US', {
+    ...((date || otherDay) && { month: 'short', day: 'numeric' }),
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  })
+}

@@ -1,4 +1,4 @@
-"""Runtime settings (environment-driven; every path is read-only for this service)."""
+"""Runtime settings (environment-driven; every path is read-only for this service, except ``chat_runs_dir``)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,10 @@ from typing import Mapping
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_WORKSPACE = Path(os.environ.get("HEARTBEAT_HOME") or REPO_ROOT.parent)  # the kit root holds console/
 DEFAULT_HERMES_BAG = DEFAULT_WORKSPACE / "hermes-bag"
+LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")  # the names the Console answers to (guard.py), on each allowed port
+# frontend/vite.config.ts: `npm run dev` (5173) and `vite preview` (4173) proxy /api here with changeOrigin false, so
+# their requests keep the dev server's Host and Origin
+DEV_PORTS = (5173, 4173)
 
 
 def _path(env: Mapping[str, str], key: str, default: Path) -> Path:
@@ -22,6 +26,27 @@ def _float(env: Mapping[str, str], key: str, default: float) -> float:
         return float(env.get(key, default))
     except (TypeError, ValueError):
         return default
+
+
+def _list(env: Mapping[str, str], key: str) -> tuple[str, ...] | None:
+    """A comma- or space-separated list, lowercase, without trailing slashes; None when unset or empty."""
+    items = tuple(part.lower().rstrip("/") for part in (env.get(key) or "").replace(",", " ").split())
+    return items or None
+
+
+def _ports(env: Mapping[str, str], key: str, default: tuple[int, ...]) -> tuple[int, ...]:
+    """A comma- or space-separated list of ports (set but empty: none); `default` when unset."""
+    if key not in env:
+        return default
+    ports = []
+    for part in (env.get(key) or "").replace(",", " ").split():
+        try:
+            port = int(part)
+        except ValueError:
+            continue
+        if 0 < port < 65536:
+            ports.append(port)
+    return tuple(ports)
 
 
 @dataclass
@@ -46,10 +71,31 @@ class Settings:
     dispatch_dir: Path = field(default_factory=lambda: Path.home() / ".hermes" / "cache" / "dispatch")
     company_dir: Path | None = None  # None -> <heartbeat_workspace>/company (the Office view; scripts/company.py writes it)
     herdr_app_bin: Path | None = None  # None -> herdr-app on $PATH, else ~/.local/bin/herdr-app (scripts/lanes.py's rule)
+    # Host and Origin checks (guard.py): the Host values the Console answers and the origins that may change things.
+    # None: LOOPBACK_NAMES on `port` and on each of `dev_ports` (origins: http:// plus each of those hosts).
+    dev_ports: tuple[int, ...] = DEV_PORTS
+    allowed_hosts: tuple[str, ...] | None = None
+    allowed_origins: tuple[str, ...] | None = None
+    # Chat runs saved across restarts (chat_store.py); None: kept in memory only (tests; `from_env` sets the real one)
+    chat_runs_dir: Path | None = None
 
     def __post_init__(self) -> None:
         if self.company_dir is None:
             self.company_dir = self.heartbeat_workspace / "company"
+
+    def host_allowlist(self) -> tuple[str, ...]:
+        """Every Host value the Console answers: `allowed_hosts`, else 127.0.0.1, localhost and [::1] on its own port
+        and on each Vite dev port."""
+        if self.allowed_hosts:
+            return tuple(self.allowed_hosts)
+        ports = dict.fromkeys((self.port, *self.dev_ports))  # in order, once each
+        return tuple(f"{name}:{port}" for port in ports for name in LOOPBACK_NAMES)
+
+    def origin_allowlist(self) -> tuple[str, ...]:
+        """Every origin whose pages may change things: `allowed_origins`, else http:// plus each allowed host."""
+        if self.allowed_origins:
+            return tuple(self.allowed_origins)
+        return tuple(f"http://{host}" for host in self.host_allowlist())
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -57,7 +103,10 @@ class Settings:
         home = Path(env.get("HOME") or Path.home()) if "HOME" in env else Path.home()
         socket = env.get("HERDR_SOCKET_PATH")
         herdr_app = env.get("HERDR_APP_BIN")
+        runs_key = "HEARTBEAT_CONSOLE_CHAT_RUNS_DIR"
+        runs_dir = _path(env, runs_key, home / ".config" / "heartbeat-console" / "chat-runs")
         return cls(
+            chat_runs_dir=None if runs_key in env and not env[runs_key] else runs_dir,  # set but empty: off
             heartbeat_workspace=_path(env, "HEARTBEAT_WORKSPACE", DEFAULT_WORKSPACE),
             hermes_bag_dir=_path(env, "HERMES_BAG_DIR", DEFAULT_HERMES_BAG),
             hermes_home=_path(env, "HERMES_HOME", home / ".hermes"),
@@ -76,4 +125,7 @@ class Settings:
             dispatch_dir=_path(env, "HEARTBEAT_DISPATCH_DIR", home / ".hermes" / "cache" / "dispatch"),
             company_dir=Path(env["HEARTBEAT_CONSOLE_COMPANY_DIR"]).expanduser() if env.get("HEARTBEAT_CONSOLE_COMPANY_DIR") else None,
             herdr_app_bin=Path(herdr_app).expanduser() if herdr_app else None,
+            dev_ports=_ports(env, "HEARTBEAT_CONSOLE_DEV_PORTS", DEV_PORTS),
+            allowed_hosts=_list(env, "HEARTBEAT_CONSOLE_ALLOWED_HOSTS"),
+            allowed_origins=_list(env, "HEARTBEAT_CONSOLE_ALLOWED_ORIGINS"),
         )

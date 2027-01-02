@@ -64,7 +64,10 @@ HOLD_PATTERNS = [
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
     ("Hugging Face token", re.compile(r"\bhf_[A-Za-z0-9]{30,}")),
     ("npm token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
-    ("JSON web token", re.compile(r"\beyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
+    # Starts once per run of token characters and tries only the run's first eyJ (the atomic group): starting
+    # at every eyJ rescans a long run each time and can take minutes. A match includes what the run has before eyJ.
+    ("JSON web token", re.compile(r"(?<![A-Za-z0-9_-])(?>[A-Za-z0-9_-]*?\beyJ)[A-Za-z0-9_-]{20,}"
+                                  r"\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
     ("SSN-like number", re.compile(r"(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])")),
 ]
 LOG_LIMIT = 2_000_000

@@ -4,6 +4,8 @@
  * "Contract requests" in docs/FRONTEND.md).
  */
 
+import type { ApprovalExplain } from './approvalExplain'
+
 export type SourceKey = 'heartbeat' | 'herdr' | 'hermes' | 'claude_code' | 'codex'
 
 export interface Health {
@@ -19,7 +21,8 @@ export type ProjectStatus = 'active' | 'unranked' | 'paused'
 
 export interface ProjectGit {
   branch: string
-  dirty: boolean
+  /** null: git could not be read, so neither clean nor dirty. */
+  dirty: boolean | null
   last_commit_at: string | null
 }
 
@@ -46,6 +49,10 @@ export interface Portfolio {
   mode: string
   open_first: string[]
   projects: Project[]
+  /** false: the project list could not be read, so `projects` means unknown. Missing (an older server) = true. */
+  available?: boolean
+  /** What could not be read, each "<what>: <reason>". Missing = none. */
+  errors?: string[]
 }
 
 export interface ProjectHandoff {
@@ -76,8 +83,9 @@ export interface ProjectContext {
   chronology_tail_md: string | null
   git: {
     branch: string
-    dirty: boolean
-    last_commits: GitCommit[]
+    /** null in either field: that git read failed. An empty list means no commit yet. */
+    dirty: boolean | null
+    last_commits: GitCommit[] | null
   } | null
 }
 
@@ -123,6 +131,10 @@ export interface HerdrAgent {
   /** hc: what a blocked program waits for (OSC 7501 `kind`); null unless blocked and reported.
    *  `permission` rows can be answered with POST /api/agents/{id}/approval. */
   blocked_kind?: HerdrBlockedKind | null
+  /** The waiting approval in plain words; null or missing = unknown. */
+  explain?: ApprovalExplain | null
+  /** The answers the waiting approval offers; missing = the backend does not say. */
+  choices?: Array<'once' | 'session' | 'always' | 'deny'>
 }
 
 export type HerdrBlockedKind = 'permission' | 'question' | 'auth' | (string & {})
@@ -204,6 +216,8 @@ export interface HerdrBackendState {
 
 export interface HerdrBlock extends SourceBlock {
   agents: HerdrAgent[]
+  /** Additive (2027-01-01): unavailable because Herdr was never set up on this machine. Missing = it was. */
+  never_set_up?: boolean
   /** Additive: the backend the rows come from first (`hc` when herdr-core answers, else `legacy`, null when both are down). */
   backend?: HerdrBackend | null
   backends?: Partial<Record<HerdrBackend, HerdrBackendState>>
@@ -269,14 +283,23 @@ export interface BoardTask {
   children: string[]
   updated_at: string | null
   summary: string | null
+  /** A name to show; null when there is no usable one, absent on an older backend. Then show "Job for <assignee>"
+   *  ("Unassigned job" without one). Never fall back to `title`: it can be the text the rule rejected. */
+  plain_title?: string | null
+  /** The Heartbeat project the card belongs to, whatever its board; null for none. Absent on an older backend. */
+  project_slug?: string | null
+  /** 'kanban', or 'dispatch' for a staff job. Absent on an older backend. */
+  source?: string
 }
 
 export interface BoardResponse {
   generated_at: string
   available: boolean
   error?: string | null
-  boards: { slug: string; name: string }[]
+  // an unreadable board has tasks null and says why; a readable one has neither key
+  boards: { slug: string; name: string; tasks?: null; reason?: string }[]
   tasks: BoardTask[]
+  errors?: string[] // what could not be read; absent on an older backend
 }
 
 // ------------------------------------------------------------------ chat
@@ -425,6 +448,8 @@ export interface UsageResponse {
   timezone?: string
   /** `antigravity` is additive: agy's conversation_summaries.db exists. */
   stores: Record<UsageStore, boolean> & { antigravity?: boolean }
+  /** Additive: stores that could not be read, wholly or in part, so the totals are incomplete. */
+  unread?: string[]
   totals: UsageTotals
   by_model: UsageModelRow[]
   by_day: UsageDayRow[]
@@ -621,10 +646,11 @@ export interface OfficeRoom {
 
 export type StaffTier = 'board' | 'management' | 'middle' | 'employee'
 
-/** `paused` while the CEO has them paused; else the open job's state (`done` = finished, waiting for his review); else `idle`. */
-export type StaffStatus = 'working' | 'blocked' | 'done' | 'error' | 'idle' | 'paused'
+/** `paused` while the CEO has them paused; else the open job's state (`done` = finished and not yet closed); else `idle`. */
+/** `unknown`: Master Control's tick cannot be read, or its run looks dead, or the job's exit file cannot be read. */
+export type StaffStatus = 'working' | 'blocked' | 'done' | 'error' | 'idle' | 'paused' | 'unknown'
 
-export type OfficeJobState = 'working' | 'blocked' | 'done' | 'error' | 'idle'
+export type OfficeJobState = 'working' | 'blocked' | 'done' | 'error' | 'idle' | 'unknown'
 
 /** The person's newest open dispatch job. */
 export interface OfficeJob {
@@ -643,6 +669,26 @@ export interface OfficeJob {
   /** The job's live herdr row (GET /api/agents/herdr/{agent_id}), when there is one. */
   agent_id: string | null
   terminal: string | null
+  /** The review chain (company.py); missing from older backends. */
+  stage?: ReviewStage | (string & {})
+  reviewer?: string | null
+  /** Who acts next, by name; null once sent back or escalated. */
+  waiting_on?: string | null
+}
+
+export type ReviewStage = 'awaiting_lead' | 'awaiting_avery' | 'sent_back' | 'escalated' | 'closed'
+
+/** A job a reviewer escalated to the CEO: the only reviews on his list. */
+export interface NeedsYouItem {
+  job: string
+  slug: string
+  name: string
+  by: string
+  by_name: string
+  reason: string
+  at: string
+  task: string
+  project: string | null
 }
 
 /** A blocked job's pending prompt; answer it with POST /api/agents/{terminal}/approval. */
@@ -651,6 +697,10 @@ export interface OfficeApproval {
   kind: HerdrBlockedKind | null
   description: string | null
   command: string | null
+  /** Why the Chief of Staff left this prompt to the CEO (scripts/staff_approvals.py); missing when she has not. */
+  escalation?: string
+  explain?: ApprovalExplain | null
+  choices?: Array<'once' | 'session' | 'always' | 'deny'>
 }
 
 /** D6: informs the CEO, nothing acts on it. Rates are null until there is something to divide. */
@@ -683,7 +733,7 @@ export interface StaffMember {
   reports_to_seat: string | null
   /** The manager's staff slug, null when the CEO or a vacant seat. */
   reports_to: string | null
-  /** Display text: "CEO", "Owen Mercer, Software Lead" or "Software Lead (vacant)". */
+  /** Display text: "CEO", "Morgan Hale, Software Lead" or "Software Lead (vacant)". */
   manager_label: string
   /** `profile` = the orchestrator profile itself (the Chief of Staff); `catalog` = a persona file. */
   agent_kind: 'catalog' | 'profile' | (string & {})
@@ -795,6 +845,12 @@ export interface Office {
   visitors: Visitor[]
   /** Newest first. */
   events: OfficeEvent[]
+  /** Escalated jobs waiting for the CEO, oldest first. null: could not be checked; only [] means nothing. */
+  needs_you: NeedsYouItem[] | null
+  /** Sources not read in full; a list that comes with one may be incomplete. */
+  unread: string[]
+  /** true: the CEO has to be asked whether anything was recorded before; the ledger is missing or empty. */
+  record_missing: boolean
 }
 
 export type StaffAction = 'fire' | 'pause' | 'resume' | 'review'
@@ -931,6 +987,8 @@ export interface ChatRunApproval {
   request_id: string | null
   execution_generation: number | null
   timeout_s: number | null
+  /** The approval in plain words; null or missing = unknown. */
+  explain?: ApprovalExplain | null
 }
 
 export interface ChatRunDetail extends ChatRun {

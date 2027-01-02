@@ -10,22 +10,32 @@ SKILL_SRC="$BASE/integrations/skills/heartbeat"
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
 
-# runtime label | skills directory | link name
+# runtime label | skills directory | link name | commands that show it is installed
 TARGETS=(
-  "Claude Code|$HOME/.claude/skills|heartbeat"
-  "Codex CLI|$HOME/.codex/skills|heartbeat"
-  "Antigravity + Gemini CLI|$HOME/.agents/skills|heartbeat"
+  "Claude Code|$HOME/.claude/skills|heartbeat|claude"
+  "Codex CLI|$HOME/.codex/skills|heartbeat|codex"
+  "Antigravity + Gemini CLI|$HOME/.agents/skills|heartbeat|agy antigravity gemini"
 )
 
 status=0
 [ -f "$SKILL_SRC/SKILL.md" ] || { printf 'FAIL: missing %s/SKILL.md\n' "$SKILL_SRC" >&2; exit 1; }
 
 for entry in "${TARGETS[@]}"; do
-  IFS='|' read -r label dir name <<<"$entry"
+  IFS='|' read -r label dir name cmds <<<"$entry"
   link="$dir/$name"
   if [ -L "$link" ] && [ "$(readlink -f "$link")" = "$(readlink -f "$SKILL_SRC")" ]; then
     printf 'OK:   %-26s %s\n' "$label" "$link"
     continue
+  fi
+  # A newly installed agent may have no skills folder yet: make it, only for an
+  # installed agent. If that fails, the missing-folder handling below applies.
+  if [ "$CHECK" = "0" ] && [ ! -d "$dir" ]; then
+    for cmd in $cmds; do
+      if command -v "$cmd" >/dev/null 2>&1; then
+        mkdir -p "$dir" 2>/dev/null || true
+        break
+      fi
+    done
   fi
   if [ ! -d "$dir" ]; then
     printf 'SKIP: %-26s %s does not exist (runtime not installed?)\n' "$label" "$dir"

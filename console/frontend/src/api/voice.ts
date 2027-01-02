@@ -9,7 +9,7 @@
  * - Every refusal is a `VoiceError` whose message is one plain sentence. In the demo (`VITE_USE_FIXTURES=1`) voice is
  *   off: `voiceOffReason()` says so and nothing is fetched.
  */
-import { apiBase, usingFixtures } from './client'
+import { apiBase, fetchRead, usingFixtures } from './client'
 
 export type ListenState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -117,7 +117,8 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
   if (usingFixtures()) throw new VoiceError(0, DEMO, 'demo')
   let res: Response
   try {
-    res = await fetch(`${apiBase()}${path}`, init)
+    // only a read (no method) has a time limit
+    res = await (init.method ? fetch : fetchRead)(`${apiBase()}${path}`, init)
   } catch (e) {
     if (init.signal?.aborted) throw e
     throw new VoiceError(0, UNREACHABLE, 'unreachable')

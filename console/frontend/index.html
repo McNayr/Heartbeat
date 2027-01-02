@@ -5,8 +5,40 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#07080a" />
+    <meta name="theme-color" content="#020511" />
     <title>Heartbeat Console</title>
+    <script>
+      // Theme before first paint. Same rules as src/themes/theme.ts (themes.test.tsx runs this script).
+      ;(function () {
+        var id = 'halo'
+        var mode = 'dark'
+        var file = null
+        try {
+          var stored = JSON.parse(localStorage.getItem('heartbeat.theme'))
+          if (stored && ['halo', 'classic', 'grid-encom', 'grid-dillinger', 'grid-ares', 'titan-cockpit', 'code-rain', 'chrome-pirate'].indexOf(stored.id) !== -1) id = stored.id
+          if (stored && (stored.mode === 'dark' || stored.mode === 'light' || stored.mode === 'system')) mode = stored.mode
+          // A saved theme file's colours are cached beside the choice (theme.ts); Neon Rain loads with the app.
+          var cached = JSON.parse(localStorage.getItem('heartbeat.theme.file'))
+          if (stored && cached && cached.id === stored.id && id !== stored.id) {
+            id = cached.id
+            file = cached
+          }
+        } catch (e) {}
+        if (mode === 'system') mode = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+        var root = document.documentElement
+        root.setAttribute('data-theme', id)
+        root.setAttribute('data-mode', mode)
+        root.style.colorScheme = mode
+        root.classList.toggle('dark', mode === 'dark')
+        var tokens = (file && file[mode]) || {}
+        for (var name in tokens) {
+          if (/^[a-z0-9-]+$/.test(name) && /^#([0-9a-f]{6}|[0-9a-f]{8})$/i.test(tokens[name])) {
+            var own = name === 'glass-bg' || name === 'glass-edge' || name === 'shadow-color'
+            root.style.setProperty((own ? '--' : '--color-') + name, tokens[name])
+          }
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

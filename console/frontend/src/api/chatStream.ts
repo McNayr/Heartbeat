@@ -10,6 +10,8 @@
  * - An `approval` event is the orchestrator waiting on a dangerous-command approval; answer it with
  *   `answerChatApproval` (`POST /api/chat/approval`) while the stream stays open.
  */
+import { MASTER_CONTROL } from '../lib/names'
+import { parseExplain, type ApprovalExplain } from './approvalExplain'
 import { ApiError, apiBase, usingFixtures } from './client'
 import type { ChatProgress, ChatRequest, ChatResponse } from './types'
 
@@ -45,6 +47,8 @@ export interface ChatApproval {
   request_id: string | null
   execution_generation: number | null
   timeout_s: number | null
+  /** The approval in plain words; null or missing = unknown. */
+  explain?: ApprovalExplain | null
 }
 
 /** `POST /api/chat/approval` 200 body. */
@@ -75,7 +79,9 @@ function parseData(data: string): Record<string, unknown> {
 
 function parseApproval(p: Record<string, unknown>): ChatApproval {
   const offered = Array.isArray(p.choices) ? p.choices : []
+  const explain = parseExplain(p.explain)
   return {
+    ...(explain ? { explain } : {}),
     run_id: str(p.run_id),
     command: str(p.command),
     description: str(p.description),
@@ -112,7 +118,7 @@ export async function streamChat(
     for await (const { event, data } of readEvents(res.body)) {
       const payload = parseData(data)
       if (event === 'done') return { reply: str(payload.reply), session_id: str(payload.session_id) }
-      if (event === 'error') throw new ChatStreamError(str(payload.error) || 'orchestrator stream failed')
+      if (event === 'error') throw new ChatStreamError(str(payload.error) || `${MASTER_CONTROL} stream failed`)
       if (event === 'progress') {
         started = true
         onUpdate({ kind: 'progress', progress: { tool: str(payload.tool), preview: str(payload.preview) } })

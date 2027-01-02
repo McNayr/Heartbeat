@@ -9,7 +9,8 @@
  *   `done` event. A stream that ends or breaks before `done` rejects, so the caller re-reads the run and re-attaches.
  * - Answers are normalised: a field a backend leaves out gets its contract default, extra fields pass through.
  */
-import { apiBase, fixtureResponse, usingFixtures } from './client'
+import { parseExplain } from './approvalExplain'
+import { apiBase, fetchRead, fixtureResponse, usingFixtures } from './client'
 import { readEvents } from './chatStream'
 import type {
   ChatMessage,
@@ -107,7 +108,9 @@ export function normalizeApproval(raw: unknown): ChatRunApproval | null {
   if (!raw || typeof raw !== 'object') return null
   const p = raw as Raw
   const offered = arr(p.choices)
+  const explain = parseExplain(p.explain)
   return {
+    ...(explain ? { explain } : {}),
     run_id: str(p.run_id),
     command: str(p.command),
     description: str(p.description),
@@ -227,7 +230,7 @@ async function call(method: 'GET' | 'POST', path: string, { body, missingMeansUn
   }
   let res: Response
   try {
-    res = await fetch(`${apiBase()}${path}`, {
+    res = await (method === 'GET' ? fetchRead : fetch)(`${apiBase()}${path}`, {
       method,
       headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),

@@ -1,21 +1,13 @@
 import { useState } from 'react'
 import { ShieldAlert } from 'lucide-react'
 import { ApiError } from '../../api/client'
-import { answerChatApproval, type ApprovalChoice, type ChatApproval } from '../../api/chatStream'
-import { cn } from '../../lib/cn'
+import { answerChatApproval, type ChatApproval } from '../../api/chatStream'
+import { MASTER_CONTROL } from '../../lib/names'
+import { ApprovalPrompt, type Offered } from '../approval/ApprovalPrompt'
 import { ElapsedSeconds } from './ElapsedSeconds'
 
-const LABEL: Record<ApprovalChoice, string> = {
-  once: 'Approve once',
-  session: 'Approve for this chat',
-  always: 'Always allow',
-  deny: 'Deny',
-}
-
-const OUTCOME: Record<ApprovalChoice, string> = {
+const OUTCOME: Record<Offered, string> = {
   once: 'Approved once',
-  session: 'Approved for this chat',
-  always: "Always allowed (added to the orchestrator's allowlist)",
   deny: 'Denied',
 }
 
@@ -35,12 +27,12 @@ function reason(e: unknown): string {
 }
 
 /** A pending orchestrator approval inside the live chat bubble: what Hermes wants to run, how long it
- * has waited, and one button per choice it offers. A click posts `POST /api/chat/approval`; the turn's
+ * has waited, and the shared ApprovalPrompt with the choices it offers. An answer posts `POST /api/chat/approval`; the turn's
  * stream carries on either way (Hermes denies the command itself once `approvals.timeout` runs out). */
 export function ApprovalCard({ approval, since }: { approval: ChatApproval; since: number }) {
   const [state, setState] = useState<CardState>({ phase: 'open' })
 
-  const answer = async (choice: ApprovalChoice) => {
+  const answer = async (choice: Offered) => {
     setState({ phase: 'posting' })
     try {
       await answerChatApproval(approval, choice)
@@ -63,53 +55,31 @@ export function ApprovalCard({ approval, since }: { approval: ChatApproval; sinc
         <span className="font-semibold">Approval needed</span>
         {state.phase !== 'settled' && (
           <span className="text-fg-3">
-            · waiting <ElapsedSeconds since={since} testId="approval-waiting" title="Time since the orchestrator asked" />
+            · waiting <ElapsedSeconds since={since} testId="approval-waiting" title={`Time since ${MASTER_CONTROL} asked`} />
             {approval.timeout_s != null && <> of {approval.timeout_s} s</>}
           </span>
         )}
       </div>
-      {approval.description && <p className="mt-1 text-fg-2">{approval.description}</p>}
-      {approval.command && (
-        <code className="mt-1 block whitespace-pre-wrap break-all rounded-md border border-line bg-black/30 px-2 py-1 font-mono text-[11.5px] text-fg">
-          {approval.command}
-        </code>
-      )}
-      {state.phase === 'settled' ? (
+      <div className="mt-1.5">
+        <ApprovalPrompt
+          explain={approval.explain}
+          command={approval.command || null}
+          detail={approval.description || null}
+          choices={approval.choices}
+          busy={state.phase === 'posting'}
+          answered={state.phase === 'settled'}
+          onChoose={(choice) => void answer(choice)}
+        />
+      </div>
+      {state.phase === 'settled' && (
         <p data-testid="approval-outcome" role="status" className="mt-1.5 font-medium text-fg">
           {state.message}
         </p>
-      ) : (
-        <>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {approval.choices.map((choice) => (
-              <button
-                key={choice}
-                type="button"
-                disabled={state.phase === 'posting'}
-                onClick={() => void answer(choice)}
-                title={choice === 'always' ? "Adds it to the orchestrator's allowlist" : undefined}
-                className={cn(
-                  'rounded-md border px-2 py-0.5 text-[11.5px] transition-colors duration-150 disabled:opacity-50',
-                  choice === 'deny'
-                    ? 'border-attention/40 text-fg-2 hover:bg-attention-soft hover:text-fg'
-                    : choice === 'once'
-                      ? 'border-accent/50 bg-accent-soft text-fg hover:border-accent'
-                      : 'border-line-strong text-fg-2 hover:text-fg',
-                )}
-              >
-                {LABEL[choice]}
-              </button>
-            ))}
-          </div>
-          {approval.choices.includes('always') && (
-            <p className="mt-1 text-[10.5px] text-fg-4">Always allow adds it to the orchestrator's allowlist.</p>
-          )}
-          {state.phase === 'failed' && (
-            <p role="alert" className="mt-1 text-[11.5px] text-attention">
-              {state.message}
-            </p>
-          )}
-        </>
+      )}
+      {state.phase === 'failed' && (
+        <p role="alert" className="mt-1 text-[11.5px] text-attention">
+          {state.message}
+        </p>
       )}
     </div>
   )

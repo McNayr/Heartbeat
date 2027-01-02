@@ -3,10 +3,23 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+
+_PATH = re.compile(r":?\s*(?<![\w.])~?/[^:\n]*")  # up to the next colon, so a path with spaces goes whole
+
+
+def without_paths(text: str) -> str:
+    """One of the app's own messages with any file path cut out."""
+    return _PATH.sub("", text)
+
+
+def safe_reason(exc: BaseException) -> str:
+    """What to say about an error without its text, which can carry a path or a record's content."""
+    return (exc.strerror if isinstance(exc, OSError) else None) or type(exc).__name__
 
 
 def now_iso() -> str:

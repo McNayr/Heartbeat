@@ -15,12 +15,28 @@ session's "Dangerous Command" panel with this one script, so the checks live in 
 
 No key is sent when any check fails; `hc send` (and its --force) is never used.
 
-Usage: scripts/approve.py <terminal> <once|session|always|deny> [--expect TEXT] [--json]
-  HC_BIN names the hc binary (default: hc on PATH, else ~/.local/bin/hc).
+Who may answer what: `session` and `always` are a standing yes, and only the CEO gives one. Of the agents
+(trust.caller reads the environment) only the orchestrator may answer `once`, and not her own prompt: the one in
+the terminal she runs in, or in the chat. Every other agent may only `deny`, and none can answer as the CEO. Every
+answer, and every refused attempt at more, is one line in approval-answers.jsonl (mode 600): {at, terminal, choice,
+by, claimed, via, outcome, preview, error}. `by` is the agent whenever one asks; `claimed` is the other name it
+gave, if any. outcome: answered, unconfirmed, error or refused. The log is opened before the key goes out: an
+answer that cannot be recorded is not sent.
+
+Usage: scripts/approve.py <terminal> <once|session|always|deny> [--expect TEXT] [--by WHO] [--via WHERE]
+                          [--from TERMINAL] [--json]
+  --by   who answers: ceo (the Console's buttons pass it) or a name in a-z, 0-9 and dashes. Default: the agent
+         whose shell this is, else cli. It is not a login.
+  --via  where the answer came from, such as console. Default: the agent, else cli.
+  --from the hc terminal that the agent in --by runs in (the Console passes it). In an agent's own shell
+         HC_TERMINAL_ID says so, whatever --from says.
+  HC_BIN names the hc binary (default: hc on PATH, else ~/.local/bin/hc). HEARTBEAT_APPROVALS_LOG names the log
+  (default: in the company folder when there is one, else in ~/.config/heartbeat-console).
 
 Exit codes: 0 answered · 1 unexpected error · 2 usage · 3 not waiting for an approval ·
 4 choice not offered · 5 no approval panel on screen · 6 --expect text not on the panel ·
-7 hc error · 8 key sent but the terminal still shows the prompt after the wait (check the pane).
+7 hc error · 8 key sent but the terminal still shows the prompt after the wait (check the pane) ·
+9 not allowed for this caller.
 --json prints {ok, terminal, choice, key, state_after, error, reason, offered}; `key` is set once a
 key went out. Stdlib only.
 """
@@ -28,6 +44,7 @@ key went out. Stdlib only.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -35,9 +52,25 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any, Callable, TextIO
 
+
+def _load(name: str) -> Any:
+    """A script beside this one, as a module (they are programs, not a package)."""
+    spec = importlib.util.spec_from_file_location(f"heartbeat_{name}", Path(__file__).resolve().parent / f"{name}.py")
+    assert spec is not None and spec.loader is not None, name
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+trust = _load("trust")
+
 CHOICES = ("once", "session", "always", "deny")
+STANDING = ("session", "always")  # a yes to commands nobody has seen yet: the CEO's alone
+CEO, CLI = trust.CEO, "cli"
+LOG_NAME = "approval-answers.jsonl"
 POLL_SECONDS = 6.0
 POLL_INTERVAL = 0.25
 HC_TIMEOUT = 10.0  # per hc call; `hc keys` waits until nobody has typed in the terminal for ~3 s
@@ -51,6 +84,7 @@ EXIT_NO_PANEL = 5
 EXIT_EXPECT_MISMATCH = 6
 EXIT_HC_ERROR = 7
 EXIT_UNCONFIRMED = 8
+EXIT_NOT_ALLOWED = 9
 REASONS = {
     EXIT_ERROR: "error",
     EXIT_USAGE: "usage",
@@ -60,6 +94,7 @@ REASONS = {
     EXIT_EXPECT_MISMATCH: "expect_mismatch",
     EXIT_HC_ERROR: "hc_error",
     EXIT_UNCONFIRMED: "unconfirmed",
+    EXIT_NOT_ALLOWED: "not_allowed",
 }
 
 # The panel Hermes' classic CLI paints (hermes_cli/cli_tui_mixin.py `_get_approval_display_fragments`,
@@ -86,14 +121,65 @@ class HcError(Exception):
 
 
 class Refusal(Exception):
-    def __init__(self, code: int, message: str) -> None:
+    def __init__(self, code: int, message: str, logged: str | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.logged = logged  # what the log of answers gets instead, when `message` quotes hc
+
+
+def _kind(exc: HcError) -> str:
+    """hc's error kind for the log of answers, never its text, which can quote a key."""
+    return exc.kind if re.fullmatch(r"[a-z_]{1,32}", exc.kind) else "error"
+
+
+# --------------------------------------------------------------------------- who answers, and the record of it
+
+
+def not_allowed(choice: str, by: str, claimed: str | None = None, hers: bool = False) -> str | None:
+    """Why this caller may not give this answer, or None. `hers`: the prompt is the orchestrator's own."""
+    if claimed == CEO:
+        return f"{by} cannot answer as the CEO; leave --by out and the answer is recorded as {by}'s"
+    if choice == "deny" or by in (CEO, CLI):
+        return None
+    once = by == trust.orchestrator() and not hers
+    if once and choice not in STANDING:
+        return None
+    whose = "the CEO" if choice in STANDING or hers else "the CEO or the orchestrator"
+    where = " on the orchestrator's own prompt" if hers else ""
+    return f"only {whose} may answer {choice!r}{where}; {by} may {'answer once or deny' if once else 'only deny'}"
+
+
+def is_own(facts: dict[str, Any], own: str | None) -> bool:
+    """Whether the answer comes from the terminal it is for, by whatever name that was called. If hc does not say: yes."""
+    address = str(facts.get("address") or own)
+    return own is not None and address.rpartition("/")[2] == own.rpartition("/")[2]
+
+
+def answers_log(company: Path | None = None) -> Path:
+    """Where answers are recorded: $HEARTBEAT_APPROVALS_LOG, else the company folder, else the Console's own."""
+    if os.environ.get("HEARTBEAT_APPROVALS_LOG"):
+        return Path(os.environ["HEARTBEAT_APPROVALS_LOG"]).expanduser()
+    return trust.log_path(LOG_NAME, company or _load("company").company_dir())
+
+
+def open_log(company: Path | None = None) -> TextIO:
+    """The log, opened before anything is sent: no answer without a place to record it."""
+    path = answers_log(company)
+    try:
+        return trust.open_log(path)
+    except OSError as exc:
+        raise Refusal(EXIT_ERROR, f"cannot open the log of answers {path} ({exc.strerror or exc}); nothing was sent") from exc
 
 
 def resolve_hc() -> str:
     return os.environ.get("HC_BIN") or shutil.which("hc") or os.path.expanduser("~/.local/bin/hc")
+
+
+def _cut(text: str, limit: int) -> str:
+    """``text`` in at most ``limit`` characters, ending in "…" when some was dropped: by it the Console knows a gateway
+    key that was cut short, and takes the piece out."""
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _hc_error(what: str, returncode: int, stderr: str) -> HcError:
@@ -103,8 +189,8 @@ def _hc_error(what: str, returncode: int, stderr: str) -> HcError:
     except (ValueError, AttributeError):
         err = None
     if isinstance(err, dict) and err.get("message"):
-        return HcError(str(err.get("kind") or "error"), str(err["message"]))
-    return HcError("error", f"{what} exited {returncode}: {stderr.strip()[:300] or 'no message'}")
+        return HcError(str(err.get("kind") or "error"), _cut(trust.shown_output(str(err["message"])), 300))
+    return HcError("error", f"{what} exited {returncode}: {_cut(trust.shown_output(stderr.strip()), 300) or 'no message'}")
 
 
 class Hc:
@@ -128,7 +214,7 @@ class Hc:
         try:
             return json.loads(done.stdout)
         except ValueError as exc:
-            raise HcError("bad_output", f"{what} printed no JSON: {(done.stdout or '').strip()[:200]!r}") from exc
+            raise HcError("bad_output", f"{what} printed no JSON: {_cut(trust.shown_output((done.stdout or '').strip()), 200)!r}") from exc
 
     def get(self, terminal: str) -> dict[str, Any]:
         return self._json("get", terminal, "--json")
@@ -266,18 +352,63 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("terminal", help="hc terminal: t7, a name, or machine/t7")
     parser.add_argument("choice", help="once | session | always | deny")
     parser.add_argument("--expect", default=None, help="text that must be on the approval panel")
+    parser.add_argument("--by", default=None, help="who answers: ceo, or a name (default: the agent running this, else cli)")
+    parser.add_argument("--via", default=None, help="where the answer came from (default: the agent, else cli)")
+    parser.add_argument("--from", dest="own", metavar="TERMINAL", default=None, help="the hc terminal the agent named by --by runs in")
     parser.add_argument("--json", action="store_true", help="print the result as JSON")
     args = parser.parse_args(argv)
     if args.choice not in CHOICES:
         raise _Usage(f"choice must be one of {', '.join(CHOICES)} (got {args.choice!r})")
     if not TERMINAL_RE.match(args.terminal):
         raise _Usage(f"not an hc terminal id: {args.terminal!r}")
+    for option in ("by", "via"):
+        value = getattr(args, option)
+        if value is not None and not trust.NAME_RE.match(value):
+            raise _Usage(f"--{option} takes a name in a-z, 0-9 and dashes (got {value!r})")
+    if args.own is not None and not TERMINAL_RE.match(args.own):
+        raise _Usage(f"--from takes an hc terminal id (got {args.own!r})")
+    agent = trust.caller()
+    if agent:
+        args.own = os.environ.get("HC_TERMINAL_ID") or args.own
+    args.claimed = args.by if agent and args.by != agent else None
+    args.by = agent or args.by or CLI
+    args.via = args.via or agent or CLI
     return args
 
 
-def answer(args: argparse.Namespace, hc: Any, sleep: Callable[[float], None], clock: Callable[[], float], result: dict[str, Any]) -> int:
+class Record:
+    """This call's line in the log of answers: opened before the key goes out, written once the outcome is known."""
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.args = args
+        self.log: TextIO | None = None
+        self.preview: str | None = None
+
+    def open(self, command: str | None = None) -> None:
+        self.log = open_log()
+        self.preview = trust.preview(command) if command else None
+
+    def write(self, outcome: str, error: str | None) -> None:
+        if self.log is None:
+            return
+        with self.log:
+            trust.write_row(self.log, terminal=self.args.terminal, choice=self.args.choice, by=self.args.by, claimed=self.args.claimed,
+                            via=self.args.via, outcome=outcome, preview=self.preview, error=error)
+
+
+def _check_allowed(args: argparse.Namespace, record: Record, own: bool = False) -> None:
+    refusal = not_allowed(args.choice, args.by, args.claimed, hers=own)
+    if refusal:
+        record.open()
+        raise Refusal(EXIT_NOT_ALLOWED, refusal)
+
+
+def answer(args: argparse.Namespace, hc: Any, sleep: Callable[[float], None], clock: Callable[[], float], result: dict[str, Any],
+           record: Record) -> int:
     terminal, choice = args.terminal, args.choice
+    _check_allowed(args, record)  # before the terminal is even looked at
     before = _get(hc, terminal)
+    _check_allowed(args, record, own=is_own(before, args.own))
     _check_waiting(terminal, before)
     panel = parse_panel(hc.read(terminal))
     if panel is None:
@@ -292,6 +423,7 @@ def answer(args: argparse.Namespace, hc: Any, sleep: Callable[[float], None], cl
     _check_waiting(terminal, now)
     if _status(now)[1:] != _status(before)[1:]:
         raise Refusal(EXIT_NOT_WAITING, f"{terminal}'s prompt changed while it was checked; nothing was sent")
+    record.open(panel.command)
     result["key"] = key
     hc.keys(terminal, key)
     return _confirm(hc, terminal, before, sleep, clock, result)
@@ -302,13 +434,13 @@ def _confirm(hc: Any, terminal: str, before: dict[str, Any], sleep: Callable[[fl
     report (the next prompt). hc errors meanwhile are retried until the deadline."""
     _state, kind0, msg0, ms0 = _status(before)
     deadline = clock() + POLL_SECONDS
-    last_error = None
+    last_error: HcError | None = None
     while clock() < deadline:
         sleep(POLL_INTERVAL)
         try:
             facts = hc.get(terminal)
         except HcError as exc:
-            last_error = exc.message
+            last_error = exc
             continue
         state, kind, msg, ms = _status(facts)
         if facts.get("state") == "finished":
@@ -319,8 +451,11 @@ def _confirm(hc: Any, terminal: str, before: dict[str, Any], sleep: Callable[[fl
             return EXIT_OK
         result["state_after"] = state
         last_error = None
-    seen = f" (last hc error: {last_error})" if last_error else ""
-    raise Refusal(EXIT_UNCONFIRMED, f"pressed {result['key']} on {terminal}, but it still shows the prompt after {POLL_SECONDS:g} s{seen}; check the pane")
+    def said(error: str | None) -> str:
+        seen = f" (last hc error: {error})" if error else ""
+        return f"pressed {result['key']} on {terminal}, but it still shows the prompt after {POLL_SECONDS:g} s{seen}; check the pane"
+
+    raise Refusal(EXIT_UNCONFIRMED, said(last_error and last_error.message), logged=said(last_error and _kind(last_error)))
 
 
 def main(
@@ -337,20 +472,31 @@ def main(
         "ok": False, "terminal": None, "choice": None, "key": None,
         "state_after": None, "error": None, "reason": None, "offered": None,
     }
+    record: Record | None = None
+    logged: str | None = None  # the log's error, where it is not the result's
     try:
         args = _parse(raw)
         result.update(terminal=args.terminal, choice=args.choice)
-        code = answer(args, hc or Hc(), sleep, clock, result)
+        record = Record(args)
+        code = answer(args, hc or Hc(), sleep, clock, result, record)
     except _Usage as exc:
         code, result["error"] = EXIT_USAGE, str(exc)
     except Refusal as exc:
-        code, result["error"] = exc.code, exc.message
+        code, result["error"], logged = exc.code, exc.message, exc.logged
     except HcError as exc:
         sent = "; the key may have been sent, check the pane" if result["key"] else ""
         code, result["error"] = EXIT_HC_ERROR, f"hc failed: {exc.message}{sent}"
+        logged = f"hc failed: {_kind(exc)}{sent}"
     except Exception as exc:  # noqa: BLE001 - a result, never a traceback, for the Console and the orchestrator
         sent = f" after pressing {result['key']}; check the pane" if result["key"] else "; nothing was sent"
         code, result["error"] = EXIT_ERROR, f"unexpected {type(exc).__name__}: {exc}{sent}"
+    if record is not None:
+        try:
+            record.write({EXIT_OK: "answered", EXIT_NOT_ALLOWED: "refused", EXIT_UNCONFIRMED: "unconfirmed"}.get(code, "error"), logged or result["error"])
+        except OSError as exc:
+            what = f"pressed {result['key']} on {result['terminal']}" if result["key"] else result["error"]
+            code = EXIT_ERROR
+            result.update(ok=False, error=f"{what}, but this is not recorded: {exc.strerror or exc}")
     result["reason"] = REASONS.get(code)
     if as_json:
         print(json.dumps(result), file=out)

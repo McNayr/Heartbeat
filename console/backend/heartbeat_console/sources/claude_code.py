@@ -70,6 +70,14 @@ def message_text(message: Any) -> tuple[str, bool]:
     return "", False
 
 
+def _mtime(path: Path) -> float:
+    """The sort key: 0 for a transcript that cannot be looked at, such as one deleted since it was listed."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0
+
+
 class ClaudeCodeSource:
     def __init__(self, home: Path | str, process_lister: ProcessLister | None = None) -> None:
         self.home = Path(home)
@@ -98,7 +106,7 @@ class ClaudeCodeSource:
         except OSError:
             return files
         # newest first by mtime so a limit does not force parsing every transcript
-        files.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
+        files.sort(key=_mtime, reverse=True)
         return files
 
     def _parse(self, path: Path, with_tail: bool) -> dict[str, Any] | None:
@@ -153,8 +161,13 @@ class ClaudeCodeSource:
 
     # ------------------------------------------------------------------ history
     def _history_prompts(self) -> dict[str, str]:
+        return self._parse_cache.get(self.home / "history.jsonl", self._parse_history) or {}
+
+    @staticmethod
+    def _parse_history(path: Path) -> dict[str, str]:
+        """First prompt per session id. The file only grows, so it is read through the parse cache."""
         prompts: dict[str, str] = {}
-        for obj in util.iter_jsonl(self.home / "history.jsonl"):
+        for obj in util.iter_jsonl(path):
             sid = obj.get("sessionId")
             display = obj.get("display")
             if isinstance(sid, str) and isinstance(display, str) and display.strip() and sid not in prompts:
