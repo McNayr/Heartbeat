@@ -41,7 +41,17 @@ into the agent in step 3.
   sudo apt update && sudo apt install -y git curl
   ```
 
-**2. Install one AI agent.** With a ChatGPT plan, install Codex:
+**2. Get an AI agent.** One is enough, and having both is fine.
+
+- **Already have Codex, Claude Code or both in your terminal?** Install nothing.
+  Open the one you want to use now by typing `codex` or `claude`, and go to
+  step 3. You set Heartbeat up once, and both can use it. If you see
+  `command not found`, use the matching install line below, even if you already
+  have the app. On Windows, do the same inside Ubuntu if your agent is only on
+  the Windows side.
+- **Have neither?** Install the one that matches your plan.
+
+With a ChatGPT plan, install Codex:
 
 ```bash
 curl -fsSL https://chatgpt.com/codex/install.sh | sh
@@ -68,6 +78,9 @@ it did not explain.
 **4. Start.** Open a new terminal and type `hb`. Tell the agent what you want to
 make. Say "close out" when you are done, and it remembers where you stopped.
 `hb console` opens the Console in your browser.
+
+With both agents installed, `hb` opens Codex. Type `hb claude` for Claude Code,
+or [make it your default](#both-agents).
 
 Stuck? The same steps with more help are in [Get started](#get-started), and
 fixes are in [Troubleshooting](#troubleshooting). Already have Heartbeat? Type
@@ -580,6 +593,23 @@ agent.
 use Claude Code; if you pay for ChatGPT, use Codex. Hermes works with many
 providers, and the orchestrator needs it. You can install more than one;
 `hb claude`, `hb codex` or `hb hermes` picks which one opens.
+
+<a id="both-agents"></a>
+**I have both Codex and Claude Code. What happens?** They share the same
+Heartbeat files, so you can stop in one and go on in the other: say "close out"
+first, then open the other. Use one at a time on the same project.
+
+- **You:** `hb` opens Codex when both are installed. To make it Claude Code, run
+  this once, then open a new terminal:
+
+  ```bash
+  echo 'export HEARTBEAT_AGENT=claude' >> ~/.bashrc
+  ```
+
+  On a Mac, write `~/.zshrc` instead of `~/.bashrc`.
+- **Staff jobs in the Console** are the other way round: they use Claude Code
+  when both are installed. To make them use Codex, tell your agent: "Set
+  staff_runtime to codex in console/config/runtimes.json."
 
 **Does it work on Windows?** It is designed to, inside WSL (Ubuntu), with the
 steps in [Windows, step by step](#windows-step-by-step). The Console opens in
