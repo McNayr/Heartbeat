@@ -1,13 +1,14 @@
 import { useMemo } from 'react'
 import { GitBranch, LayoutGrid, ShieldCheck } from 'lucide-react'
-import { useBoard, usePortfolio } from '../api/queries'
+import { KEEP_READING, useBoard, usePortfolio } from '../api/queries'
 import type { Project, ProjectStatus } from '../api/types'
 import { UnreadBoards } from '../components/board/UnreadBoards'
+import { FirstRead } from '../components/page/FirstRead'
 import { useReadingOld } from '../components/page/Freshness'
 import { Problem } from '../components/page/Problem'
 import { BLOCKED_UNKNOWN, PORTFOLIO_OLD_MS, blockedAtLeast, blockedByProject, projectCardsUnknown, unreadBoards } from '../components/shell/boardUnread'
 import { Chip } from '../components/ui/Chip'
-import { EmptyState, ErrorState, LoadingState } from '../components/ui/EmptyState'
+import { EmptyState } from '../components/ui/EmptyState'
 import { Tabs } from '../components/ui/Tabs'
 import { cn } from '../lib/cn'
 import { matchesSearch } from '../lib/search'
@@ -153,10 +154,7 @@ export function ProjectsView() {
   const blockedBySlug = useMemo(() => blockedByProject(board.data?.tasks ?? []), [board.data])
   const unknown = projectCardsUnknown(board, boardAge.old)
 
-  if (portfolio.isLoading) return <LoadingState className="p-6" label="Loading portfolio…" />
-  if (portfolio.isError && !portfolio.data) return <ErrorState error={portfolio.error} what="the portfolio" className="m-6" />
-
-  return (
+  const page = (
     <section aria-label="Projects view" className="flex size-full flex-col">
       <div className="flex items-center gap-3 border-b border-line px-5 py-2.5">
         <h1 className="text-[14px] font-semibold tracking-[-0.01em] text-fg">Projects</h1>
@@ -178,7 +176,7 @@ export function ProjectsView() {
       </div>
       {board.isError && !board.data && (
         <div className="px-5 pt-3">
-          <Problem what="Could not read the cards." error={board.error} onRetry={() => void board.refetch()} />
+          <Problem what="Could not read the cards." error={board.error} onRetry={() => board.refetch(KEEP_READING)} />
         </div>
       )}
       <UnreadBoards boards={unreadBoards(board.data)} className="mx-5 mt-3" />
@@ -219,4 +217,7 @@ export function ProjectsView() {
       </div>
     </section>
   )
+  // Offline, the page keeps its header and filters, and says there itself that nothing was read.
+  if (!portfolio.data) return <FirstRead read={portfolio} what="the portfolio" label="Loading portfolio…" page offline={page} />
+  return page
 }

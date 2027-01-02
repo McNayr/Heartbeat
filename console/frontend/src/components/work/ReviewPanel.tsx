@@ -1,6 +1,7 @@
 /**
- * ReviewPanel: the list behind "5 are waiting to be checked". OwnReviewPanel: jobs only you review that nobody
- * escalated, which the verdict list does not hold.
+ * ReviewPanel: the list behind "5 are waiting to be checked". ClosedPanel and UnsurePanel: the lists behind the
+ * closed-without-a-verdict and the "can't tell" counts. OwnReviewPanel: jobs only you review that nobody escalated,
+ * which the verdict list does not hold.
  */
 import { useState } from 'react'
 import type { BoardTask } from '../../api/types'
@@ -8,13 +9,30 @@ import { useUrlPatch } from '../../lib/urlState'
 import { MORE, Panel } from '../today/Panel'
 import { plainTitle } from '../today/plain'
 import { JobPanel } from './JobPanel'
-import type { OwnReview } from './workModel'
+import { jobPhrase, type OwnReview } from './workModel'
 
 const OWN_LIMIT = 3
 
 export function ReviewPanel({ tasks }: { tasks: BoardTask[] }) {
   if (tasks.length === 0) return null
   return <JobPanel label="Waiting to be checked" title={`${tasks.length} ${tasks.length === 1 ? 'is' : 'are'} waiting to be checked`} tasks={tasks} />
+}
+
+/** The card's own phrase can say "waiting for review", which a closed job is not: only a failure's words are kept. */
+const closedWords = (task: BoardTask): BoardTask => ({
+  ...task,
+  summary: (task.status === 'triage' && jobPhrase(task)) || 'Closed without a review verdict',
+})
+
+export function ClosedPanel({ tasks }: { tasks: BoardTask[] }) {
+  if (tasks.length === 0) return null
+  return <JobPanel label="Closed without a review" title={`${tasks.length} closed without a review verdict`} tasks={tasks.map(closedWords)} />
+}
+
+export function UnsurePanel({ tasks }: { tasks: BoardTask[] }) {
+  if (tasks.length === 0) return null
+  const unsaid = tasks.map((task) => ({ ...task, summary: 'Not known whether it still waits' }))
+  return <JobPanel label="Not known" title={`${tasks.length} may or may not still wait`} tasks={unsaid} />
 }
 
 export function OwnReviewPanel({ reviews }: { reviews: OwnReview[] }) {

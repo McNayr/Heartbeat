@@ -12,6 +12,7 @@ import { initials, roomColour } from '../office/office'
 import { Freshness, useReadingOld } from '../page/Freshness'
 import { OfflineLine } from '../page/OfflineLine'
 import { LoadingState } from '../ui/EmptyState'
+import { NoAnswerLine } from '../ui/NoAnswer'
 import { useFeed, type FeedPage, type FeedPerson, type FeedPost } from './api'
 import { replyTo } from './reply'
 
@@ -106,6 +107,7 @@ function FirstRead({ feed, retryLabel }: { feed: ReturnType<typeof useFeed>; ret
   return (
     <div role="alert" className="flex flex-col items-start gap-2 px-4 pb-3 text-[12.5px] text-fg-2">
       <p>Could not read the team feed.</p>
+      <NoAnswerLine error={failed} />
       <button type="button" className={BUTTON} onClick={() => void feed.refetch()}>
         {retryLabel}
       </button>

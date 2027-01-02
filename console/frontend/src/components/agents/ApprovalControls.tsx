@@ -5,7 +5,9 @@ import { APPROVAL_CHOICES, postAgentApproval, type ApprovalOutcome } from '../..
 import { qk } from '../../api/queries'
 import type { HerdrAgent } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { isNoAnswer, rawText, sendWords } from '../../lib/noAnswer'
 import { ApprovalPrompt, type Offered } from '../approval/ApprovalPrompt'
+import { RawDetail } from '../ui/NoAnswer'
 
 const ANSWERED: Record<Offered, string> = {
   once: 'Approved once',
@@ -32,11 +34,13 @@ interface Answer {
   activity: string | null
   outcome?: ApprovalOutcome
   error?: string
+  /** Nothing answered: the key may or may not have gone out. */
+  lost?: boolean
 }
 
-function describe(answer: Answer): { ok: boolean; text: string } {
+function describe(answer: Answer): { ok: boolean; text: string; raw?: string } {
   if (answer.error === OFFLINE) return { ok: false, text: OFFLINE }
-  if (answer.error != null) return { ok: false, text: `Could not reach the Console backend: ${answer.error}` }
+  if (answer.error != null) return answer.lost ? { ok: false, text: sendWords('your answer'), raw: answer.error } : { ok: false, text: answer.error }
   const { status, result } = answer.outcome!
   if (!result.ok) return { ok: false, text: result.error ?? `HTTP ${status}` }
   return { ok: true, text: [ANSWERED[answer.choice], result.key && `pressed ${result.key}`, result.state_after && `now ${result.state_after}`].filter(Boolean).join(' · ') }
@@ -57,7 +61,7 @@ export function ApprovalControls({ agent, onAnswered, disabled = false }: { agen
     networkMode: 'always',
     mutationFn: (choice: Offered) => (onlineManager.isOnline() ? postAgentApproval(agent.id, { choice, expect: activity ?? undefined }) : Promise.reject(new Error(OFFLINE))),
     onSuccess: (outcome, choice) => setAnswer({ choice, activity, outcome }),
-    onError: (err, choice) => setAnswer({ choice, activity, error: err instanceof Error ? err.message : String(err) }),
+    onError: (err, choice) => setAnswer({ choice, activity, error: rawText(err), lost: isNoAnswer(err) }),
     onSettled: () => {
       onAnswered?.()
       return qc.invalidateQueries({ queryKey: qk.agents })
@@ -98,9 +102,10 @@ export function ApprovalControls({ agent, onAnswered, disabled = false }: { agen
         </div>
       )}
       {shown && (
-        <p data-testid="approval-result" data-ok={String(shown.ok)} role={shown.ok ? 'status' : 'alert'} className={cn('px-1 text-[11.5px]', shown.ok ? 'text-active' : 'text-attention')}>
-          {shown.text}
-        </p>
+        <div data-testid="approval-result" data-ok={String(shown.ok)} role={shown.ok ? 'status' : 'alert'} className={cn('px-1 text-[11.5px]', shown.ok ? 'text-active' : 'text-attention')}>
+          <p>{shown.text}</p>
+          {shown.raw && <RawDetail text={shown.raw} />}
+        </div>
       )}
     </div>
   )

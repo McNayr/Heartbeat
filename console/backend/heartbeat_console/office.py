@@ -606,6 +606,12 @@ def _events(ledger: list[dict[str, Any]], staff_jobs: list[dict[str, Any]], name
     co = company()
     at_work = {**names, chief: approval_risks.MASTER_CONTROL} if chief else names
     events: list[tuple[float, dict[str, Any]]] = []
+
+    # a ledger event is worded, and so masked, only once it is known to be among the newest `limit`
+    def worded(template: str, e: dict[str, Any], name: Any, reviewer: str | None) -> str:
+        return template.format(name=name, reason=_shown(e.get("reason")) or "no reason given",
+                               title=e.get("title") or "staff", reviewer=reviewer, escalate=_shown(e.get("escalate")))
+
     for e in ledger:
         kind, name = e.get("event"), e.get("name") or names.get(str(e.get("slug")), e.get("slug") or "Someone")
         if kind == "renamed":
@@ -625,8 +631,7 @@ def _events(ledger: list[dict[str, Any]], staff_jobs: list[dict[str, Any]], name
             template = EVENT_TEXT.get(str(kind))
         if not template:
             continue
-        text = template.format(name=name, reason=_shown(e.get("reason")) or "no reason given", title=e.get("title") or "staff",
-                               reviewer=reviewer, escalate=_shown(e.get("escalate")))
+        text = functools.partial(worded, template, e, name, reviewer)
         events.append((co.parse_iso(e.get("at")) or 0.0, {"at": e.get("at"), "text": text, "slug": e.get("slug"), "by": by}))
     for job in staff_jobs:
         name = at_work.get(str(job.get("employee")), str(job.get("employee")))
@@ -639,7 +644,7 @@ def _events(ledger: list[dict[str, Any]], staff_jobs: list[dict[str, Any]], name
             events.append((co.parse_iso(job["finished_at"]) or 0.0,
                            {"at": job["finished_at"], "text": text, "slug": job.get("employee"), "by": None}))
     events.sort(key=lambda pair: pair[0], reverse=True)
-    return [e for _ts, e in events[:limit]]
+    return [{**e, "text": e["text"]()} if callable(e["text"]) else e for _ts, e in events[:limit]]
 
 
 @read_once

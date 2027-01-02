@@ -159,14 +159,33 @@ class ClaudeCodeSource:
             "_tail": tail,
         }
 
+    def _listed(self, path: Path) -> dict[str, Any] | None:
+        """A transcript's line in the list, kept by the parse cache."""
+
+        def parse(p: Path) -> dict[str, Any] | None:
+            # `iter_jsonl` gives nothing for a file it cannot open: raise, so that the cache keeps what it had
+            with open(p, "rb"):
+                pass
+            return self._parse(p, with_tail=False)
+
+        try:
+            return self._parse_cache.get(path, parse)
+        except OSError:
+            return None  # cannot be read, and nothing kept still holds
+
     # ------------------------------------------------------------------ history
     def _history_prompts(self) -> dict[str, str]:
-        return self._parse_cache.get(self.home / "history.jsonl", self._parse_history) or {}
+        try:
+            return self._parse_cache.get(self.home / "history.jsonl", self._parse_history) or {}
+        except OSError:
+            return {}
 
     @staticmethod
     def _parse_history(path: Path) -> dict[str, str]:
         """First prompt per session id. The file only grows, so it is read through the parse cache."""
         prompts: dict[str, str] = {}
+        with open(path, "rb"):  # as in `_listed`: unreadable is not empty
+            pass
         for obj in util.iter_jsonl(path):
             sid = obj.get("sessionId")
             display = obj.get("display")
@@ -194,7 +213,7 @@ class ClaudeCodeSource:
         limit = max(1, min(int(limit), 500))
         parsed: list[dict[str, Any]] = []
         for path in self._session_files()[: limit * 2]:
-            item = self._parse_cache.get(path, lambda p: self._parse(p, with_tail=False))
+            item = self._listed(path)
             if item:
                 item.pop("_tail", None)
                 parsed.append(item)

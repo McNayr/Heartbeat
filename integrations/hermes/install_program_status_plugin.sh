@@ -63,8 +63,8 @@ printf 'Installed program-status plugin to: %s\n' "$DEST"
 
 enabled=no; passthrough=no
 if [ -f "$CONFIG" ]; then
-  grep -Eq '^\s*-\s*program-status\s*$' "$CONFIG" && enabled=yes
-  grep -Eq 'client_env_passthrough:.*PROGRAM_STATUS_TTY|^\s*-\s*PROGRAM_STATUS_TTY\s*$' "$CONFIG" && passthrough=yes
+  grep -Eq '^[[:space:]]*-[[:space:]]*program-status[[:space:]]*$' "$CONFIG" && enabled=yes
+  grep -Eq 'client_env_passthrough:.*PROGRAM_STATUS_TTY|^[[:space:]]*-[[:space:]]*PROGRAM_STATUS_TTY[[:space:]]*$' "$CONFIG" && passthrough=yes
 fi
 cat <<EOF
 

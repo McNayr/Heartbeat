@@ -1,7 +1,7 @@
 /**
  * What the Work page counts. Each job is counted once, matched by job name, in this order: your decision, blocked,
  * waiting to be checked, being built. Blocked, waiting and building come from /api/board; your decisions from
- * /api/office.
+ * /api/office. A job that is over (its `follow_up`) waits for nobody and is in none of those.
  */
 import type { BoardResponse, BoardTask, Office } from '../../api/types'
 import { parseTs } from '../../lib/time'
@@ -23,8 +23,13 @@ export interface WorkGroups {
   blocked: BoardTask[]
   waiting: BoardTask[]
   building: BoardTask[]
-  /** Finished work that was sent back and not restarted: neither blocked nor waiting to be checked. */
+  /** Sent back with no `follow_up`: neither blocked nor waiting to be checked. A later job under the next name gives
+   * one, by the name only, so the Board still shows that card in Review (board_jobs.py). */
   sentBack: number
+  /** Closed with no verdict and nothing after it: not done, and nobody is checking it. */
+  closed: BoardTask[]
+  /** What says whether these still wait could not be read. */
+  unsure: BoardTask[]
 }
 
 /** A staff job's card is `dispatch:<job name>`; any other card is only itself. */
@@ -61,15 +66,18 @@ export function groupWork(board: BoardResponse | undefined, office: Office | und
     seen.add(key)
     return true
   })
-  const review = tasks.filter((t) => t.status === 'review')
+  const waits = tasks.filter((t) => !t.follow_up)
+  const review = waits.filter((t) => t.status === 'review')
   const sentBack = review.filter((t) => jobPhrase(t)?.startsWith('Sent back'))
   return {
     decisions: [...decisions],
     own: [...own.values()],
-    blocked: tasks.filter((t) => t.status === 'blocked' || t.status === 'triage').sort(oldestFirst),
+    blocked: waits.filter((t) => t.status === 'blocked' || t.status === 'triage').sort(oldestFirst),
     waiting: review.filter((t) => !sentBack.includes(t)).sort(oldestFirst),
     building: tasks.filter((t) => t.status === 'running').sort(newestFirst),
     sentBack: sentBack.length,
+    closed: tasks.filter((t) => t.follow_up === 'closed_unreviewed').sort(newestFirst),
+    unsure: tasks.filter((t) => t.follow_up === 'unknown').sort(oldestFirst),
   }
 }
 

@@ -1,6 +1,7 @@
 /** Small pieces the live views share: note links, cell values, "Open in Obsidian", vault images. */
 import { useState, type ReactNode } from 'react'
 import { ApiError } from '../../../api/client'
+import { isNoAnswer } from '../../../lib/noAnswer'
 import { imageUrl, obsidianUrl, useAttachment, useViews, type Cell } from './api'
 
 export type Open = (path: string, heading?: string | null) => void
@@ -95,7 +96,8 @@ export function VaultImage({ target, from, alt }: { target: string; from: string
   const [name, size] = target.split('|')
   const found = useAttachment(name, from)
   const [broken, setBroken] = useState(false)
-  if (found.isError || broken) {
+  // A picture already found stays through a restart.
+  if ((found.isError && !(found.data && isNoAnswer(found.error))) || broken) {
     return (
       <span className="inline-flex flex-wrap items-center gap-2">
         <Note>

@@ -4,7 +4,7 @@
  */
 import { AlertTriangle, ListTree } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { useOffice } from '../../api/queries'
+import { KEEP_READING, useOffice } from '../../api/queries'
 import { cn } from '../../lib/cn'
 import { herdrTone } from '../../lib/status'
 import { useFirstReadError } from '../../lib/keptError'
@@ -202,7 +202,7 @@ export function RunsTab({ search }: { search: string }) {
         failed={runs.isError}
         paused={runs.fetchStatus === 'paused'}
         old={age.old}
-        onRetry={() => void runs.refetch()}
+        onRetry={() => runs.refetch(KEEP_READING)}
       />
       {unread.length > 0 && (
         <ul data-testid="runs-unread" className="rounded-md border border-unranked/30 px-3 py-2 text-[12px] text-fg-2">

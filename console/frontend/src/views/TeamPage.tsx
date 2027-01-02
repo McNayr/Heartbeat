@@ -5,7 +5,7 @@
  * card (with `report=1`, the job's report).
  */
 import { useSearchParams } from 'react-router'
-import { useAgents, useOffice, useToday } from '../api/queries'
+import { KEEP_READING, useAgents, useOffice, useToday } from '../api/queries'
 import { AgentSwimlanes } from '../components/activity/swimlanes/AgentSwimlanes'
 import { TeamFeed } from '../components/feed/TeamFeed'
 import { Handoffs } from '../components/handoffs/Handoffs'
@@ -54,7 +54,7 @@ function Now() {
     { what: 'the terminals', query: agents, failed: agentsFailed, old: agentsAge.aged },
     { what: 'the jobs', query: runs, failed: runsFailed, old: runsAge.aged },
   ]
-  const retry = () => sources.forEach((s) => void s.query.refetch())
+  const retry = () => Promise.allSettled(sources.map((s) => s.query.refetch(KEEP_READING)))
   const pending = sources.some((s) => !s.query.data && !s.failed)
   // The error itself, so that "nothing answered" is still told apart from a refusal.
   const failed: Unread[] = sources.flatMap((s) => (!s.query.data && s.failed ? [{ what: s.what, error: s.failed }] : []))
@@ -128,7 +128,7 @@ function History() {
       <div className="mx-auto max-w-[820px] space-y-3">
         {/* What may need a response comes first; the feed grows, so it comes last. */}
         <SystemChecks retryLabel="Try reading the checks again" />
-        {failed && <Problem what="Could not read the check-ins and tests." error={failed} onRetry={() => void today.refetch()} />}
+        {failed && <Problem what="Could not read the check-ins and tests." error={failed} onRetry={() => today.refetch(KEEP_READING)} />}
         {!data && !failed && (today.fetchStatus === 'paused' ? <OfflineLine /> : <LoadingState label="Reading…" />)}
         {data && (
           <>

@@ -8,7 +8,8 @@ What reached him, over the last days (whole local days, today included):
 * approvals: prompts of staff jobs that the policy left unanswered (``approvals.jsonl``), prompts he answered himself
   (``approve.py``'s log of answers), and jobs a reviewer escalated to him (the ledger). The same prompt judged again
   counts once until an answer to it succeeded, whoever gave it, or another prompt was judged in its terminal. A prompt
-  he answered by typing in its own terminal leaves no record, and nor does a chat prompt that ran out unanswered.
+  he answered by typing in its own terminal leaves no record, and nor does a chat prompt that ran out unanswered, or a
+  staff prompt that ran out before anybody judged or answered it.
 * messages: the staff messages that ``staff_message.route`` sends to the CEO, by today's roster. A job's message and its
   escalated review are one alert. A question note and a message share no key, so one matter in both counts twice.
 
@@ -40,6 +41,7 @@ CAP = 3  # the plan's number of decisions a day
 DAYS = 7
 DAYS_MAX = 30
 SKEW_S = 60.0  # a record may be stamped this far ahead of the clock
+RETRY_S = 3600.0  # an answer of his this long after one that failed is no retry, but the answer to a new prompt
 LANES = ("now", "today", "digest", "silent")
 FEED_WORDS = {"roster": "the team list", "reports": "job reports"}  # feed.py's names for its sources
 
@@ -75,8 +77,11 @@ def question_lane(priority: str, due: str, asked: date) -> Placed:
     return "now", "Cannot be placed: its priority is not one we know."
 
 
-def message_lane(message: dict[str, Any] | None, code: int | None) -> Placed:
-    """`message` is staff_message.py's, None for a report without a readable one; `code` the job's exit code, if any."""
+def message_lane(message: dict[str, Any] | None, code: int | None, session: bool) -> Placed:
+    """`message` is staff_message.py's, None for a report without a readable one; `code` the job's exit code, if any.
+    An ended job without a code never finished, unless it is a `session`: those need not have one."""
+    if code is None and not session:
+        return "now", "Its job was closed before it finished, whatever the report says."
     if code not in (None, 0):
         return "now", "Its job stopped with an error, whatever the report says."
     if message is None:
@@ -168,13 +173,16 @@ class _Reached:
         vault = today._vault_brain(workspace)
         if vault is None:
             raise FileNotFoundError("scripts/vault_brain.py is not in the Heartbeat workspace")
-        brain = vault.Brain.from_config(workspace / "integrations" / "obsidian" / "vault_sync.json")
+        brain = today_overview._open_brain(vault, workspace)
         today_overview._check_question_notes(brain.path(vault.QUESTIONS))  # list_questions skips what it cannot open
         names = today.QuestionNames(workspace)
+        questions, refused = today_overview._list_questions(vault, brain, "all")
+        if refused:
+            self.unread.append("questions")
         settled = 0
-        for q in vault.list_questions(brain, status="all"):
+        for q in questions:
             rel = str(q["rel"])
-            front = vault.parse_frontmatter(brain.path(rel).read_text(encoding="utf-8", errors="replace"))
+            front = vault.parse_frontmatter(today_overview._note_text(brain.path(rel)))
             at = self._time(runs._epoch(front.get("asked")))
             if at is None and q.get("state") != "waiting":
                 settled += 1  # it may be years old: neither counted nor passed over in silence
@@ -213,8 +221,17 @@ class _Reached:
         rows += [(at, 1, row) for at, row in answers
                  if row.get("outcome") == "answered" or (row.get("by") == office.CEO and row.get("outcome") != "refused")]
         # terminal -> the prompt that waits there, and its item while that says "is waiting"
-        waiting: dict[str, tuple[tuple[str, str] | None, Item | None]] = {}
+        waiting: dict[str, tuple[tuple[str, str], Item | None]] = {}
+        failed: dict[str, float] = {}  # terminal -> when his last answer failed there, to a prompt nobody judged
         chats: set[tuple[str, str]] = set()
+
+        def gone(terminal: str) -> None:
+            """The prompt of this terminal is over: answered, or another one took its place."""
+            failed.pop(terminal, None)
+            _key, item = waiting.pop(terminal, (None, None))
+            if item:
+                item["title"] = f"{item['from']} was waiting for your OK"
+
         for index, (at, is_answer, row) in enumerate(sorted(rows, key=lambda entry: entry[:2])):
             terminal = str(row.get("terminal") or "").rpartition("/")[2]  # "local/t1f" in one log, "t1f" in the other
             his = row.get("by") == office.CEO
@@ -223,7 +240,7 @@ class _Reached:
                 key = (name, str(prompt or index))  # without a fingerprint nothing says that two are the same
                 if terminal in waiting and waiting[terminal][0] == key:
                     continue
-                waiting.pop(terminal, None)  # a terminal shows one prompt at a time: the one before is gone
+                gone(terminal)  # a terminal shows one prompt at a time
                 if row["verdict"] != "escalate":
                     continue
                 person = self.team.person(row.get("employee"))
@@ -239,12 +256,11 @@ class _Reached:
                               who=today.MASTER_CONTROL, opens="/chat")
             else:
                 if his and terminal not in waiting:
-                    self._add(f"prompt:{index}", "approval", "An agent was waiting for your OK", at, PROMPT)
-                    waiting[terminal] = (None, None)  # until an answer succeeds, his next one is a retry
+                    if terminal not in failed or at - failed[terminal] > RETRY_S:
+                        self._add(f"prompt:{index}", "approval", "An agent was waiting for your OK", at, PROMPT)
+                    failed[terminal] = at  # until an answer succeeds, his next one is a retry, for RETRY_S
                 if row.get("outcome") == "answered":
-                    _key, item = waiting.pop(terminal, (None, None))
-                    if item:
-                        item["title"] = f"{item['from']} was waiting for your OK"
+                    gone(terminal)
 
     def _reviews(self) -> None:
         co = office.company()
@@ -292,7 +308,8 @@ class _Reached:
             if feed._staff_message().route(org, str(job["employee"]), parsed)["to"] != office.CEO:
                 continue
             title = feed._clean(message["headline"]) if message else "A report without a readable message"
-            self._add(f"message:{name}", "message", title, at, message_lane(message, job.get("exit")),
+            self._add(f"message:{name}", "message", title, at,
+                      message_lane(message, job.get("exit"), job.get("mode") == "session"),
                       who=event.person["name"] if event.person else None, opens=self.team._job_link(name),
                       detail=feed._clean(message["want"]) if message else None,
                       blocked=bool(message) and message["kind"] == "blocked")

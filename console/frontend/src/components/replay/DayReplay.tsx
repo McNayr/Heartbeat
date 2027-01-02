@@ -7,6 +7,7 @@ import { Link } from 'react-router'
 import { Section } from '../chrome/Section'
 import { OfflineLine } from '../page/OfflineLine'
 import { LoadingState } from '../ui/EmptyState'
+import { NoAnswerLine } from '../ui/NoAnswer'
 import { useReplay, type ReplayDay, type ReplayPerson, type ReplaySegment } from './api'
 
 const BUTTON = 'rounded-md border border-line px-2.5 py-1 text-[12px] text-fg-2 hover:text-fg disabled:opacity-60'
@@ -209,6 +210,7 @@ function Replay() {
       {replay.isError && (
         <div role="alert" className="flex flex-col items-start gap-2 px-4 pb-3 text-[12.5px] text-fg-2">
           <p>Could not read that day.</p>
+          <NoAnswerLine error={replay.error} />
           <button type="button" className={BUTTON} onClick={() => void replay.refetch()}>
             Try reading the day again
           </button>

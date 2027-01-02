@@ -42,7 +42,7 @@ detect_heartbeat_runtime() {
   if [ -z "$ancestry" ] && command -v ps >/dev/null 2>&1; then
     local pid="$$" guard=0 row
     while [ "$pid" -gt 1 ] 2>/dev/null && [ "$guard" -lt 40 ]; do
-      row="$(ps -p "$pid" -o ppid=,comm=,args= 2>/dev/null || true)"
+      row="$(ps -p "$pid" -o ppid= -o comm= -o args= 2>/dev/null || true)"
       [ -n "$row" ] || break
       ancestry="$ancestry
 $row"

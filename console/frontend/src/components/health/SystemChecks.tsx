@@ -11,6 +11,7 @@ import { Freshness, useReadingOld } from '../page/Freshness'
 import { OfflineLine } from '../page/OfflineLine'
 import { Chip } from '../ui/Chip'
 import { LoadingState } from '../ui/EmptyState'
+import { NoAnswerLine } from '../ui/NoAnswer'
 import { useChecks, type Check, type ChecksResponse, type CheckStatus } from './api'
 
 const LABEL: Record<CheckStatus, string> = {
@@ -124,7 +125,7 @@ function TryAgain({ label, onRetry }: { label: string; onRetry: () => void }) {
 export function SystemChecks({ retryLabel = 'Try again' }: { retryLabel?: string }) {
   const query = useChecks()
   const data = query.data
-  const retry = () => void query.refetch()
+  const retry = () => query.refetch()
   const failed = query.isError
   const firstError = useFirstReadError(query)
   // No settling time here: an old reading is never green, not even for a moment.
@@ -140,6 +141,7 @@ export function SystemChecks({ retryLabel = 'Try again' }: { retryLabel?: string
       {!data && firstError && (
         <div role="alert">
           <p className="text-[13.5px] font-semibold text-fg">Could not read the checks.</p>
+          <NoAnswerLine error={firstError} />
           <TryAgain label={retryLabel} onRetry={retry} />
           <Details>{firstError instanceof Error ? firstError.message : firstError}</Details>
         </div>

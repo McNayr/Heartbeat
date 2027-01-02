@@ -19,9 +19,27 @@ the orchestrator runs it only on his word.
   company.py fire <slug> --reason TEXT [--stop-live] [--to SLUG] [--json]
   company.py hire <seat> --name NAME [--agent FILE] [--json]
   company.py reviewer <job> [--json]                      who reviews this job (their lead, by the org chart)
-  company.py review <job> accept|rework|override --by WHO [--note TEXT] [--commit ID] [--escalate REASON] [--json]
-                                                       records the branch and commit the job's folder is on
+  company.py review <job> accept|rework|override --by WHO [--note TEXT] [--commit ID] [--escalate REASON]
+                    [--tag WORD] [--json]              records the branch and commit the job's folder is on
+  company.py lessons [--json]                             the mistakes that come back (see below)
   company.py scorecard [<slug>] [--json]
+  company.py request --by SLUG --class R0..R4 --want TEXT --why TEXT (--undo TEXT | --irreversible)
+                     [--default TEXT] [--evidence TEXT] [--link KIND=VALUE] [--re ID] [--json]
+  company.py decide <id> approve|deny|return --by WHO --why TEXT [--link KIND=VALUE] [--json]
+  company.py escalate <id> --by WHO --why TEXT [--link KIND=VALUE] [--json]
+
+Requests and decisions: a request goes to the next person up the asker's reporting line (`next_level`; the board is
+passed over, and above the Chief of Staff is the CEO). Only whoever holds it, the Chief of Staff or the CEO decides
+or escalates it, never the asker. A class is approved no lower than: R1 a lead (tier middle), R2 a head (tier
+management), R3 the Chief of Staff, R4 the CEO (R0: a lead); anyone who may decide may deny or return. `return` sends
+it back for the asker to revise with --re, which may not lower the class; the second return at one level moves it up
+instead. A return by the CEO or the Chief of Staff of a request held below them makes them its holder, so the revision
+goes to them and the count starts again there; once the CEO has sent a request back, only the CEO approves it.
+A denial is final for every wording that request carried: the same words (`request_hash`: case, spacing and
+end punctuation apart) are refused from anyone. Other words for the same thing are not noticed. Nothing here acts on
+silence: a request stays pending until somebody decides it, and --default (what the asker does meanwhile) is taken
+only for a reversible R0, R1 or R2. All three refuse a missing or damaged ledger, which may have held a denial.
+`--by` is recorded as given, as for `review`: an R4 approval here is a record, not proof that the CEO gave it.
 
 Firing (the plan's protocol): the person is paused, which is saved with its own `paused` row before their jobs are
 looked up; their running jobs finish (their reports stay in the job folders) unless --stop-live closes them through
@@ -31,7 +49,9 @@ from the bench; the ledger records why. Nothing is deleted. A fire that is cut o
 The review chain: a finished job's reviewer is the holder of the seat the person reports to (a vacant seat passes
 it up); with nobody above, it is the Chief of Staff (Avery); the Chief of Staff's own job goes to the CEO. `review`
 is accepted only from that reviewer, the Chief of Staff or the CEO (--by ceo, which the Console's Office buttons
-pass), and never from the person whose job it is. Each ledger row records `by` and the job's `stage` after it:
+pass), and never from the person whose job it is. One more may send a job back, with a plain `rework` only (no
+`accept`, `override` or --escalate): someone on staff with a finished review job of that build (`read_the_build`).
+Each ledger row records `by` and the job's `stage` after it:
   awaiting_avery  a lead accepted; the Chief of Staff's accept closes it
   sent_back      rework, or a lead's override (the Chief of Staff's override and the CEO's close it)
   escalated      --escalate REASON, for hard gates (remote or production, money, accounts, deleting data, the
@@ -44,6 +64,11 @@ reviewer is the Chief of Staff). Rows written before stages existed read as clos
 sent_back, and the CEO's accepts, which do not place a job; rows from before --by read as `unknown`
 (`review_author`).
 `--by` is recorded as given: it is not a login.
+`--tag WORD` (a-z, 0-9 and dashes), on a `rework` only, names the kind of mistake that was sent back; the row keeps it
+as `tag`. `lessons` counts the `rework` rows of the last 14 days and lists each tag seen 3 times or more, with the
+lessons of LESSONS.md that carry the tag and what their `check` field says. A row without a tag is counted as
+untagged. It changes nothing, uses no model, and says "unknown" over a ledger that is missing, empty, damaged or cannot
+be opened, and for the coverage where LESSONS.md cannot be used.
 `review` records nothing over a damaged, missing or empty ledger, for anyone. Damage is a line that cannot be read, or
 a verdict row whose `stage` is none of the above; the refusal names the line and says how to repair it. `pause`,
 `resume`, `rename`, `hire` and `fire` change nothing over a ledger that is missing, empty or cannot be opened, since
@@ -76,7 +101,8 @@ Heartbeat workspace's company/):
   staff/<slug>.md   persona files: a preamble naming the person, title, manager and loyalty, then the
                     catalog agent file's body (the catalog file itself never changes)
   alumni/<slug>.md  retired persona files
-  ledger.jsonl      append-only events: founded, reopened, hired, fired, paused, resumed, reviewed (with `by`), renamed
+  ledger.jsonl      append-only events: founded, reopened, hired, fired, paused, resumed, reviewed (with `by`), renamed,
+                    requested, decided, escalated (each with `request`, the request's id)
   .name-later       `later` was said: the startup check does not ask for a name (no company yet)
 Personas come from the agent catalog ($HEARTBEAT_AGENT_CATALOG, else ~/.claude/agents). Staff jobs are
 dispatch.py jobs started with --as <slug> ($HEARTBEAT_DISPATCH_DIR, else ~/.hermes/cache/dispatch).
@@ -118,13 +144,20 @@ CHIEF_SEAT, CHIEF_PROFILE = "chief-of-staff", "orchestrator"
 AWAITING_LEAD, AWAITING_AVERY, SENT_BACK, ESCALATED, CLOSED = "awaiting_lead", "awaiting_avery", "sent_back", "escalated", "closed"
 STAGES = (AWAITING_LEAD, AWAITING_AVERY, SENT_BACK, ESCALATED, CLOSED)
 UNKNOWN_BY = "unknown"  # the author of a verdict recorded before --by existed
+RECUR_TIMES, RECUR_DAYS = 3, 14  # `lessons` lists a tag seen this often in this many days
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$")
 JOB_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 MAX_REASON = 500
 MAX_NAME = 60
+RISK_CLASSES = ("R0", "R1", "R2", "R3", "R4")  # as staff_message.py has them; a place in it is the class's rank
+DECISIONS = {"approve": "approved", "deny": "denied", "return": "returned"}  # a decision, and the state it leaves
+LINK_KINDS = ("job", "report", "transcript", "diff", "checks", "request", "outcome")
+RETURNS_BEFORE_UP = 2
+# the highest class a tier may approve; the Chief of Staff and the CEO are named apart (`approval_limit`)
+TIER_LIMIT = {"management": 2, "middle": 1}
 RECORD_AUTO = "HEARTBEAT_RECORD_AUTO"  # "1": the Console runs this script (office.py `_run`)
 # where a refusal sends a caller: the Office page's question, which only the CEO can answer
-ASK_ON_OFFICE_PAGE = ('Open the Office page in the Console and answer the question at the top: '
+ASK_ON_OFFICE_PAGE = ('Open the Office floor tab on the Console\'s Team page and answer the question at the top: '
                       '"Has your company recorded anything before?"')
 LATER_MARKER = ".name-later"  # in the company folder: "not now" to naming the business (no org.json yet)
 # the 30-seat starter company `init` copies: names and seats, no one's projects (docs/reference/company)
@@ -156,6 +189,15 @@ def _load_trust() -> Any:
 
 
 trust = _load_trust()
+
+
+def _load_dispatch() -> Any:
+    """scripts/dispatch.py beside this one, for its reader of LESSONS.md. Loaded only when asked for: it loads this one."""
+    spec = importlib.util.spec_from_file_location("company_dispatch", Path(__file__).resolve().with_name("dispatch.py"))
+    assert spec is not None and spec.loader is not None, "dispatch.py"
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 _ONE_READ: contextvars.ContextVar[dict[tuple[str, str], Any] | None] = contextvars.ContextVar("one_read", default=None)
@@ -235,11 +277,13 @@ def now_iso() -> str:
 
 
 def parse_iso(text: Any) -> float | None:
+    """A saved time as a timestamp; None when there is none, or it is unreadable: badly written, or a time that this
+    system cannot convert."""
     if not isinstance(text, str) or not text:
         return None
     try:
         return datetime.fromisoformat(text).timestamp()
-    except ValueError:
+    except (ValueError, OverflowError, OSError):
         return None
 
 
@@ -656,7 +700,8 @@ def append_ledger(cdir: Path, event: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_jobs(ddir: Path | None = None, *, unread: list[Path] | None = None) -> list[dict[str, Any]]:
-    """Every dispatch job folder's meta.json, plus `exit` (one-shot exit code) and `finished_at`, oldest first.
+    """Every dispatch job folder's meta.json, plus `exit` (one-shot exit code) and `finished_at`, oldest first. A job
+    whose start time is written but unreadable comes last: it is not known to be older than any other.
 
     A job is a real folder that its meta.json names: a link, or a meta.json naming another folder, is no job.
 
@@ -700,7 +745,13 @@ def list_jobs(ddir: Path | None = None, *, unread: list[Path] | None = None) -> 
             unread.append(job)
         meta["dir"] = str(job)
         jobs.append(meta)
-    jobs.sort(key=lambda m: parse_iso(m.get("started_at")) or 0.0)
+    def started(meta: dict[str, Any]) -> float:
+        at = parse_iso(meta.get("started_at"))
+        if at is not None:
+            return at
+        return float("inf") if meta.get("started_at") else 0.0
+
+    jobs.sort(key=started)
     return jobs
 
 
@@ -772,6 +823,74 @@ def job_stage(last: dict[str, Any] | None, reviewer: str, chief: str | None) -> 
     if last is not None:
         return review_stage(last)
     return AWAITING_AVERY if reviewer == chief else AWAITING_LEAD
+
+
+# --------------------------------------------------------------------------- requests and decisions
+
+def request_hash(want: str) -> str:
+    """What makes two requests the same one: the words asked for, whoever asks, whyever and at whatever class."""
+    plain = "".join(ch for ch in unicodedata.normalize("NFKC", want) if unicodedata.category(ch) != "Cf")
+    return hashlib.sha256(" ".join(plain.casefold().split()).rstrip(" .!?").encode("utf-8")).hexdigest()
+
+
+def requests_by_id(ledger: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Every request as the ledger's rows leave it: the last wording, who holds it (`to`), its `state` (pending,
+    returned, approved, denied), the returns at that level, whether the CEO ever sent it back (`ceo_returned`), and
+    the hash of every wording it carried. Rows of other events, and rows naming no known request, are passed over."""
+    found: dict[str, dict[str, Any]] = {}
+    for event in ledger:
+        kind, rid = event.get("event"), event.get("request")
+        if not isinstance(rid, str):
+            continue
+        if kind == "requested":
+            old = found.get(rid, {"returns": 0, "hashes": set(), "ceo_returned": False})
+            found[rid] = {**event, "state": "pending", "returns": old["returns"],
+                          "hashes": old["hashes"] | {event.get("hash")}, "ceo_returned": old["ceo_returned"]}
+        elif rid not in found:
+            continue
+        elif kind == "decided" and event.get("decision") in DECISIONS:
+            found[rid]["state"] = DECISIONS[event["decision"]]
+            if event["decision"] == "return":
+                if event.get("to"):  # sent back from above the holder: theirs now, and the count starts with this one
+                    found[rid].update(to=event["to"], returns=0)
+                found[rid]["returns"] += 1
+                found[rid]["ceo_returned"] |= event.get("by") == CEO
+        elif kind == "escalated":
+            found[rid].update(to=event.get("to"), state="pending", returns=0)
+    return found
+
+
+def _tier(org: dict[str, Any], who: str) -> str | None:
+    if who == CEO:
+        return CEO
+    return (find_staff(org, who) or {}).get("tier")
+
+
+def next_level(org: dict[str, Any], current: str, asker: str) -> str:
+    """Who holds `asker`'s request next above `current`: up the reporting line as `reviewer_for` goes, passing over the
+    asker and the board, which decides nothing. The CEO is the top."""
+    seen, above = {current}, reviewer_for(org, current)
+    while above != CEO and (above in seen or above == asker or _tier(org, above) == "board"):
+        if above in seen:
+            return CEO
+        seen.add(above)
+        above = reviewer_for(org, above)
+    return above
+
+
+def holder_of(org: dict[str, Any], request: dict[str, Any]) -> str:
+    """Who holds a request now; when they have left, the next one up."""
+    to = str(request.get("to") or CEO)
+    return to if to == CEO or find_staff(org, to) else next_level(org, to, str(request.get("by")))
+
+
+def approval_limit(org: dict[str, Any], who: str) -> int:
+    """The rank of the highest class `who` may approve; -1 for none."""
+    if who == CEO:
+        return len(RISK_CLASSES) - 1
+    if who == chief_slug(org):
+        return RISK_CLASSES.index("R3")
+    return TIER_LIMIT.get(str(_tier(org, who)), -1)
 
 
 def running(job: dict[str, Any]) -> bool:
@@ -983,7 +1102,7 @@ def cmd_later(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
         if not marker.exists():
             marker.write_text(f"{now_iso()} not now: name the business in the Console's Office, or run company.py init --name. "
                               "Delete this file to be asked at startup again.\n", encoding="utf-8")
-    message = "Fine: the startup will not ask again. Name your business any time on the Console's Office page."
+    message = "Fine: the startup will not ask again. Name your business any time on the Office floor tab of the Console's Team page."
     return {"ok": True, "action": "later", "message": message, "marker": str(cdir / LATER_MARKER)}, [message]
 
 
@@ -1093,7 +1212,12 @@ def cmd_fire(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
             append_ledger(cdir, {"event": "paused", "slug": holder["slug"], "name": holder["name"],
                                  "note": f"being let go: {reason}", "org_before": before, "org_after": paused})
             before = paused
-        live = [j["name"] for j in list_jobs() if j.get("employee") == holder["slug"] and running(j)]
+        lost: list[Path] = []
+        found = list_jobs(unread=lost)
+        live = [j["name"] for j in found if j.get("employee") == holder["slug"] and running(j)]
+        # left out of the list, so it may be theirs and running; a listed job with an unread exit file is not one of these
+        listed = {j["dir"] for j in found}
+        unread = [path for path in lost if str(path) not in listed]
         stopped, failed = [], []
         if args.stop_live:
             for name in live:
@@ -1130,6 +1254,12 @@ def cmd_fire(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
     if failed:  # `close` may have stopped the job before it failed: it counts as running until it is closed
         again = "; ".join(f"dispatch.py close {name}" for name in left)
         parts.append(f"Not closed: {'; '.join(failed)}. It may be stopped or still running; run again: {again}.")
+    if dispatch_dir() in unread:
+        parts.append("The jobs folder could not be read: a job may still be running, and none was counted or stopped.")
+    elif unread:  # a name that is not UTF-8 would otherwise stop the answer from being printed
+        names = ", ".join(path.name.encode("utf-8", "backslashreplace").decode("utf-8") for path in unread)
+        parts.append(f"Could not read {len(unread)} job folder{'s' if len(unread) != 1 else ''}: {names}. A job there "
+                     "may still be running: it is not among the jobs counted here and was not stopped.")
     if args.to:
         parts.append(f"Open work goes to {args.to}.")
     parts.append(f"The seat is vacant. Candidates: {', '.join(bench) or 'none found in the catalog'}.")
@@ -1215,6 +1345,22 @@ def reviewed_state(cwd: Any) -> dict[str, str]:
     return {"branch": answers[0], "commit": answers[1]}
 
 
+def read_the_build(build: dict[str, Any], who: str, state: dict[str, str]) -> bool:
+    """Whether `who` did a finished review job of this build, by what dispatch.py wrote in both job records: a
+    read-only job of theirs that exited 0, started after the build ended, in the build's checkout, on its branch and
+    at the commit that is there now. Never for someone with a job that could write on that branch."""
+    checkout, branch, commit = build.get("checkout"), state.get("branch"), state.get("commit")
+    finished = parse_iso(build.get("finished_at"))
+    if (not checkout or not commit or finished is None or running(build) or build.get("mode") == "ask"
+            or branch not in (build.get("branch"), build.get("end_branch"))):
+        return False
+    theirs = [j for j in list_jobs() if j.get("employee") == who and j.get("checkout") == checkout]
+    if any(j.get("mode") != "ask" and branch in (j.get("branch"), j.get("end_branch")) for j in theirs):
+        return False
+    return any(j.get("mode") == "ask" and j.get("exit") == 0 and j.get("branch") == branch and j.get("commit") == commit
+               and (parse_iso(j.get("started_at")) or 0.0) >= int(finished) for j in theirs)
+
+
 def cmd_review(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
     if not JOB_RE.match(args.job or ""):
         raise Problem(EXIT_USAGE, f"{args.job!r} is not a job name")
@@ -1232,6 +1378,11 @@ def cmd_review(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
             raise Problem(EXIT_USAGE, "say why it goes to the CEO (--escalate \"<reason>\")")
         if args.by == CEO:
             raise Problem(EXIT_USAGE, "the CEO has the last word; there is nobody to escalate to")
+    if args.tag is not None:
+        if args.verdict != "rework":
+            raise Problem(EXIT_USAGE, "--tag names the mistake that is sent back: it goes with rework only")
+        if not SLUG_RE.fullmatch(args.tag):
+            raise Problem(EXIT_USAGE, f"--tag is one word in a-z, 0-9 and dashes, like unread-as-empty; got {args.tag!r}")
     cdir = company_dir()
     with locked(cdir):
         org = require_org(cdir)
@@ -1247,15 +1398,19 @@ def cmd_review(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
         if args.by == slug:
             raise Problem(EXIT_CONFLICT, f"nobody reviews their own job: {args.job} is {slug}'s")
         chief, reviewer = chief_slug(org), reviewer_for(org, slug)
-        if args.by not in (CEO, chief, reviewer):
+        state = reviewed_state((job or {}).get("cwd"))
+        if args.by not in (CEO, chief, reviewer) and not (
+                args.verdict == "rework" and escalate is None and find_staff(org, args.by) is not None
+                and read_the_build(job, args.by, state)):
+            hint = ("; a plain rework is also taken from someone on staff whose own finished read-only job, started "
+                    "after this one ended, read the commit its branch is at") if args.verdict == "rework" else ""
             raise Problem(EXIT_CONFLICT, f"{args.by} may not review {args.job}: only {reviewer} (its reviewer), "
-                                         f"{chief or 'the Chief of Staff'} or the CEO")
+                                         f"{chief or 'the Chief of Staff'} or the CEO{hint}")
         if last is not None and args.by != CEO:
             if review_stage(last) == ESCALATED:
                 raise Problem(EXIT_CONFLICT, f"{args.job} is escalated: only the CEO's verdict closes it")
             if review_stage(last) == CLOSED and not args.by == chief == last.get("by"):
                 raise Problem(EXIT_CONFLICT, f"{args.job} is already closed")
-        state = reviewed_state((job or {}).get("cwd"))
         if args.commit is not None and state.get("commit") != args.commit:
             raise Problem(EXIT_CONFLICT, f"{args.job}'s branch is at {state.get('commit') or 'no readable commit'}, not "
                                          f"{args.commit}: review what is there now")
@@ -1288,6 +1443,8 @@ def cmd_review(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
             event["note"] = args.note.strip()[:MAX_REASON]
         if escalate:
             event["escalate"] = escalate
+        if args.tag is not None:
+            event["tag"] = args.tag
         append_ledger(cdir, event)
     words = {"accept": "accepted", "rework": "sent back for rework", "override": "recorded as overruled"}[args.verdict]
     message = f"{who}'s job {args.job} was {words}" + (" and escalated to the CEO" if stage == ESCALATED else "")
@@ -1314,9 +1471,257 @@ def cmd_scorecard(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
     return {"ok": True, "action": "scorecard", "scorecards": cards}, lines
 
 
-COMMANDS = {"init": cmd_init, "roster": cmd_roster, "check": cmd_check, "build": cmd_build, "persona": cmd_persona, "pause": cmd_pause,
+def _lessons_by_tag(cdir: Path) -> tuple[dict[str, list[tuple[str, str]]] | None, str | None]:
+    """({tag: [(lesson id, its `check` field)]}, a note) from LESSONS.md, or (None, why) when that cannot be told. The
+    file is judged by dispatch.py's own reader: one that puts no lesson into a task is not read as covering anything."""
+    try:
+        dispatch = _load_dispatch()
+        path = cdir / dispatch.LESSONS_FILE
+    except Exception as exc:  # noqa: BLE001 - the count stands without the coverage
+        return None, f"dispatch.py cannot be loaded ({type(exc).__name__})"
+    try:
+        dispatch.read_lessons(path)
+        text = read_text(path)
+    except FileNotFoundError:
+        return {}, f"there is no {path.name} in the company folder"
+    except (OSError, ValueError) as exc:
+        return None, f"{path.name} cannot be used: {exc}"
+    found: dict[str, list[tuple[str, str]]] = {}
+    for line in text.split("\n"):
+        if not line.strip():
+            continue
+        lesson, _, tag, _, check = (part.strip() for part in line.split("|")[:5])  # no field before the rule holds a "|"
+        found.setdefault(tag.removeprefix("tag:").strip(), []).append(
+            (lesson.removeprefix("-").strip(), check.removeprefix("check:").strip()))
+    return found, None
+
+
+def cmd_lessons(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    cdir = company_dir()
+    require_org(cdir)
+    events, problem = scan_ledger(cdir)
+    if problem is None and nothing_recorded(cdir / "ledger.jsonl"):
+        problem = "ledger.jsonl is missing or empty"
+    if problem:
+        raise Problem(EXIT_ERROR, f"How often mistakes come back is unknown, not zero: {problem}. Nothing was counted.")
+    since = datetime.now().timestamp() - RECUR_DAYS * 86400
+    rows = [(parse_iso(e.get("at")), e) for e in events
+            if e.get("event") == "reviewed" and e.get("verdict") == "rework"]
+    recent = [row for at, row in rows if at is not None and at >= since]
+    undated = sum(1 for at, _ in rows if at is None)
+    tagged: dict[str, list[str]] = {}
+    untagged = 0
+    for row in recent:
+        tag = row.get("tag")
+        if isinstance(tag, str) and SLUG_RE.fullmatch(tag):
+            tagged.setdefault(tag, []).append(str(row.get("job")))
+        else:
+            untagged += 1
+    lessons, note = _lessons_by_tag(cdir)
+    recurring: list[dict[str, Any]] = []
+    lines = [f"Sent back for rework in the last {RECUR_DAYS} days: {len(recent)}, of which {untagged} untagged."]
+    for tag, jobs in sorted(tagged.items(), key=lambda item: (-len(item[1]), item[0])):
+        if len(jobs) < RECUR_TIMES:
+            continue
+        covering = None if lessons is None else lessons.get(tag, [])
+        names = sorted(set(jobs))
+        recurring.append({"tag": tag, "count": len(jobs), "jobs": names,
+                          "lessons": None if covering is None else [{"id": i, "check": c} for i, c in covering]})
+        if covering is None:
+            covered = "whether a lesson or check covers it is unknown"
+        else:
+            covered = "; ".join(f"lesson {i}, " + ("no check" if c == "none" else f"check: {c}")
+                                for i, c in covering) or "no lesson names it"
+        lines.append(f"  {tag}: {len(jobs)} times ({', '.join(names)}): {covered}")
+    if not recurring:
+        lines.append(f"No tag was seen {RECUR_TIMES} times.")
+    if untagged:
+        lines.append(f"What the {untagged} untagged were sent back for is not counted.")
+    if undated:
+        lines.append(f"Rework rows without a readable time, in no count above: {undated}.")
+    if note:
+        lines.append(f"Lessons: {note}.")
+    return {"ok": True, "action": "lessons", "days": RECUR_DAYS, "times": RECUR_TIMES, "sent_back": len(recent),
+            "untagged": untagged, "undated": undated, "recurring": recurring, "lessons_note": note,
+            "message": "\n".join(lines)}, lines
+
+
+def _said(text: str | None, option: str) -> str:
+    """A request's or decision's own words: one line, 1 to MAX_REASON characters. Refused when longer rather than cut,
+    since what is asked for is what is later held to."""
+    words = " ".join((text or "").encode("utf-8", "backslashreplace").decode("utf-8").split())
+    if not words or len(words) > MAX_REASON:
+        raise Problem(EXIT_USAGE, f"{option} takes 1 to {MAX_REASON} characters")
+    return words
+
+
+def _links(given: list[str] | None) -> dict[str, str]:
+    links: dict[str, str] = {}
+    for item in given or []:
+        kind, _, value = item.partition("=")
+        if kind not in LINK_KINDS or not value.strip():
+            raise Problem(EXIT_USAGE, f"--link is KIND=VALUE, where KIND is one of {', '.join(LINK_KINDS)}; got {item!r}")
+        links[kind] = _said(value, "--link")
+    return links
+
+
+def _signed(org: dict[str, Any], by: str) -> dict[str, str]:
+    """Who wrote a row: `by`, their tier, and `via` the Console or a command line."""
+    return {"by": by, "tier": str(_tier(org, by) or UNKNOWN_BY),
+            "via": "console" if os.environ.get(RECORD_AUTO) == "1" else "cli"}
+
+
+def _open_request(events: list[dict[str, Any]], rid: str) -> dict[str, Any]:
+    request = requests_by_id(events).get(rid)
+    if request is None:
+        raise Problem(EXIT_UNKNOWN, f"there is no request {rid}")
+    if request["state"] in ("approved", "denied"):
+        raise Problem(EXIT_CONFLICT, f"{rid} is already {request['state']}")
+    if request["state"] == "returned":
+        raise Problem(EXIT_CONFLICT, f"{rid} was sent back: it waits for {request.get('by')} to revise it")
+    return request
+
+
+def _author(by: str | None) -> str:
+    if not SLUG_RE.match(by or "") or by == UNKNOWN_BY:
+        raise Problem(EXIT_USAGE, f"--by names who says it, like ceo or morgan-hale; got {by!r}")
+    return str(by)
+
+
+def _answer(action: str, rid: str, by: str, state: str, to: str, message: str) -> tuple[dict[str, Any], list[str]]:
+    return ({"ok": True, "action": action, "request": rid, "slug": by, "state": state, "to": to, "message": message},
+            [message])
+
+
+def cmd_request(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    by, cls = _usage_slug(args.by), args.risk_class
+    if cls not in RISK_CLASSES:
+        raise Problem(EXIT_USAGE, f"--class is one of {RISK_CLASSES[0]} to {RISK_CLASSES[-1]}; got {cls!r}")
+    want, why = _said(args.want, "--want"), _said(args.why, "--why")
+    if (args.undo is None) != args.irreversible:
+        raise Problem(EXIT_USAGE, "say how it is taken back (--undo TEXT), or that it cannot be (--irreversible)")
+    undo = None if args.irreversible else _said(args.undo, "--undo")
+    default = None if args.default is None else _said(args.default, "--default")
+    if default and RISK_CLASSES.index(cls) >= RISK_CLASSES.index("R3"):
+        raise Problem(EXIT_USAGE, f"Silence never approves R3 or R4: a {cls} request takes no --default")
+    if default and undo is None:
+        raise Problem(EXIT_USAGE, "only work that can be taken back goes on without an answer: --default needs --undo")
+    links, evidence = _links(args.link), [_said(item, "--evidence") for item in args.evidence or []]
+    asked_for = request_hash(want)
+    cdir = company_dir()
+    with locked(cdir):
+        org = require_org(cdir)
+        events = ledger_for_verdict(cdir)
+        ledger_can_be_written(cdir)
+        name = _person(org, by)["holder"]["name"]
+        known = requests_by_id(events)
+        for rid, other in known.items():
+            if other["state"] == "denied" and asked_for in other["hashes"]:
+                raise Problem(EXIT_CONFLICT, f"this was asked as {rid} and denied: a denied request cannot be sent again")
+        if args.re:
+            old = known.get(args.re)
+            if old is None:
+                raise Problem(EXIT_UNKNOWN, f"there is no request {args.re}")
+            if old["state"] == "denied":
+                raise Problem(EXIT_CONFLICT, f"{args.re} was denied: a denied request cannot be sent again")
+            if old["state"] != "returned":
+                raise Problem(EXIT_CONFLICT, f"{args.re} is {old['state']}: only a request sent back is revised")
+            if old.get("by") != by:
+                raise Problem(EXIT_CONFLICT, f"{args.re} is {old.get('by')}'s request: only they revise it")
+            if old.get("class") in RISK_CLASSES and RISK_CLASSES.index(cls) < RISK_CLASSES.index(old["class"]):
+                raise Problem(EXIT_CONFLICT, f"{args.re} is {old['class']}: a class is never made lower")
+        for rid, other in known.items():
+            if rid != args.re and other["state"] in ("pending", "returned") and asked_for in other["hashes"]:
+                how = f": revise it with --re {rid}" if other["state"] == "returned" else ""
+                raise Problem(EXIT_CONFLICT, f"this is already open as {rid}{how}")
+        if args.re:
+            rid, to = args.re, holder_of(org, known[args.re])
+        else:
+            base = f"req-{asked_for[:10]}"
+            count = sum(1 for other in known if other == base or other.startswith(f"{base}-"))
+            rid, to = f"{base}-{count + 1}" if count else base, next_level(org, by, by)
+        event: dict[str, Any] = {"event": "requested", "request": rid, "hash": asked_for, **_signed(org, by), "name": name,
+                                 "class": cls, "want": want, "why": why, "reversible": undo is not None, "undo": undo,
+                                 "default": default, "evidence": evidence, "links": links, "to": to}
+        append_ledger(cdir, event)
+    return _answer("request", rid, by, "pending", to, f"{rid} ({cls}) is with {to}")
+
+
+def cmd_decide(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    by, rid = _author(args.by), args.id
+    if args.decision not in DECISIONS:
+        raise Problem(EXIT_USAGE, f"the decision is one of {', '.join(DECISIONS)}; got {args.decision!r}")
+    why, links = _said(args.why, "--why"), _links(args.link)
+    cdir = company_dir()
+    with locked(cdir):
+        org = require_org(cdir)
+        events = ledger_for_verdict(cdir)
+        ledger_can_be_written(cdir)
+        request = _open_request(events, rid)
+        cls, asker = str(request.get("class")), str(request.get("by"))
+        if by == asker:
+            raise Problem(EXIT_CONFLICT, f"nobody decides their own request: {rid} is {asker}'s")
+        to, chief = holder_of(org, request), chief_slug(org)
+        if by not in (CEO, chief, to):
+            raise Problem(EXIT_CONFLICT, f"{by} may not decide {rid}: only {to} (who holds it), "
+                                         f"{chief or 'the Chief of Staff'} or the CEO")
+        rank = RISK_CLASSES.index(cls) if cls in RISK_CLASSES else len(RISK_CLASSES) - 1  # unreadable: the CEO's
+        if args.decision == "approve" and rank > approval_limit(org, by):
+            raise Problem(EXIT_CONFLICT, f"{by} may not approve {cls}: escalate it")
+        if args.decision == "approve" and request["ceo_returned"] and by != CEO:
+            raise Problem(EXIT_CONFLICT, f"the CEO has sent {rid} back before: only the CEO approves it")
+        carried = {key: request.get(key) for key in ("class", "want", "reversible", "undo")}
+        # a return from the CEO or the Chief of Staff over the holder's head makes them the holder
+        taken = args.decision == "return" and by != to and (by == CEO or to != CEO)
+        if taken:
+            to = by
+        append_ledger(cdir, {"event": "decided", "request": rid, **_signed(org, by), "decision": args.decision,
+                             **({"to": by} if taken else {}),
+                             "why": why, **carried, "evidence": request.get("evidence") or [],
+                             "links": {**(request.get("links") or {}), **links, "request": rid}})
+        state, message = DECISIONS[args.decision], f"{rid} is {DECISIONS[args.decision]} by {by}"
+        if args.decision == "return":
+            if not taken and request["returns"] + 1 >= RETURNS_BEFORE_UP and to != CEO:
+                up = next_level(org, to, asker)
+                append_ledger(cdir, {"event": "escalated", "request": rid, **_signed(org, by), **carried,
+                                     "why": why, "from": to, "to": up, "auto": True,
+                                     "links": {**(request.get("links") or {}), **links, "request": rid}})
+                to, state, message = up, "pending", f"{rid} was returned twice and is now with {up}"
+            else:
+                message = f"{rid} is sent back to {asker}"
+    return _answer("decide", rid, by, state, to, message)
+
+
+def cmd_escalate(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+    by, rid = _author(args.by), args.id
+    why, links = _said(args.why, "--why"), _links(args.link)
+    if by == CEO:
+        raise Problem(EXIT_USAGE, "the CEO has the last word; there is nobody above")
+    cdir = company_dir()
+    with locked(cdir):
+        org = require_org(cdir)
+        events = ledger_for_verdict(cdir)
+        ledger_can_be_written(cdir)
+        request = _open_request(events, rid)
+        asker = str(request.get("by"))
+        if by == asker:
+            raise Problem(EXIT_CONFLICT, f"nobody moves their own request up: {rid} is {asker}'s")
+        to, chief = holder_of(org, request), chief_slug(org)
+        if to == CEO:
+            raise Problem(EXIT_CONFLICT, f"{rid} is already with the CEO")
+        if by not in (chief, to):
+            raise Problem(EXIT_CONFLICT, f"{by} may not escalate {rid}: only {to} (who holds it) or "
+                                         f"{chief or 'the Chief of Staff'}")
+        up = next_level(org, to, asker)
+        carried = {key: request.get(key) for key in ("class", "want", "reversible", "undo")}
+        append_ledger(cdir, {"event": "escalated", "request": rid, **_signed(org, by), **carried, "why": why,
+                             "from": to, "to": up, "links": {**(request.get("links") or {}), **links, "request": rid}})
+    return _answer("escalate", rid, by, "pending", up, f"{rid} is now with {up}")
+
+
+COMMANDS = {"request": cmd_request, "decide": cmd_decide, "escalate": cmd_escalate, "init": cmd_init, "roster": cmd_roster, "check": cmd_check, "build": cmd_build, "persona": cmd_persona, "pause": cmd_pause,
             "resume": cmd_resume, "fire": cmd_fire, "hire": cmd_hire, "review": cmd_review, "reviewer": cmd_reviewer, "scorecard": cmd_scorecard,
-            "rename": cmd_rename, "later": cmd_later, "found": cmd_found}
+            "rename": cmd_rename, "later": cmd_later, "found": cmd_found, "lessons": cmd_lessons}
 
 
 class Parser(argparse.ArgumentParser):
@@ -1334,7 +1739,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p = sub.add_parser("rename")
     p.add_argument("--name", required=True, help=f"the company's new name (1 to {MAX_NAME} characters)")
     p.add_argument("--json", action="store_true")
-    for name in ("roster", "check", "build", "later", "found"):
+    for name in ("roster", "check", "build", "later", "found", "lessons"):
         sub.add_parser(name).add_argument("--json", action="store_true")
     p = sub.add_parser("persona")
     p.add_argument("slug")
@@ -1367,10 +1772,32 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--note")
     p.add_argument("--commit", help="the full commit id you reviewed; refused if the job's branch is elsewhere")
     p.add_argument("--escalate", metavar="REASON", help="send it to the CEO (hard-gate items only)")
+    p.add_argument("--tag", metavar="WORD", help="with rework: the kind of mistake, counted by `lessons`")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("scorecard")
     p.add_argument("slug", nargs="?")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("request")
+    p.add_argument("--by", required=True, help="the staff member who asks")
+    p.add_argument("--class", dest="risk_class", required=True, help="R0 to R4")
+    p.add_argument("--want", required=True)
+    p.add_argument("--why", required=True)
+    p.add_argument("--undo", help="how to take it back")
+    p.add_argument("--irreversible", action="store_true")
+    p.add_argument("--default", help="what you do meanwhile (reversible R0 to R2 only)")
+    p.add_argument("--evidence", action="append")
+    p.add_argument("--link", action="append", metavar="KIND=VALUE")
+    p.add_argument("--re", help="the id of a request sent back to you, revised")
+    p.add_argument("--json", action="store_true")
+    for name in ("decide", "escalate"):
+        p = sub.add_parser(name)
+        p.add_argument("id")
+        if name == "decide":
+            p.add_argument("decision", help=", ".join(DECISIONS))
+        p.add_argument("--by", required=True)
+        p.add_argument("--why", required=True)
+        p.add_argument("--link", action="append", metavar="KIND=VALUE")
+        p.add_argument("--json", action="store_true")
     return parser.parse_args(argv)
 
 

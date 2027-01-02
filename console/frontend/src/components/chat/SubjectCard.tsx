@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import type { ChatSubject, LaneState } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { isNoAnswer, rawText } from '../../lib/noAnswer'
+import { NoAnswerLine, RawDetail } from '../ui/NoAnswer'
 import { absoluteTime, relativeTime } from '../../lib/time'
 import { POLL_INTERVAL_MS } from '../../state/live'
 import { hasAgent, laneStateText, laneTone, resumeLabel, useLaneActions } from '../lanes/lanes'
@@ -39,9 +41,17 @@ export function SubjectCard({ subject }: { subject: ChatSubject }) {
           {subject.name}
         </span>
         {query.isError ? (
-          <p role="alert" data-testid="chat-subject-error" className="mt-1 text-fg-3">
-            Could not read this lane: {query.error instanceof Error ? query.error.message : String(query.error)}
-          </p>
+          <div role="alert" data-testid="chat-subject-error" className="mt-1 text-fg-3">
+            {isNoAnswer(query.error) ? (
+              <>
+                <p>Could not read this lane.</p>
+                <NoAnswerLine error={query.error} />
+                <RawDetail text={rawText(query.error)} />
+              </>
+            ) : (
+              <p>Could not read this lane: {rawText(query.error)}</p>
+            )}
+          </div>
         ) : (
           <p role="status" className="mt-1 text-fg-4">
             Reading its Herdr lane…
@@ -147,6 +157,7 @@ export function SubjectCard({ subject }: { subject: ChatSubject }) {
           {outcome.text}
         </p>
       )}
+      {outcome?.raw && <RawDetail text={outcome.raw} />}
     </section>
   )
 }

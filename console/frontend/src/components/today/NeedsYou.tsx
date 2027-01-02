@@ -1,7 +1,8 @@
 /** Approvals and escalations only, and the link to the questions that can wait. */
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import type { Overview } from '../../api/overview'
 import type { NeedsYouItem } from '../../api/today'
+import { QuestionsPanel } from '../questions/QuestionsPanel'
 import { MORE } from './Panel'
 import { plainText, plainTitle, route } from './plain'
 
@@ -36,14 +37,35 @@ export function NeedsYou({ items }: { items: NeedsYouItem[] }) {
   )
 }
 
+/** The line, and under it the panel when the address asks for it: `?questions=1`, or `?question=<id>`. */
 export function QuestionsLine({ questions }: { questions: Overview['questions'] }) {
+  const [params, setParams] = useSearchParams()
+  const focus = params.get('question')
+  const open = focus !== null || params.has('questions')
+  const close = () =>
+    setParams((now) => {
+      const next = new URLSearchParams(now)
+      next.delete('question')
+      next.delete('questions')
+      return next
+    })
+  return (
+    <>
+      <QuestionsCount questions={questions} />
+      {/* outside the count: the last answer takes the count to zero, and the panel must stay to say it was saved */}
+      {open && <QuestionsPanel focus={focus} onClose={close} />}
+    </>
+  )
+}
+
+function QuestionsCount({ questions }: { questions: Overview['questions'] }) {
   if (!questions) return <p className="text-[12.5px] text-fg-3">Could not read your questions.</p>
   const { count, oldest_at } = questions
   if (count === 0) return null
   const oldest = oldest_at ? new Date(oldest_at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : null
   return (
     <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-fg-3">
-      <Link to="/vault" className="rounded-md border border-accent/60 px-3 py-1 text-[13px] font-medium text-fg hover:bg-tint/[0.06]">
+      <Link to="/?questions=1" className="rounded-md border border-accent/60 px-3 py-1 text-[13px] font-medium text-fg hover:bg-tint/[0.06]">
         Answer {count === 1 ? '1 question' : `${count} questions`} from Master Control
       </Link>
       <span>{count === 1 ? 'It can wait' : 'These can wait'}</span>

@@ -292,6 +292,8 @@ export interface BoardTask {
   project_slug?: string | null
   /** 'kanban', or 'dispatch' for a staff job. Absent on an older backend. */
   source?: string
+  /** On a staff job that may no longer wait for anybody (board_jobs.py). Absent while it waits. */
+  follow_up?: 'later_job' | 'merged' | 'closed_unreviewed' | 'unknown'
 }
 
 export interface BoardResponse {

@@ -181,7 +181,9 @@ words; sending it needs the orchestrator (below).
 The menu on the left lists these pages, in this order. Press a page's key
 when you are not typing to jump to it:
 
-- **Today** (`/`, key 0): the home page.
+- **Today** (`/`, key 0): the home page. With an Obsidian vault set up, you can
+  read your agents' open questions here and answer them in Obsidian. It also
+  lists work that was sent back and then made it.
 - **Projects** (`/projects`, key 2): your projects, in three tabs. **List**
   is your project list. **Map** (key 1) shows your projects; click one to see
   where it stands. **Lanes** (key 7) shows your work lanes by project
@@ -201,9 +203,18 @@ when you are not typing to jump to it:
 - **Master Control** (`/chat`, key 5): talk to the orchestrator, by typing or
   by voice.
 - **Usage** (`/usage`, key 6): how much of your AI plan's limits you have used.
-- **Vault** (`/vault`, key v): read and search your Obsidian notes.
+- **Vault** (`/vault`, key v): read and search your Obsidian notes. As installed
+  it changes nothing in them: the page says that editing and new notes are off.
 
-Three more places are not on the menu. **Activity** (key 8) shows what the
+If a page cannot get new data, it says so and keeps showing what it last read;
+many pages also give the time of that reading or offer **Try again**. Right
+after an update the Console restarts, so a page may say for a moment that the
+Console did not answer. Most pages then try again by themselves; if one does
+not, press **Try again** or reload the page.
+
+Four more places are not on the menu. **Decided without you** (`/decisions`)
+lists what your agents' managers decided on their own; press `Ctrl + K`
+(`Cmd + K` on a Mac) and type its name. **Activity** (key 8) shows what the
 orchestrator does in a chat, step by step. **Help** (`/help`) opens from the
 **Computer help** link at the bottom of Today. The **Ask** button in the top
 bar (a speech bubble marked `.`; on a smaller screen the word is hidden), or
@@ -319,12 +330,23 @@ you (WSL, the Windows Subsystem for Linux). The full walk-through, with what
 each screen looks like, is in [Windows, step by step](#windows-step-by-step).
 Use the Ubuntu window for every step after that.
 
+If Hermes, Herdr or Obsidian is already installed on Windows, keep it. Nothing
+needs a second install inside Ubuntu: Heartbeat cannot use those copies yet,
+and [SETUP.md](./SETUP.md) step 1, "Programs already on Windows", says what works
+today and what waits.
+
 In these instructions, `~` means your Ubuntu home folder, the one you land in
 when Ubuntu opens. If `hb` is not found, ask the person who gave you this.
 
 **Mac.** Press `Cmd + Space`, type **Terminal**, and press Enter.
 
-**Linux.** Press `Ctrl + Alt + T`, or open **Terminal** from your apps.
+**Linux.** Press `Ctrl + Alt + T`, or open **Terminal** from your apps. On
+Ubuntu or Debian, run this once (it asks for your password, and nothing shows
+as you type it):
+
+```bash
+sudo apt update && sudo apt install -y git curl
+```
 
 ### Windows, step by step
 
@@ -420,6 +442,9 @@ sudo apt update && sudo apt install -y git curl
 
 It asks for the password you made in step W3. Type it (nothing shows), press
 Enter, and wait for the `$` line to come back.
+
+If Codex or Claude Code already runs in this terminal (on Windows, inside
+Ubuntu), install nothing and go to step 3.
 
 Pick one; you can add others later. If you pay for ChatGPT and not Claude, pick Codex and skip the Claude Code block. Paste its install line, wait until it
 finishes, then close the terminal and open a new one, so the new command is
@@ -616,7 +641,8 @@ steps in [Windows, step by step](#windows-step-by-step). The Console opens in
 your normal Windows browser. Be aware that Windows has not been tested end to
 end yet: if a step fails for you, that is exactly the report we want
 ([Report a problem](#report-a-problem-or-suggest-a-change)). Herdr and the
-vault brain are not tested on Windows yet.
+vault brain are not tested on Windows yet. Hermes, Herdr and Obsidian already
+on Windows are kept, not installed again; `hb doctor` names each one it finds.
 
 **Where are my files?** Heartbeat lives in `~/Projects/Heartbeat`, and your
 projects usually sit next to it in `~/Projects` (`~` is your home folder).

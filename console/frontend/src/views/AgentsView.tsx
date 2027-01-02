@@ -1,17 +1,17 @@
 import { useEffect, useMemo } from 'react'
 import { Bot, Cpu, ListTree, Orbit, Radio, Terminal, type LucideIcon } from 'lucide-react'
 import { useSearchParams } from 'react-router'
-import { useAgents } from '../api/queries'
+import { KEEP_READING, useAgents } from '../api/queries'
 import type { AgentSource, AgentsResponse, AntigravitySession, ClaudeCodeSession, CodexSession, HerdrAgent, HermesSession } from '../api/types'
 import { AgentDetailPanel } from '../components/agents/AgentDetailPanel'
 import { ApprovalControls, waitsForApproval } from '../components/agents/ApprovalControls'
 import { agyStateTitle, agyTone } from '../components/agents/agyTone'
 import { Freshness, useReadingOld } from '../components/page/Freshness'
-import { OfflineLine } from '../components/page/OfflineLine'
+import { FirstRead } from '../components/page/FirstRead'
 import { RunsTab } from '../components/runs/RunsTab'
 import { useRuns } from '../components/runs/useRuns'
 import { Chip } from '../components/ui/Chip'
-import { EmptyState, ErrorState, LoadingState } from '../components/ui/EmptyState'
+import { EmptyState } from '../components/ui/EmptyState'
 import { Tabs, type TabItem } from '../components/ui/Tabs'
 import { cn } from '../lib/cn'
 import { herdrTone, lifecycleTone, sessionTone } from '../lib/status'
@@ -412,7 +412,7 @@ export function AgentsView() {
             quiet={tab === 'runs'}
             what={tab === 'runs' ? 'the sessions' : undefined}
             nameWhenOld
-            onRetry={() => void agents.refetch()}
+            onRetry={() => agents.refetch(KEEP_READING)}
             retryLabel={tab === 'runs' ? 'Try reading the sessions again' : undefined}
           />
         )}
@@ -430,9 +430,7 @@ export function AgentsView() {
           <RunsTab search={needle} />
         ) : (
           <>
-            {agents.isLoading && <LoadingState label="Reading agent stores…" />}
-            {!data && agents.fetchStatus === 'paused' && <OfflineLine />}
-            {agents.isError && !data && <ErrorState error={agents.error} what="agents" />}
+            {!data && <FirstRead read={agents} what="agents" label="Reading agent stores…" />}
             {data && !data[tab].available && <Unavailable source={tab} error={data[tab].error} />}
             {unknown && <EmptyState icon={SOURCE_META[tab].icon} tone="warn" title={`${SOURCE_META[tab].label} unknown`} detail={agents.isError ? 'The last reading had nothing here, but it could not be refreshed.' : 'The last reading had nothing here, and it is old.'} />}
             {!unknown && data && data[tab].available && tab === 'herdr' && <HerdrList agents={data.herdr.agents} search={needle} actionsOff={agents.isError} />}

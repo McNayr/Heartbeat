@@ -1,8 +1,10 @@
-/** Browse, search and read the Obsidian vault. Read-only. The open note and the search live in the URL. */
+/** Browse, search and read the Obsidian vault; writing is in NoteEditor, NewNote and the task cards. The open note and
+ * the search live in the URL. */
 import { useCallback, useMemo, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { BookOpen } from 'lucide-react'
 import { useVaultSearch, useVaultTree } from '../components/vault/api'
+import { NewNote } from '../components/vault/NewNote'
 import { NoteReader } from '../components/vault/NoteReader'
 import { NoteTree } from '../components/vault/NoteTree'
 import { BaseList, BasePage } from '../components/vault/live/Live'
@@ -97,6 +99,7 @@ export function VaultView() {
             />
           </form>
           <p className="text-[11px] text-fg-3">Search matches whole words. At most 20 results show.</p>
+          <NewNote />
           <BaseList current={current} onOpen={open} />
           {query ? (
             <SearchResults

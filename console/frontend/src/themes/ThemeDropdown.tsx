@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ThemePanelLayer } from './ThemePanelLayer'
+import { isNoAnswer, rawText } from '../lib/noAnswer'
 import { listThemes, problemWith, serverAnswered, themeError, type ThemeListing } from './api'
 import { RemovePanel, SharePanel, ThemePanel } from './ThemePanel'
 import type { ThemeFile } from './themeFile'
@@ -41,7 +42,8 @@ export function ThemeDropdown() {
         const chosen = found.themes.find((t) => t.id === readChoice().id)
         if (chosen) cacheFile(chosen)
       },
-      (error: unknown) => live && setFailure({ answered: serverAnswered(error), reason: themeError(error) }),
+      // `reason` is only a tooltip; with no answer the visible words already say so, and it keeps the raw text.
+      (error: unknown) => live && setFailure({ answered: serverAnswered(error), reason: isNoAnswer(error) ? rawText(error) : themeError(error) }),
     )
     return () => {
       live = false

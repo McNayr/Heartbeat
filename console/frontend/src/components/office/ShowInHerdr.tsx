@@ -6,10 +6,12 @@ import { useState } from 'react'
 import { MonitorUp } from 'lucide-react'
 import { showInHerdr } from '../../api/queries'
 import { cn } from '../../lib/cn'
+import { rawText, sendWords } from '../../lib/noAnswer'
+import { RawDetail } from '../ui/NoAnswer'
 
 export function ShowInHerdrButton({ terminal, what, className, disabled = false }: { terminal: string; what: string; className?: string; disabled?: boolean }) {
   const [busy, setBusy] = useState(false)
-  const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null)
+  const [outcome, setOutcome] = useState<{ ok: boolean; text: string; raw?: string } | null>(null)
   const click = async () => {
     setBusy(true)
     setOutcome(null)
@@ -17,7 +19,7 @@ export function ShowInHerdrButton({ terminal, what, className, disabled = false 
       const r = await showInHerdr(terminal)
       setOutcome({ ok: r.ok, text: r.message })
     } catch (err) {
-      setOutcome({ ok: false, text: `Could not reach the Console backend: ${err instanceof Error ? err.message : String(err)}` })
+      setOutcome({ ok: false, text: sendWords('the request'), raw: rawText(err) })
     } finally {
       setBusy(false)
     }
@@ -33,6 +35,7 @@ export function ShowInHerdrButton({ terminal, what, className, disabled = false 
           {outcome.text}
         </span>
       )}
+      {outcome?.raw && <RawDetail text={outcome.raw} />}
     </span>
   )
 }

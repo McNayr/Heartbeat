@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError } from '../api/client'
 import { ChatBusy, ChatRunError, chatKeys, getRun, getSession, isActiveStatus, listRuns, RunsUnsupported, startRun, stopRun, streamRun } from '../api/chatRuns'
-import { ChatStreamUnavailable, streamChat } from '../api/chatStream'
+import { ChatStreamError, ChatStreamUnavailable, streamChat } from '../api/chatStream'
 import { qk } from '../api/queries'
 import type { ChatRequest, ChatResponse, ChatRun, Health } from '../api/types'
 import { autoCheckPrompt, autoCheckSkip, checkAgent, laneQueryKey } from '../components/chat/autoCheck'
@@ -23,6 +23,7 @@ import {
   type ConversationRole,
   type SendResult,
 } from '../components/chat/chatState'
+import { isNoAnswer, NO_ANSWER, RESTARTING, sendWords } from '../lib/noAnswer'
 
 const STORAGE_KEY = 'hb.chat.session'
 const BUSY = 'This chat is still working'
@@ -89,8 +90,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   useChatSession(state.runsSupported === false ? null : state.openId)
 
   const actions = useMemo<ChatActions & { follow: (run: ChatRun, opts: { detail: boolean }) => void }>(() => {
-    const addLocal = (role: ConversationRole, text: string) =>
-      store.update((s) => ({ ...s, local: [...s.local, { id: `local-${Date.now()}-${localSeq++}`, role, text, at: Date.now() }] }))
+    const addLocal = (role: ConversationRole, text: string, detail?: string) =>
+      store.update((s) => ({ ...s, local: [...s.local, { id: `local-${Date.now()}-${localSeq++}`, role, text, at: Date.now(), ...(detail ? { detail } : {}) }] }))
+
+    /** A send that failed: plain words when nothing answered, never that it was not sent. */
+    const addFailure = (e: unknown): SendResult => {
+      // A lost stream: the message may have arrived, and only the reply was lost.
+      const lost = e instanceof ChatStreamError || e instanceof ChatStreamUnavailable ? e.lostReply : undefined
+      const unanswered = lost === 'no-answer' || isNoAnswer(e)
+      if (lost === 'broke-off') addLocal('error', `${NO_ANSWER} ${RESTARTING} The reply did not arrive.`, describe(e))
+      else if (unanswered) addLocal('error', sendWords('your message'), describe(e))
+      else addLocal('error', describe(e)) // a clean end or an error answer: its own words say what happened
+      const unsure = lost !== undefined || unanswered || (e instanceof ChatStreamError && e.maybeSent)
+      return { ok: false, reason: 'error', ...(unsure ? { unsure: true } : {}) }
+    }
 
     /** A run ended (or vanished): refetch the chats, the runs, the open chat, and what the orchestrator may have changed. */
     const settle = (runId: string) => {
@@ -176,8 +189,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           store.update((s) => ({ ...s, refused: { at: Date.now(), path: '/api/chat' } }))
           return { ok: false, reason: 'refused' }
         }
-        addLocal('error', describe(e))
-        return { ok: false, reason: 'error' }
+        return addFailure(e)
       }
     }
 
@@ -202,10 +214,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         return { ok: true }
       } catch (e) {
         if (signal?.aborted) return { ok: false, reason: 'gone' }
-        if (e instanceof ChatStreamUnavailable) return await sendWithoutStream(req, from)
+        // Only a message that was not taken goes out again by itself.
+        if (e instanceof ChatStreamUnavailable && !e.lostReply) return await sendWithoutStream(req, from)
         if (streamed.trim()) addLocal('assistant', streamed)
-        addLocal('error', describe(e))
-        return { ok: false, reason: 'error' }
+        return addFailure(e)
       } finally {
         if (!signal?.aborted) store.update((s) => ({ ...s, streamTurn: null }))
       }
@@ -250,8 +262,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           store.update((st) => ({ ...st, refused: { at: Date.now(), path: '/api/chat/runs' } }))
           return { ok: false, reason: 'refused' }
         }
-        addLocal('error', describe(e))
-        return { ok: false, reason: 'error' }
+        return addFailure(e)
       }
     }
 
@@ -270,7 +281,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           return settle(run.runId)
         }
         store.updateRun(run.runId, (r) => (r.status === 'stopping' ? { ...r, status: before } : r))
-        store.update((st) => ({ ...st, notice: `Could not stop the turn: ${describe(e)}` }))
+        store.update((st) => ({ ...st, notice: `Could not stop the turn: ${isNoAnswer(e) ? sendWords('the stop') : describe(e)}` }))
       }
     }
 

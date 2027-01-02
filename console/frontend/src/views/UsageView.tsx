@@ -1,3 +1,4 @@
+import { KEEP_READING } from '../api/queries'
 import { useCallback, useMemo } from 'react'
 import { Database, Gauge } from 'lucide-react'
 import { useSearchParams } from 'react-router'
@@ -138,7 +139,7 @@ export function UsageView() {
     <section aria-label="Usage view" data-window-days={days} className="relative flex size-full flex-col">
       {header}
       <div className="px-5 pt-2 empty:hidden">
-        <Freshness at={data.generated_at} received={usage.dataUpdatedAt} limit={USAGE_OLD_MS} failed={usage.isError} paused={paused} old={age.old} onRetry={() => void usage.refetch()} />
+        <Freshness at={data.generated_at} received={usage.dataUpdatedAt} limit={USAGE_OLD_MS} failed={usage.isError} paused={paused} old={age.old} onRetry={() => usage.refetch(KEEP_READING)} />
       </div>
       {short && (
         <p data-testid="usage-unread" className="px-5 pt-2 text-[12.5px] text-attention">

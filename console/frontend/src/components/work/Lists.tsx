@@ -3,7 +3,7 @@
  * branches, briefs) sits under Details.
  */
 import type { ReactNode } from 'react'
-import { useToday } from '../../api/queries'
+import { KEEP_READING, useToday } from '../../api/queries'
 import type { FinishedItem, ListName, NextItem, NextSource, Today, Verdict } from '../../api/today'
 import { cn } from '../../lib/cn'
 import { useFirstReadError } from '../../lib/keptError'
@@ -96,7 +96,7 @@ function Listing({ title, name, children }: { title: string; name: ListName; chi
       <div className="mx-auto max-w-[820px] space-y-2">
         <h2 className="text-[14px] font-semibold text-fg">{title}</h2>
         {data && <Freshness at={isoOf(data.generated_at)} failed={today.isError} old={old} />}
-        {failed && <Problem what={`Could not read ${title.toLowerCase()}.`} error={failed} onRetry={() => void today.refetch()} />}
+        {failed && <Problem what={`Could not read ${title.toLowerCase()}.`} error={failed} onRetry={() => today.refetch(KEEP_READING)} />}
         {!data && !failed && (today.fetchStatus === 'paused' ? <OfflineLine /> : <LoadingState label="Reading…" />)}
         {data && data[name].length > 0 && !!unread?.length && (
           <p className="text-[12px] text-attention">Could not read: {sourceWords(unread)}. This list may be incomplete.</p>

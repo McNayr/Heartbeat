@@ -14,8 +14,8 @@ extract_epoch() {
   local label="$1"
   local raw
   raw="$(sed -n "s/^- ${label}: //p" "$STATUS" | head -n1)"
-  # GNU date, else BSD date (macOS): the stamp is local time with a zone name at the end
-  date -d "$raw" +%s 2>/dev/null || date -j -f '%Y-%m-%d %H:%M:%S' "${raw% *}" +%s
+  # BSD date (macOS) first, as its -d is not GNU's; GNU date refuses -j. The stamp is local time with a zone name at the end
+  date -j -f '%Y-%m-%d %H:%M:%S' "${raw% *}" +%s 2>/dev/null || date -d "$raw" +%s
 }
 
 now_epoch="$(date +%s)"

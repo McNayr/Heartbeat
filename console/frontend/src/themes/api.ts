@@ -1,5 +1,6 @@
 /** /api/themes (backend themes.py). Fixture mode has no server: the list is empty and nothing can be saved. */
 import { ApiError, apiBase, fetchRead, usingFixtures } from '../api/client'
+import { isNoAnswer, NO_ANSWER, RESTARTING } from '../lib/noAnswer'
 import { isThemeFile, type ThemeFile } from './themeFile'
 
 export interface ThemeListing {
@@ -31,6 +32,8 @@ export function themeError(error: unknown): string {
       return failures ? `${body.error} (${failures})` : body.error
     }
   }
+  // A theme call may be a save or a removal, so this does not say whether it happened.
+  if (isNoAnswer(error)) return `${NO_ANSWER} ${RESTARTING}`
   return error instanceof Error ? error.message : String(error)
 }
 

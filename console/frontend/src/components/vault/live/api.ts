@@ -2,6 +2,7 @@
  * vault_write.py): a task's status and undo, the one write. */
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, apiBase, fetchRead } from '../../../api/client'
+import { isNoAnswer, NO_ANSWER, RESTARTING } from '../../../lib/noAnswer'
 
 export type Cell = null | string | number | boolean | { link: string | null; label: string } | { parts: Cell[] } | { error: string } | Cell[]
 
@@ -110,8 +111,8 @@ async function post(path: string, payload: object): Promise<TaskSaved> {
       body: JSON.stringify(payload),
     })
     body = await res.json()
-  } catch {
-    throw new Error(UNCONFIRMED)
+  } catch (e) {
+    throw new Error(isNoAnswer(e) ? `${NO_ANSWER} ${RESTARTING} ${UNCONFIRMED}` : UNCONFIRMED)
   }
   if (res.status === 403) throw new Error('Only the Console page can change a task.')
   if (!res.ok || typeof body?.status !== 'string') throw new TaskRefused(body?.message ?? UNCONFIRMED, body?.reason)

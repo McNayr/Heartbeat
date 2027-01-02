@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { HerdrState, Lane, LaneResumeAction, LaneResumeRequest, LaneState, LaneTerminal } from '../../api/types'
+import { rawText, sendWords } from '../../lib/noAnswer'
 import { herdrTone, type Tone } from '../../lib/status'
 import { POLL_INTERVAL_MS } from '../../state/live'
 
@@ -25,6 +26,8 @@ export interface LaneOutcome {
   text: string
   /** The script's `error` (stderr tail, reason), shown as a tooltip on failures. */
   detail: string | null
+  /** The browser's own words when nothing answered, for a copyable Details. */
+  raw?: string
 }
 
 /**
@@ -62,7 +65,7 @@ export function useLaneActions() {
         outcome = { ok: r.ok, text: r.message || r.error || (r.ok ? 'Done.' : 'Failed.'), detail: r.ok ? null : r.error }
         started = r.ok && !r.dry_run && (r.action === 'created_space' || r.action === 'opened_tab')
       } catch (err) {
-        outcome = { ok: false, text: `Could not reach the Console backend: ${err instanceof Error ? err.message : String(err)}`, detail: null }
+        outcome = { ok: false, text: sendWords('the request'), detail: null, raw: rawText(err) }
       }
       setOutcomes((o) => ({ ...o, [lane]: outcome }))
       if (started) {

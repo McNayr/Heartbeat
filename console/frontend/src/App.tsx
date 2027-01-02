@@ -11,6 +11,7 @@ import { UiProvider } from './state/ui'
 import { ReactiveBackground } from './themes/fx/ReactiveBackground'
 import { ActivityView } from './views/ActivityView'
 import { ChatView } from './views/ChatView'
+import { DecisionsPage } from './views/DecisionsPage'
 import { HelpView } from './views/HelpView'
 import { ProjectsPage } from './views/ProjectsPage'
 import { TeamPage } from './views/TeamPage'
@@ -24,8 +25,11 @@ export function createQueryClient() {
     defaultOptions: {
       queries: {
         // The Console is served from this machine: a browser that is offline can still read it.
-        // Queries only: a mutation held offline would be sent later.
+        // Mutations keep the library default, which holds them offline and sends them later:
+        // each one must set its own `networkMode`.
         networkMode: 'always',
+        // 'always' turns this off by default, and a read that does not poll would keep its error.
+        refetchOnReconnect: true,
         staleTime: 2_000,
         refetchOnWindowFocus: true,
         retry: 1,
@@ -68,6 +72,7 @@ export function AppRoutes() {
         <Route path="/usage" element={<UsageView />} />
         <Route path="/vault" element={<VaultView />} />
         <Route path="/help" element={<HelpView />} />
+        <Route path="/decisions" element={<DecisionsPage />} />
         {/* Addresses from before Projects, Work and Team (bookmarks, and links the backend still sends). */}
         <Route path="/map" element={<Redirect />} />
         <Route path="/lanes" element={<Redirect />} />

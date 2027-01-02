@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { Kanban, UserRound } from 'lucide-react'
 import { useSearchParams } from 'react-router'
-import { useBoard } from '../api/queries'
+import { KEEP_READING, useBoard } from '../api/queries'
 import type { BoardTask, TaskStatus } from '../api/types'
 import { ReadErrors } from '../components/board/ReadErrors'
 import { UnreadBoards } from '../components/board/UnreadBoards'
@@ -10,10 +10,10 @@ import { BOARD_VIEWS, ViewToggle, type BoardViewMode } from '../components/board
 import { SORT_KEYS, type SortKey } from '../components/board/sortTasks'
 import { PageHeader } from '../components/chrome/PageHeader'
 import { Freshness, useReadingOld } from '../components/page/Freshness'
-import { OfflineLine } from '../components/page/OfflineLine'
+import { FirstRead } from '../components/page/FirstRead'
 import { useUrlPatch } from '../lib/urlState'
 import { Chip } from '../components/ui/Chip'
-import { EmptyState, ErrorState, LoadingState } from '../components/ui/EmptyState'
+import { EmptyState } from '../components/ui/EmptyState'
 import { cn } from '../lib/cn'
 import { groupTasks } from '../lib/board'
 import { MASTER_CONTROL } from '../lib/names'
@@ -91,13 +91,9 @@ export function BoardView() {
   const setView = (next: BoardViewMode) => patch({ view: next === 'columns' ? null : next })
   const setSort = (key: SortKey) => patch({ sort: key === 'priority' ? null : key, dir: key === sort && dir === 'asc' ? 'desc' : null })
 
-  if (board.isLoading) return <LoadingState className="p-6" label="Reading kanban…" />
   const data = board.data
   // A failed refresh keeps the cards: the error takes the page only when the board was never read.
-  if (!data) {
-    if (board.isError) return <ErrorState error={board.error} what="the board" className="m-6" />
-    return board.fetchStatus === 'paused' ? <OfflineLine className="p-6" /> : null
-  }
+  if (!data) return <FirstRead read={board} what="the board" label="Reading kanban…" page />
   const freshness = (quiet: boolean) => (
     <Freshness
       at={data.generated_at}
@@ -106,7 +102,7 @@ export function BoardView() {
       paused={board.fetchStatus === 'paused'}
       old={age.old}
       quiet={quiet}
-      onRetry={() => void board.refetch()}
+      onRetry={() => board.refetch(KEEP_READING)}
     />
   )
   const unread = data.boards.filter((b) => b.tasks === null)
@@ -134,7 +130,7 @@ export function BoardView() {
             icon={Kanban}
             tone="warn"
             title="Kanban board unavailable"
-            detail={data.error ?? 'Could not read ~/.hermes/kanban.db.'}
+            detail={data.error ?? 'Could not read kanban.db in your Hermes home.'}
             hint="hermes kanban boards list"
             className="m-6"
           />

@@ -7,6 +7,7 @@ import { useCallback, useState } from 'react'
 import { qk } from '../../api/queries'
 import type { HerdrAgent, Office, OfficeJob, OfficeRoom, StaffActionResult, StaffMember, StaffStatus, StaffTier, Vacancy, Visitor } from '../../api/types'
 import { MASTER_CONTROL } from '../../lib/names'
+import { rawText, sendWords } from '../../lib/noAnswer'
 import { parseTs } from '../../lib/time'
 
 // ------------------------------------------------------------------ words
@@ -521,6 +522,8 @@ export interface OfficeOutcome {
   ok: boolean
   /** The script's one-line message (or what went wrong, in plain words). */
   text: string
+  /** The browser's own words when nothing answered, for a copyable Details. */
+  raw?: string
 }
 
 /**
@@ -542,7 +545,7 @@ export function useOfficeActions() {
         const r = await call()
         outcome = { kind, ok: r.ok, text: r.message || r.error || (r.ok ? 'Done.' : 'That did not work.') }
       } catch (err) {
-        outcome = { kind, ok: false, text: `Could not reach the Console backend: ${err instanceof Error ? err.message : String(err)}` }
+        outcome = { kind, ok: false, text: sendWords('the request'), raw: rawText(err) }
       }
       setOutcomes((o) => ({ ...o, [slug]: outcome }))
       setPending(({ [slug]: _done, ...rest }) => rest)

@@ -13,6 +13,40 @@ line() {  # state, part, text
 have() { command -v "$1" >/dev/null 2>&1; }
 answers() { curl -fsS --max-time 2 "$1" >/dev/null 2>&1; }
 quiet() { "$@" >/dev/null 2>&1; }
+# WSL: the Windows C: drive as Ubuntu sees it (tests point this at a fake one)
+WIN_DRIVE="${DOCTOR_WIN_DRIVE:-/mnt/c}"
+on_windows_side() { case "$1" in "$WIN_DRIVE"/*) return 0 ;; esac; return 1; }
+# WSL only: prints the path of a copy that exists only on the Windows side, and returns 0. An Ubuntu copy
+# returns 1. It only checks that files exist: a Windows program is never run, so nothing on Windows is started.
+winhit() {  # names...
+  local n p d
+  [ "$wsl" = 1 ] || return 1
+  for n in "$@"; do
+    p="$(command -v "$n" 2>/dev/null)" || continue
+    [ -n "$p" ] || continue
+    if on_windows_side "$p"; then printf '%s\n' "$p"; return 0; fi
+    return 1   # an Ubuntu copy comes first on PATH
+  done
+  local IFS=:
+  for d in $PATH; do
+    on_windows_side "$d" || continue
+    for n in "$@"; do
+      if [ -f "$d/$n" ]; then printf '%s\n' "$d/$n"; return 0; fi
+    done
+  done
+  return 1
+}
+# An agent that runs inside Ubuntu: on WSL a copy reached through /mnt/c does not count. Checks every PATH folder,
+# so a Windows copy listed first does not hide an Ubuntu copy later on PATH.
+have_ubuntu() {  # name
+  local IFS=: d
+  [ "$wsl" = 1 ] || { have "$1"; return; }
+  for d in $PATH; do
+    [ -x "$d/$1" ] || continue
+    on_windows_side "$d" || return 0
+  done
+  return 1
+}
 
 printf 'Heartbeat doctor: %s\n\n' "$KIT"
 
@@ -80,16 +114,27 @@ n="$(grep -Eo '\./projects/[A-Za-z0-9._-]+\.md' "$KIT/PROJECTS.md" 2>/dev/null |
 if [ "$n" -gt 0 ]; then line ok projects "$n registered"; else line todo projects "none yet: PROJECTS.md shows how to add one"; fi
 
 # Agents
-agents=""
-for a in codex claude hermes gemini; do have "$a" && agents="$agents $a"; done
-if [ -z "$agents" ]; then line todo agents "none found: install Codex, Claude Code or Hermes"; else line ok agents "found:$agents"; fi
+agents="" winagents=""
+# A copy that exists only on the Windows side (through /mnt/c) is not an Ubuntu agent. Hermes is not listed as a
+# Windows agent to install: a Windows Hermes needs no second install (see the Hermes line below).
+for a in codex claude hermes gemini; do
+  if winhit "$a" >/dev/null; then
+    [ "$a" = hermes ] || winagents="$winagents $a"
+  elif have "$a"; then agents="$agents $a"; fi
+done
+if [ -n "$agents" ]; then line ok agents "found:$agents"
+elif [ -n "$winagents" ]; then line todo agents "only a Windows copy of:$winagents. Heartbeat needs the Ubuntu copy: install it inside Ubuntu (SETUP.md step 1)"
+elif winhit hermes hermes.exe hermes.cmd >/dev/null; then line todo agents "none found: install Codex or Claude Code inside Ubuntu (SETUP.md step 1)"
+else line todo agents "none found: install Codex, Claude Code or Hermes"; fi
 unlinked=""
-if have claude && [ ! -e "$HOME/.claude/skills/heartbeat" ]; then unlinked="$unlinked claude"; fi
-if have codex && [ ! -e "$HOME/.codex/skills/heartbeat" ]; then unlinked="$unlinked codex"; fi
+if have_ubuntu claude && [ ! -e "$HOME/.claude/skills/heartbeat" ]; then unlinked="$unlinked claude"; fi
+if have_ubuntu codex && [ ! -e "$HOME/.codex/skills/heartbeat" ]; then unlinked="$unlinked codex"; fi
 if [ -n "$unlinked" ]; then line todo skill-links "not linked for:$unlinked (scripts/install_runtime_links.sh)"
+elif [ -z "$agents" ] && ! have_ubuntu claude && ! have_ubuntu codex && winhit claude codex >/dev/null; then
+  line todo skill-links "no Ubuntu copy of Claude Code or Codex yet: install one inside Ubuntu (SETUP.md step 1)"
 elif quiet "$KIT/scripts/install_runtime_links.sh" --check; then line ok skill-links "Heartbeat skill linked for each agent found"
 else line todo skill-links "drifted: scripts/install_runtime_links.sh"; fi
-if have codex || have claude; then
+if have_ubuntu codex || have_ubuntu claude; then
   if quiet "$KIT/agents/install_agents.sh" --check; then line ok agent-catalogs "installed"
   else line todo agent-catalogs "agents/install_agents.sh (optional)"; fi
 else
@@ -97,7 +142,9 @@ else
 fi
 
 # Hermes
-if have hermes; then
+if hp="$(winhit hermes hermes.exe hermes.cmd)"; then
+  line skip hermes "Windows has Hermes ($hp). It works there on its own, and nothing needs a second install. Heartbeat's copy in Ubuntu waits: skip today (optional: SETUP.md step 4)"
+elif have hermes; then
   gaps=""
   quiet "$KIT/integrations/hermes/install_heartbeat_skill.sh" --check || gaps="$gaps integrations/hermes/install_heartbeat_skill.sh;"
   quiet "$KIT/integrations/hermes/install_opsec_skill.sh" --check || gaps="$gaps integrations/hermes/install_opsec_skill.sh;"
@@ -111,7 +158,9 @@ else
 fi
 
 # Herdr
-if have hc; then
+if hp="$(winhit hc hc.exe)"; then
+  line skip herdr "Windows has Herdr ($hp). Heartbeat's Herdr roles wait until they are tested on Windows. Nothing needs a second install: skip today (optional: SETUP.md step 5)"
+elif have hc; then
   if quiet "$KIT/integrations/herdr/install_herdr_templates.sh" --check; then line ok herdr "templates installed"
   else line todo herdr "integrations/herdr/install_herdr_templates.sh"; fi
 else
@@ -183,12 +232,20 @@ try:
     d = json.load(sys.stdin)
 except ValueError:
     print("error"); sys.exit()
-rows = {c["check"]: c["state"] for c in d.get("checks", [])}
-left = sum(c["state"] == "todo" for c in d.get("checks", []))
-print("ready" if d.get("ready") else ("none" if rows.get("Obsidian app") == "todo" and rows.get("Vault") == "todo" else "todo %d" % left))' 2>/dev/null)"
+checks = d.get("checks", [])
+rows = {c["check"]: c["state"] for c in checks}
+left = sum(c["state"] == "todo" for c in checks)
+app_win = any(c["check"] == "Obsidian app" and c.get("where") == "windows" for c in checks)
+vault_win = any(c["state"] == "windows" for c in checks)
+if d.get("ready"): print("ready")
+elif vault_win and left == 0: print("windows")
+elif app_win and left == 1 and rows.get("Vault") == "todo": print("windows")
+elif rows.get("Obsidian app") == "todo" and rows.get("Vault") == "todo": print("none")
+else: print("todo %d" % left)' 2>/dev/null)"
 case "$vb" in
   ready) line ok vault-brain "Obsidian and the vault are ready" ;;
   none) line skip vault-brain "no Obsidian or vault yet (optional: SETUP.md step 8)" ;;
+  windows) line skip vault-brain "Obsidian is on Windows. Nothing needs a second install. Its vault's plugins and notes are checked in Obsidian on Windows, not from Ubuntu (optional: SETUP.md step 8)" ;;
   todo*) line todo vault-brain "${vb#todo } step(s) left: python3 integrations/obsidian/check_obsidian.py" ;;
   *) line todo vault-brain "check failed: python3 integrations/obsidian/check_obsidian.py" ;;
 esac

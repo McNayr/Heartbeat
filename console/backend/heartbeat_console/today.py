@@ -62,6 +62,7 @@ BRIEF_CAP = 1024 * 1024  # a job's task.md larger than this is not read
 FILE_CAP = 1024 * 1024  # nor a plan file or the cron store; of a longer tick log, only this much of its end
 TICKER_MAX = 30
 GIT_TIMEOUT_S = 2.0
+SLOW_BUILD_S = 2.0  # a build of the document slower than this logs where its time went
 TICK_LINE_RE = re.compile(r"^-\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\s+(.*\S)")
 # what follows "main:", up to the bracket or sentence that ends it: a later sentence may count a branch
 MAIN_CHECKS_RE = re.compile(r"\bmain:\s*(.+?)(?=\)|\.\s|\.?$)")
@@ -169,9 +170,12 @@ class LastKnown:
 
 
 def _guard(what: str, fallback: T, collect: Callable[[], T]) -> T:
-    """One source's result, or `fallback` when it breaks: one bad file must not blank the page."""
+    """One source's result, or `fallback` when it breaks: one bad file must not blank the page. An unreadable key file of
+    the chat gateway is no source's fault, so it is passed on (``build_today``)."""
     try:
         return collect()
+    except tool_calls.KeyUnreadable:
+        raise
     except Exception as exc:  # noqa: BLE001
         log_unread(logger, f"today: {what} could not be read", exc)
         return fallback
@@ -212,13 +216,26 @@ def vault_never_set_up(workspace: Path) -> bool:
     be read, has no ``vault``, or names a folder which is missing, is a set-up vault."""
     if not workspace.is_dir():
         return False
-    config = workspace / "integrations" / "obsidian" / "vault_sync.json"
+    config = _vault_config(workspace)
     try:
         if runs.absent(config):
             return not any(workspace.iterdir())
-        return json.loads(config.read_text(encoding="utf-8")).get("vault") == ""
+        return json.loads(_regular_bytes(config).decode("utf-8")).get("vault") == ""
     except (OSError, ValueError, AttributeError):
         return False
+
+
+def _vault_config(workspace: Path) -> Path:
+    return workspace / "integrations" / "obsidian" / "vault_sync.json"
+
+
+def _check_vault_config(workspace: Path) -> None:
+    """Raise OSError when the vault's config is there and ``_regular_bytes`` refuses it. Ask before the workspace's
+    scripts open it: they would wait on a pipe. A missing one is theirs to report."""
+    try:
+        _regular_bytes(_vault_config(workspace))
+    except FileNotFoundError:
+        pass
 
 
 def orchestrator_set_up(hermes_home: Path, gateway: bool | None) -> bool:
@@ -303,6 +320,24 @@ def _source_text(path: Path, *, tail: bool = False) -> str | None:
         return None
 
 
+class _QuestionNote:
+    """A note as vault_brain.list_questions is given it: read by ``_regular_bytes``. That list leaves out a note it
+    cannot read without a word, so `refused` is called for one that is there and was not read."""
+
+    def __init__(self, path: Path, refused: Callable[[], None]) -> None:
+        self._path, self._refused = path, refused
+
+    def read_text(self, **_kwargs: Any) -> str:
+        try:
+            return _decoded(_regular_bytes(self._path))
+        except FileNotFoundError:  # deleted since the folder was listed
+            raise
+        except OSError as exc:
+            log_unread(logger, f"today: a question note could not be read{_too_long(exc)}", exc)
+            self._refused()
+            raise
+
+
 def _brief_text(path: Path) -> str | None:
     """A job's task.md, as ``_source_text``, but never through a link and never waiting on a pipe: anything there that
     is not a regular file of at most BRIEF_CAP bytes is not read."""
@@ -315,6 +350,53 @@ def _brief_text(path: Path) -> str | None:
                        "could not be read" if found is None else "is larger than 1 MiB")
         return None
     return _decoded(found[0])
+
+
+BRIEF_SETTLED_S = 2.0  # a task.md changed more recently than this is read again: its stamp may not move twice
+# task.md path -> (what stat said of the file, its text), kept across requests
+_briefs: dict[str, tuple[tuple[int, ...], str]] = {}
+
+
+def _kept_brief(path: Path) -> str | None:
+    """``_brief_text``, without reading a file again that stat shows unchanged. Every job's task.md is asked for on
+    every build, and a closed job's hardly ever changes. The change time is compared too, so a rewrite that puts the
+    old size and modification time back is still seen. Only a text that was read is kept."""
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except OSError:
+        return _brief_text(path)
+    if not stat.S_ISREG(info.st_mode):
+        return _brief_text(path)
+    seen = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    key = str(path)
+    kept = _briefs.get(key)
+    if kept is not None and kept[0] == seen:
+        return kept[1]
+    text = _brief_text(path)
+    if text is not None and time.time() - info.st_mtime >= BRIEF_SETTLED_S:
+        _briefs[key] = (seen, text)
+    else:
+        _briefs.pop(key, None)
+    return text
+
+
+class _BriefIndex:
+    """Which briefs hold a text, as ``text in brief`` says for each, without searching them all: with a thousand tasks
+    and as many jobs that took most of a build, and every other page waited for it. A text of three lines or more can
+    only be in a brief that has each of its inner lines as a whole line, so the line fewest briefs have picks the few
+    that are searched."""
+
+    def __init__(self, briefs: dict[str, str]) -> None:
+        self.briefs = briefs
+        self.having: dict[str, set[str]] = {}  # line -> the jobs whose brief has it
+        for name, brief in briefs.items():
+            for line in brief.split("\n"):
+                self.having.setdefault(line, set()).add(name)
+
+    def names(self, text: str) -> set[str]:
+        inner = text.split("\n")[1:-1]
+        some = min((self.having.get(line, set()) for line in inner), key=len) if inner else self.briefs.keys()
+        return {name for name in some if text in self.briefs[name]}
 
 
 def read_tick_job(hermes_home: Path) -> dict[str, Any] | None:
@@ -338,10 +420,10 @@ def read_merges(repo: Path) -> list[tuple[str, float, str]]:
     return _git_merges(repo) or []
 
 
-def _git_merges(repo: Path) -> list[tuple[str, float, str]] | None:
-    """``read_merges``, but None when git cannot be asked."""
+def _git_merges(repo: Path, rev: str = "main") -> list[tuple[str, float, str]] | None:
+    """``read_merges``, but None when git cannot be asked; `rev` is main, or the commit main is at."""
     def read() -> list[tuple[str, float, str]]:
-        command = ["git", "-C", str(repo), "log", "main", "--merges", "--format=%h%x1f%ct%x1f%s", "--"]
+        command = ["git", "-C", str(repo), "log", rev, "--merges", "--format=%h%x1f%ct%x1f%s", "--"]
         done = subprocess.run(command, capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=True,
                               stdin=subprocess.DEVNULL)
         rows = (line.split("\x1f", 2) for line in done.stdout.splitlines())
@@ -423,7 +505,7 @@ class _Today:
         """The runs document with its ``sources`` flags, None when it could not be built."""
         return _guard("the runs list", None, lambda: runs.build_runs(
             self.settings.company_dir, self.settings.dispatch_dir, self.settings.hermes_home, {"herdr": self.herdr},
-            self.chat_runs, now=self.now, pid_of=self.pid_of, tty_of=self.tty_of))
+            self.chat_runs, now=self.now, pid_of=self.pid_of, tty_of=self.tty_of, at_work_only=True))
 
     @property
     def rows(self) -> list[runs.Run]:
@@ -455,6 +537,30 @@ class _Today:
         if record is None:
             self.failed.add("cron store")
         return record or {}
+
+    @cached_property
+    def names(self) -> QuestionNames:
+        return QuestionNames(self.settings.heartbeat_workspace)
+
+    @cached_property
+    def _mask_text(self) -> Callable[[str], str]:
+        """Both maskings of a question's texts. Without the vault's patterns (no vault, or they cannot be used) the tool
+        calls' rules alone, as for the same texts in progress.py and briefing.py."""
+        if vault_never_set_up(self.settings.heartbeat_workspace) or self.names.unusable:
+            return masked
+        return self.names.shown
+
+    def masked_whole(self, text: str) -> str:
+        """A text of the plan folder or of git with its secrets masked. Cut it afterwards, never before: the start of a
+        secret alone would no longer look like one. Raises tool_calls.KeyUnreadable."""
+        tool_calls._key_to_hide()
+        return self._mask_text(text)
+
+    def shown_line(self, text: str) -> str:
+        """``masked_whole`` as one line, then cut. A text that was too long as written ends in "…" also when its mask
+        made it short enough (as progress.py's _text)."""
+        shown = self.masked_whole(text)
+        return _line(f"{shown}…" if len(" ".join(text.split())) > TEXT_MAX else shown)
 
     def signed(self, slug: object, name: str) -> str:
         """MASTER_CONTROL for the Chief of Staff's own work, as the team feed signs it; else `name`."""
@@ -542,9 +648,11 @@ class _Today:
 
     def escalated_reviews(self) -> list[dict[str, Any]]:
         """The Office's ``needs_you``: jobs a reviewer escalated to him (absent until the review chain is merged)."""
-        return [_need(f"review:{shown_key(item['job'])}", "escalation", f"{item['name']}'s job was escalated to you",
+        return [_need(f"review:{shown_key(item['job'])}", "escalation",
+                      f"{self.signed(item.get('slug'), str(item['name']))}'s job was escalated to you",
                       _line(item["reason"]) if item.get("reason") else None,
-                      "It stays unreviewed until you give a verdict.", str(item["by_name"]),
+                      "It stays unreviewed until you give a verdict.",
+                      self.signed(item.get("by"), str(item["by_name"])),
                       _link("/office", job=item["job"], report="1") if masked(item["job"]) == item["job"] else None)
                 for item in self.office_doc.get("needs_you") or []]
 
@@ -576,7 +684,14 @@ class _Today:
                     office._escalation(last, pane.get("activity"))
                 # the Office has masked its own; a permission prompt too, since it is answered on the page `opens` names
                 reason, detail = office._shown(reason), office._shown(pane.get("activity"))
-            who = row["who"]
+            # the Chief's own rows say MASTER_CONTROL, by the rule working_now uses: the job's employee, or the Chief's
+            # name on a row without a job
+            chief = self.people.get(str(self.office_doc.get("chief_of_staff")), {})
+            job = self.jobs.get(name, {}) if name else {}
+            owner = self.people.get(str(job.get("employee")), {})
+            if not owner and chief and row["who"] == chief.get("name"):
+                owner = chief
+            who = MASTER_CONTROL if chief and owner is chief else row["who"]
             if unseen:
                 title, if_nothing = f"{who}'s job was escalated to you (its terminal cannot be checked)", None
             else:
@@ -588,31 +703,49 @@ class _Today:
         return found
 
     def questions(self) -> list[dict[str, Any]]:
-        """The vault questions still waiting for his answer (the Console has no page for them yet: /chat)."""
+        """The vault questions still waiting for his answer. Each opens Today's question panel (questions.py)."""
         if vault_never_set_up(self.settings.heartbeat_workspace):
             return []
         vault = _vault_brain(self.settings.heartbeat_workspace)
         if vault is None:
             raise FileNotFoundError("scripts/vault_brain.py is not in the Heartbeat workspace")
-        brain = vault.Brain.from_config(self.settings.heartbeat_workspace / "integrations" / "obsidian" / "vault_sync.json")
-        names = QuestionNames(self.settings.heartbeat_workspace)
+        _check_vault_config(self.settings.heartbeat_workspace)
+        brain = vault.Brain.from_config(_vault_config(self.settings.heartbeat_workspace))
+        names = self.names
         found: list[dict[str, Any]] = []
+        walk = getattr(brain, "iter_notes", None)
+        if walk is not None:  # the list opens every note itself, and would wait on a pipe among them
+            brain.iter_notes = lambda *args, **kwargs: (
+                (rel, _QuestionNote(path, lambda: self.failed.add("questions"))) for rel, path in walk(*args, **kwargs))
         waiting = vault.list_questions(brain, status="waiting")
         # the folders the list had to leave out (an older script does not note them). One with a hidden name counts too:
         # its questions are listed here, masked. Which folder it is, is not said
         if getattr(brain, "unread", None):
             self.failed.add("questions")
         for q in waiting:
-            text = _guard("a question note", None, lambda q=q: brain.path(q["rel"]).read_text(encoding="utf-8")) or ""
+            text = _guard("a question note", None, lambda q=q: self._note_text(brain.path(q["rel"])))
+            if text is None:  # still listed, by its title
+                self.failed.add("questions")
+                text = ""
             until = re.search(r"^\*\*Until you answer:\*\*\s*(.+)$", text, re.MULTILINE)
             body = text.split("\n---\n", 1)[1] if text.startswith("---\n") and "\n---\n" in text else text
             first = next((ln for ln in body.splitlines() if ln.strip() and not ln.startswith(("#", "*", ">"))), None)
             # masked before the cut: the start of a secret alone would no longer look like one
-            found.append(_need(names.item_id(q), "question", names.title(q),
+            item_id = names.item_id(q)  # holds no secret: a name that looks like one is hashed
+            found.append(_need(item_id, "question", names.title(q),
                                _line(names.shown(first)) if first else None,
                                _line(names.shown(until[1])) if until else None,
-                               MASTER_CONTROL, "/chat"))
+                               MASTER_CONTROL, _link("/", question=item_id)))
         return found
+
+    @staticmethod
+    def _note_text(path: Path) -> str:
+        """A listed question note's text, "" when it is gone since. Raises OSError when it is there and not read."""
+        try:
+            return _decoded(_regular_bytes(path))
+        except FileNotFoundError as exc:
+            log_unread(logger, "today: a question note could not be read", exc)
+            return ""
 
     # ---------------------------------------------------------------- working_now
 
@@ -725,7 +858,7 @@ class _Today:
                 "merged": merged, "open": _link("/office", job=name, report="1") if masked(name) == name else None}))
         for commit, at, subject in merges:
             if commit not in claimed:
-                found.append((at, {"id": f"merge:{commit}", "who": None, "what": _line(subject), "verdict": "none",
+                found.append((at, {"id": f"merge:{commit}", "who": None, "what": self.shown_line(subject), "verdict": "none",
                                    "reviewed_by": None, "merged": commit, "open": None}))
         found.sort(key=lambda pair: pair[0], reverse=True)
         return [{**item, "id": shown_id(item["id"])} for _at, item in found]
@@ -755,15 +888,21 @@ class _Today:
             earliest.setdefault(_generation(name)[0], name)
         return any(self._newest_round_done(name) for name in earliest.values())
 
+    @cached_property
+    def rounds_of(self) -> dict[str, list[tuple[str, int]]]:
+        """base job -> (job name, round) of every job of it. One pass: asked for every plan task."""
+        found: dict[str, list[tuple[str, int]]] = {}
+        for name in self.jobs:
+            base, round_ = _generation(name)
+            found.setdefault(base, []).append((name, round_))
+        return found
+
     def _newest_round_done(self, name: str) -> bool:
         """Of job `name` and its later -fix and -rework rounds, the one started last is settled or merged. When a round
         was sent back after that one started, only a merge made since the send-back counts."""
         base, round_ = _generation(name)
-        rounds: list[tuple[float, int, str]] = []  # (started, round, job name)
-        for other, job in self.jobs.items():
-            other_base, other_round = _generation(other)
-            if other == name or (other_base == base and other_round > round_):
-                rounds.append((_epoch(job.get("started_at")) or 0.0, other_round, other))
+        rounds = [(_epoch(self.jobs[other].get("started_at")) or 0.0, other_round, other)  # (started, round, job name)
+                  for other, other_round in self.rounds_of.get(base, []) if other == name or other_round > round_]
         if not rounds:
             return False
         started, _round, newest = max(rounds)
@@ -797,10 +936,11 @@ class _Today:
         folder = self.settings.heartbeat_workspace / PLAN_DIR
         briefs: dict[str, str] = {}
         for name, job in self.jobs.items():
-            brief = _brief_text(Path(job.get("dir", "")) / "task.md")
+            brief = _kept_brief(Path(job.get("dir", "")) / "task.md")
             if brief is None:  # the text may be all that links this job to a task
                 self.brief_unread = True
             briefs[name] = brief or ""
+        held_in = _BriefIndex(briefs)
         first_names = {slug.split("-", 1)[0] for slug in self.people}
         found: list[NextUp] = []
         try:  # not glob: it says nothing about a folder it cannot list
@@ -821,14 +961,18 @@ class _Today:
                 continue
             first, _, rest = stem.partition("-")
             names = {stem, rest} if rest and first in first_names else {stem}
-            mine = [job for name, job in self.jobs.items() if name in names or text in briefs[name]]
+            holding = held_in.names(text)
+            mine = [job for name, job in self.jobs.items() if name in names or name in holding]
             if self._done(names | {str(job["name"]) for job in mine}):
                 continue
-            owner = self.job_who(mine[-1]) if mine and mine[-1].get("employee") else None
+            shown = self.masked_whole(text)  # the title and the owner are cut out of it
+            owner = self.signed(mine[-1]["employee"], self.job_who(mine[-1])) if mine and mine[-1].get("employee") else None
             if owner is None:
-                you = re.search(r"\bYou:\s*([^,.\n]+)", text)
-                owner = str(self.people.get(you[1].strip(), {}).get("name") or you[1].strip()) if you else None
-            found.append({"id": f"plan:{path.stem}", "what": short_title(text, stem),
+                you = re.search(r"\bYou:\s*([^,.\n]+)", shown)
+                slug = you[1].strip() if you else ""
+                owner = self.signed(slug, str(self.people.get(slug, {}).get("name") or slug)) if you else None
+            # the file's name stands in for a title, and in the id
+            found.append({"id": shown_id(f"plan:{path.stem}"), "what": short_title(shown, self.masked_whole(stem)),
                           "owner": owner, "source": "plan"})
         return found
 
@@ -849,8 +993,8 @@ class _Today:
             named = re.search(r"\bjob ([a-z0-9][a-z0-9_-]*[a-z0-9])", item)
             if not named or self._done({named[1]}):
                 continue
-            owner = re.search(r"\(([A-ZÀ-Þ][\wÀ-ÿ]+)(?:,| builds)", item)
-            found.append({"id": f"directive:{number}", "what": _line(item), "owner": owner[1] if owner else None,
+            owner = re.search(r"\(([A-ZÀ-Þ][\wÀ-ÿ]+)(?:,| builds)", self.masked_whole(item))
+            found.append({"id": f"directive:{number}", "what": self.shown_line(item), "owner": owner[1] if owner else None,
                           "source": "directive"})
         return found
 
@@ -892,13 +1036,16 @@ class _Today:
         live = job.get("enabled", True) and not job.get("paused_at")
         return {"last_run": _epoch(job.get("last_run_at")),
                 "next_run": _epoch(job.get("next_run_at")) if live else None,
-                "last_summary": _line(self.tick_lines[-1][1]) if self.tick_lines else None}
+                "last_summary": self.shown_line(self.tick_lines[-1][1]) if self.tick_lines else None}
 
     def checks(self) -> dict[str, str | None]:
         """main's last recorded check results: the newest TICK_LOG entry saying ``main: backend …, vitest …``."""
         found: dict[str, str | None] = {"backend": None, "frontend": None}
         for at, text in sorted(self.tick_lines, key=lambda line: line[0] or 0.0, reverse=True):
-            match = MAIN_CHECKS_RE.search(text)
+            if None not in found.values():
+                break
+            # masked before the counts are cut out of it, and only an entry that has some: masking a long log is slow
+            match = MAIN_CHECKS_RE.search(text) and MAIN_CHECKS_RE.search(self.masked_whole(text))
             if not match:
                 continue
             stamp = f" ({datetime.fromtimestamp(at):%Y-%m-%d %H:%M})" if at else ""
@@ -909,16 +1056,17 @@ class _Today:
         return found
 
     def ticker(self) -> list[Tick]:
-        found: list[Tick] = []
+        found: list[tuple[Tick, bool]] = []  # with whether it is a line of the log
         for event in self.office_doc.get("events") or []:
             at = _epoch(event.get("at"))
             if at is not None:
                 slug = event.get("slug")
-                found.append({"at": at, "text": event["text"],
-                              "open": _link("/office", staff=slug) if slug else "/office"})
-        found += [{"at": at, "text": _line(text), "open": None} for at, text in self.tick_lines if at is not None]
-        found.sort(key=lambda e: e["at"], reverse=True)
-        return found[:TICKER_MAX]
+                found.append(({"at": at, "text": event["text"],
+                               "open": _link("/office", staff=slug) if slug else "/office"}, False))
+        found += [({"at": at, "text": text, "open": None}, True) for at, text in self.tick_lines if at is not None]
+        found.sort(key=lambda pair: pair[0]["at"], reverse=True)
+        # only the lines that are shown are masked: masking a long log is slow
+        return [{**tick, "text": self.shown_line(tick["text"])} if logged else tick for tick, logged in found[:TICKER_MAX]]
 
 
 def _need(item_id: str, kind: str, title: str, why: str | None, if_nothing: str | None, who: str,
@@ -937,10 +1085,17 @@ class QuestionNames:
         self._unread = False
         if not runs.absent(workspace / "scripts" / "vault_sync.py"):
             try:
+                _check_vault_config(workspace)
                 self._view = vault.Vault(workspace)
-            except vault.Unavailable as exc:  # its text is the app's own
-                log_unread(logger, "today: the vault's secret patterns could not be read", exc, own_message=True)
+            except (OSError, vault.Unavailable) as exc:  # the text of an Unavailable is the app's own
+                log_unread(logger, "today: the vault's secret patterns could not be read", exc,
+                           own_message=isinstance(exc, vault.Unavailable))
                 self._unread = True
+
+    @property
+    def unusable(self) -> bool:
+        """The vault's patterns are there and cannot be used."""
+        return self._unread
 
     def hidden(self, key: str) -> bool:
         """Whether a note's path, or the id written in it, looks like a secret. The bare file name is tested as well:
@@ -987,23 +1142,64 @@ def _vault_brain(workspace: Path) -> ModuleType | None:
     return _vault_modules[script]
 
 
+class StageTimes:
+    """Where the time of one build went, from the moment this is made. Stages that wait side by side overlap, so
+    they may add up to more than the total."""
+
+    def __init__(self) -> None:
+        self.began = time.perf_counter()
+        self.spent: dict[str, float] = {}  # stage -> seconds
+
+    def timed(self, stage: str, collect: Callable[[], T]) -> T:
+        start = time.perf_counter()
+        try:
+            return collect()
+        finally:
+            self.spent[stage] = self.spent.get(stage, 0.0) + time.perf_counter() - start
+
+    def log_if_slow(self) -> None:
+        total = time.perf_counter() - self.began
+        if total >= SLOW_BUILD_S:  # stage names and seconds only, nothing that was read
+            logger.warning("today: built in %.1f s: %s", total, ", ".join(
+                f"{stage} {seconds:.2f}"
+                for stage, seconds in sorted(self.spent.items(), key=lambda s: s[1], reverse=True)))
+
+
 @office.read_once
 def build_today(settings: Settings, herdr: dict[str, Any], *, chat_runs: list[dict[str, Any]] | None,
                 rate_limits: dict[str, Any] | None, gateway: bool | None, repo: Path, now: float | None = None,
                 pid_of: Callable[[str], int | None] = background_agents.hc_pid,
-                tty_of: Callable[[int], str | None] = background_agents.tty_of_pid) -> dict[str, Any]:
+                tty_of: Callable[[int], str | None] = background_agents.tty_of_pid,
+                times: StageTimes | None = None) -> dict[str, Any]:
     """The Today document. `herdr` is the Herdr source's agents block, `chat_runs` the run hub's runs, `rate_limits`
     the usage source's (None while unread), `gateway` whether the chat bridge answers, `repo` the Console's git
-    checkout."""
+    checkout. Raises tool_calls.KeyUnreadable while the chat gateway's key file cannot be read: the route keeps the
+    document for a few seconds, and what was withheld in it would still be missing once the file is back. A caller
+    that gives `times` has work of its own to count and logs it; else a slow build is logged here."""
+    tool_calls._key_to_hide()
     today = _Today(settings, herdr, chat_runs, repo, time.time() if now is None else now, pid_of, tty_of)
+    own_times = times is None
+    times = times or StageTimes()
+    timed = times.timed
+
+    # the shared readings first, so that each one's time is its own and not that of the section which asks first
+    timed("job folders", lambda: today.jobs)
+    timed("ledger", lambda: today.ledger)
+    timed("roster", lambda: today.people)
+    timed("office", lambda: today.office_read)
+    timed("runs", lambda: today.runs_read)
+    timed("git", lambda: (today.merges, today.workspace_merges))
     weekly = (rate_limits or {}).get("anthropic") or {}
-    chief = _guard("the orchestrator profile", True, lambda: orchestrator_set_up(settings.hermes_home, gateway))
-    tick = _guard("the tick", {"last_run": None, "next_run": None, "last_summary": None}, today.tick)
-    needs_you, partial, unread = _guard("what needs you", (None, [], ["needs_you"]), today.needs_you)
+    chief = timed("orchestrator", lambda: _guard(
+        "the orchestrator profile", True, lambda: orchestrator_set_up(settings.hermes_home, gateway)))
+    tick = timed("tick", lambda: _guard(
+        "the tick", {"last_run": None, "next_run": None, "last_summary": None}, today.tick))
+    needs_you, partial, unread = timed("needs you", lambda: _guard(
+        "what needs you", (None, [], ["needs_you"]), today.needs_you))
     broken: dict[str, list[str]] = {name: [] for name in LIST_SOURCES}
 
     def listed(name: str, source: str, what: str, collect: Callable[[], list[T]]) -> list[T]:
-        found = _guard(what, None, collect)
+        found = timed(what, lambda: _guard(what, None, collect))
         if found is None:
             broken[name].append(source)
         return found or []
@@ -1013,23 +1209,30 @@ def build_today(settings: Settings, herdr: dict[str, Any], *, chat_runs: list[di
                *listed("next_up", "plan folder", "the plan's tasks", today.plan_tasks),
                *listed("next_up", "directive", "the directive", today.directives)]
     ticker = listed("ticker", "ticker", "the ticker", today.ticker)
-    return {
+    working = timed("working now", lambda: _guard("working now", None, today.working_now))
+    checks = timed("checks", lambda: _guard("the checks", {"backend": None, "frontend": None}, today.checks))
+    lists_unread = timed("unread lists", lambda: _guard(
+        "the unread lists", {name: ["not checked"] for name in LIST_SOURCES}, lambda: today.lists_unread(broken)))
+    document = {
         "generated_at": today.now,
         "needs_you": needs_you,
         "needs_you_partial": partial,
         "needs_you_unread": unread,
-        "working_now": _guard("working now", None, today.working_now),
+        "working_now": working,
         "finished_today": finished,
         "next_up": next_up,
         "health": {
             "usage": {"weekly_pct": weekly.get("weekly_pct_used"), "resets_at": _epoch(weekly.get("resets_at")),
                       "read_at": None if weekly.get("weekly_pct_used") is None else _epoch(weekly.get("observed_at"))},
             "tick": tick,
-            "checks": _guard("the checks", {"backend": None, "frontend": None}, today.checks),
+            "checks": checks,
             "services": {"console": True, "gateway": gateway if chief else None},
             "orchestrator_set_up": chief,
         },
         "ticker": ticker,
-        "lists_unread": _guard("the unread lists", {name: ["not checked"] for name in LIST_SOURCES},
-                               lambda: today.lists_unread(broken)),
+        "lists_unread": lists_unread,
     }
+    tool_calls._key_to_hide()  # again: the file may have become unreadable on the way
+    if own_times:
+        times.log_if_slow()
+    return document

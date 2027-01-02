@@ -89,7 +89,10 @@ export function setEditing(id: string | null): void {
 }
 export const useEditingId = (): string | null => useSyncExternalStore(subscribe, editingId)
 
-/** Voice is about to say, or is saying, a reply: a queued message would start a turn and cut her off. */
+/**
+ * Voice holds the queue: he is being heard or his words are on their way to the chat, or her reply is due or being
+ * said. Nothing queued may start a turn meanwhile. The session says when (`publishHold` in lib/voice/session.ts).
+ */
 let voice = false
 export const voiceHolds = (): boolean => voice
 export function setVoiceHold(held: boolean): void {

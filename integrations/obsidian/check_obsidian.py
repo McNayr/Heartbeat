@@ -8,8 +8,13 @@
 
 Only --set-vault (writes vault_sync.json) and --init (adds missing starter
 notes; it never overwrites one) change anything. It installs nothing and never
-shows the Local REST API key. Exit 0 when everything the vault brain needs is
-in place, 1 while a todo line is left.
+shows the Local REST API key. Exit 0 when no todo line is left, 1 while one is.
+ready is true only when the vault brain has what it needs.
+
+Inside WSL, Obsidian on Windows is found by asking whether its file exists
+under /mnt/c, and a vault there is only checked for its path: this check never
+opens a file inside a Windows folder, never runs a Windows program, and --init
+refuses to write there (its plugins and notes are checked in Obsidian on Windows).
 """
 from __future__ import annotations
 
@@ -24,7 +29,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 STARTER = HERE / "starter"
 ROOT = Path(os.environ.get("CHECK_OBSIDIAN_ROOT", "/"))   # tests point this at a fake system
-REST_PORT = 27124                                          # Local REST API (HTTPS) default
+WIN_DRIVE = Path(os.environ.get("CHECK_OBSIDIAN_WIN_DRIVE", "/mnt/c"))  # WSL's view of the Windows C: drive
+REST_PORT = 27124                                         # Local REST API (HTTPS) default
 DOWNLOAD = "https://obsidian.md/download"
 
 CORE = (  # plugin id, name, what it does here
@@ -69,6 +75,30 @@ def find_app() -> str:
         hits = sorted(d.glob("Obsidian*.AppImage")) if d.is_dir() else []
         if hits:
             return str(hits[-1])
+    return ""
+
+
+def on_windows(path: Path) -> bool:
+    """True for a path on the Windows drive. Here this check only asks whether paths exist."""
+    return WIN_DRIVE in Path(os.path.abspath(os.path.expanduser(str(path)))).parents
+
+
+def find_windows_app() -> str:
+    """WSL only: Obsidian's usual Windows install. Asks whether the file exists; runs nothing."""
+    users = WIN_DRIVE / "Users"
+    for rel in ("AppData/Local/Programs/Obsidian/Obsidian.exe", "AppData/Local/Obsidian/Obsidian.exe"):
+        try:
+            hits = sorted(users.glob("*/" + rel)) if users.is_dir() else []
+        except OSError:
+            hits = []
+        if hits:
+            return str(hits[-1])
+    exe = WIN_DRIVE / "Program Files/Obsidian/Obsidian.exe"   # an install for all users
+    try:
+        if exe.is_file():
+            return str(exe)
+    except OSError:
+        pass
     return ""
 
 
@@ -151,12 +181,18 @@ def rest_api_answers() -> bool:
 def check(vault_arg: str, config: Path) -> list[dict]:
     rows: list[dict] = []
 
-    def row(name: str, state: str, text: str) -> None:
-        rows.append({"check": name, "state": state, "text": text})
+    def row(name: str, state: str, text: str, where: str = "") -> None:
+        rows.append({"check": name, "state": state, "text": text, **({"where": where} if where else {})})
 
-    app = find_app()
-    row("Obsidian app", "ok" if app else "todo",
-        app or "not found. Install it (ask the user first): " + " | ".join(install_tips()))
+    app = find_app() or find_windows_app()
+    where = "windows" if app and on_windows(Path(app)) else ""
+    if not app:
+        row("Obsidian app", "todo", "not found. Install it (ask the user first): " + " | ".join(install_tips()))
+    elif where:
+        row("Obsidian app", "ok", f"{app}: a copy on Windows. It works there on its own; Heartbeat does not use it yet, "
+            "and nothing needs a second install", where=where)
+    else:
+        row("Obsidian app", "ok", app)
     raw = vault_arg or str(read_json(config, {}).get("vault") or "")
     vault = Path(raw).expanduser() if raw else None
     if vault is None:
@@ -170,6 +206,11 @@ def check(vault_arg: str, config: Path) -> list[dict]:
     elif not (vault / ".obsidian").is_dir():
         row("Vault", "todo", f"{vault} has not been opened in Obsidian yet: open it as a vault, then check again")
         vault = None
+    elif on_windows(vault):
+        row("Vault", "windows", f"{vault} is on Windows. This check can see the folder, but it does not open the "
+            "vault's plugins or notes from Ubuntu. Check those in Obsidian on Windows. Nothing needs a second install.",
+            where="windows")
+        return rows
     else:
         row("Vault", "ok", str(vault))
     if vault is None:
@@ -239,22 +280,31 @@ def main(argv: list[str] | None = None) -> int:
             print("check_obsidian: --init needs a vault opened in Obsidian: --set-vault <folder> first",
                   file=sys.stderr)
             return 2
+        if on_windows(Path(raw).expanduser()):
+            print("check_obsidian: --init would write notes into a folder on Windows, which this check does not "
+                  "do from Ubuntu. Add the starter notes in Obsidian on Windows, or use a vault on Linux.",
+                  file=sys.stderr)
+            return 2
         added = add_starter(Path(raw).expanduser())
         notes.append("added " + (", ".join(added) if added else "nothing: the starter notes are all there"))
     rows = check(vault_arg, config)
-    ready = not any(r["state"] == "todo" for r in rows)
+    left = sum(r["state"] == "todo" for r in rows)
+    ready = left == 0 and not any(r["state"] == "windows" for r in rows)
     if args.json:
         print(json.dumps({"ready": ready, "notes": notes, "checks": rows}, indent=2, ensure_ascii=False))
-        return 0 if ready else 1
+        return 0 if left == 0 else 1
     for n in notes:
         print(n)
     width = max(len(r["check"]) for r in rows)
     for r in rows:
-        print(f"{r['check']:<{width}}  {r['state']:<4}  {r['text']}")
-    left = sum(r["state"] == "todo" for r in rows)
-    print("\nready: the vault brain has what it needs. Next: python3 scripts/vault_brain.py status" if ready
-          else f"\n{left} todo line(s) left: work through them, then run this check again.")
-    return 0 if ready else 1
+        print(f"{r['check']:<{width}}  {r['state']:<7}  {r['text']}")
+    if ready:
+        print("\nready: the vault brain has what it needs. Next: python3 scripts/vault_brain.py status")
+    elif left == 0:
+        print("\nnothing left to do from Ubuntu: the Vault line is checked in Obsidian on Windows.")
+    else:
+        print(f"\n{left} todo line(s) left: work through them, then run this check again.")
+    return 0 if left == 0 else 1
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 /** Formatting + shaping helpers for the Usage view (pure, unit-testable). */
-import type { UsageDayRow, UsageModelRow, UsageResponse } from '../../api/types'
+import type { UsageDayRow, UsageResponse } from '../../api/types'
 
 /** 580610885 → "580.6M", 12300 → "12.3k", 950 → "950", 1.38e9 → "1.38B". */
 export function fmtTokens(n: number | null | undefined): string {
@@ -114,10 +114,6 @@ export function todayTotals(usage: UsageResponse): { tokens: number; cost: numbe
   const date = usage.window_end ?? null
   const rows = date ? usage.by_day.filter((d) => d.date === date) : []
   return { tokens: rows.reduce((s, r) => s + r.tokens_total, 0), cost: sumCost(rows), date }
-}
-
-export function totalsOf(rows: UsageModelRow[]): number {
-  return rows.reduce((s, r) => s + r.tokens_total, 0)
 }
 
 /** "Oct 31 – Nov 6" for the header. */

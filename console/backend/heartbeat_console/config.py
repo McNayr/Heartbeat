@@ -1,5 +1,5 @@
 """Runtime settings (environment-driven; every path is read-only for this service, except ``chat_runs_dir``,
-``vault_write_state`` and, once switched on, ``vault_write_root``)."""
+``usage_cache_file``, ``vault_write_state`` and, once switched on, ``vault_write_root``)."""
 
 from __future__ import annotations
 
@@ -77,6 +77,8 @@ class Settings:
     allowed_origins: tuple[str, ...] | None = None
     # Chat runs saved across restarts (chat_store.py); None: kept in memory only (tests; `from_env` sets the real one)
     chat_runs_dir: Path | None = None
+    # What the usage report counted per transcript, kept across restarts; None: in memory only (as chat_runs_dir)
+    usage_cache_file: Path | None = None
     # Task status changes (vault_write.py). Off unless this names the configured vault's folder. The state folder holds
     # the lock that vault_brain's task-set must share, and the undo records, so no environment variable moves it.
     vault_write_root: Path | None = None
@@ -112,11 +114,14 @@ class Settings:
         runs_key = "HEARTBEAT_CONSOLE_CHAT_RUNS_DIR"
         runs_dir = _path(env, runs_key, home / ".config" / "heartbeat-console" / "chat-runs")
         vault_write = env.get("HEARTBEAT_CONSOLE_VAULT_WRITE")
+        usage_key = "HEARTBEAT_CONSOLE_USAGE_CACHE"
+        usage_file = _path(env, usage_key, home / ".cache" / "heartbeat-console" / "usage-parse.jsonl")
         goals_key = "HEARTBEAT_CONSOLE_GOALS_FILE"
         goals_file = _path(env, goals_key, home / ".config" / "heartbeat-console" / "goals.md")
         return cls(
             vault_write_root=Path(vault_write).expanduser() if vault_write else None,
             vault_write_state=home / ".local" / "state" / "heartbeat-vault-write",
+            usage_cache_file=None if usage_key in env and not env[usage_key] else usage_file,  # set but empty: off
             goals_file=None if goals_key in env and not env[goals_key] else goals_file,  # set but empty: off
             chat_runs_dir=None if runs_key in env and not env[runs_key] else runs_dir,  # set but empty: off
             heartbeat_workspace=_path(env, "HEARTBEAT_WORKSPACE", DEFAULT_WORKSPACE),

@@ -1,5 +1,8 @@
-"""GET /api/vault/*: browse, search and read the Obsidian vault in the Console. These routes are read-only; the one
-write, a task's status, is in vault_write.py.
+"""GET /api/vault/*: browse, search and read the Obsidian vault in the Console. The routes in this file are read-only.
+
+The Console's writes to the vault are elsewhere: a task's status (vault_write.py), the answer to a question
+(questions.py), the text of a note (vault_note_write.py), and making a new note and undoing that (vault_note_new.py).
+All are off by default, and one switch, ``HEARTBEAT_CONSOLE_VAULT_WRITE``, turns on all four together.
 
 Nothing here resolves vault paths or lists secret patterns itself. Both come from the configured Heartbeat
 workspace (``HEARTBEAT_WORKSPACE``), loaded from source on first use and again when the file changes:
@@ -350,8 +353,11 @@ class Vault:
             self.patterns = list(_load(sync).HOLD_PATTERNS)
             if not self.patterns:
                 raise Unavailable("vault_sync.py lists no secret patterns, so notes cannot be masked")
+            from . import today  # not at the top: today.py imports this module
+
+            today._check_vault_config(workspace)  # raises for a pipe, which the script would wait on
             try:
-                self.brain = self.vb.Brain.from_config(workspace / "integrations" / "obsidian" / "vault_sync.json")
+                self.brain = self.vb.Brain.from_config(today._vault_config(workspace))
             except self.vb.BrainError as exc:
                 self.log("vault unavailable", exc)
                 raise Unavailable(VAULT_NOT_FOUND) from None
@@ -656,7 +662,8 @@ def tree(request: Request, response: Response, background: BackgroundTasks) -> d
         return {"available": False, "reason": str(exc), "notes": [], "home": None}
     try:
         notes = vault.notes()
-    except OSError as exc:
+        vault.brain.vault.stat()  # raises when the vault went away during the walk, which then only gives a short list
+    except (OSError, vault.vb.BrainError) as exc:  # BrainError: it went away between opening it and the walk
         vault.log("vault notes not listed", exc)
         return {"available": False, "reason": VAULT_UNREAD, "notes": [], "home": None}
     background.add_task(_start_warming, vault)  # runs once the answer is sent
@@ -672,7 +679,12 @@ def note(request: Request, response: Response, path: str = Query(..., min_length
         vault = _open(request)
     except Unavailable as exc:
         return _error(503, str(exc))
-    return read_note(vault, path)
+    return read_one_note(vault, path)
+
+
+def log_kind(what: str, exc: Exception) -> None:
+    """One line for a single note or image that could not be read: the error's kind only, as its text names the file."""
+    logger.warning("%s: %s", what, type(exc).__name__)
 
 
 def is_there(file: Path) -> bool:
@@ -689,7 +701,18 @@ def is_there(file: Path) -> bool:
 
 
 def read_note(vault: Vault, path: str) -> dict[str, Any] | JSONResponse:
-    """What ``/note`` answers for `path`, from a vault that is open already: a walk over every note sets it up once."""
+    """What ``/note`` answers for `path`, from a vault that is open already: a walk over every note sets it up once.
+
+    Nothing is logged, as a walk could add a line per note each time; a view says itself what it could not read."""
+    return _read(vault, path, log=False)
+
+
+def read_one_note(vault: Vault, path: str) -> dict[str, Any] | JSONResponse:
+    """``read_note`` for a note that was asked for by itself: when it cannot be read, the log gets a line."""
+    return _read(vault, path, log=True)
+
+
+def _read(vault: Vault, path: str, log: bool) -> dict[str, Any] | JSONResponse:
     try:
         file = vault.brain.path(path)  # the confined resolver: everything below reads only what it returns
         rel = file.relative_to(vault.brain.vault).as_posix()
@@ -713,6 +736,8 @@ def read_note(vault: Vault, path: str) -> dict[str, Any] | JSONResponse:
     except OSError as exc:
         if exc.errno == errno.ENAMETOOLONG:  # no file can have this name
             return _error(404, "no such note")
+        if log:
+            log_kind("vault note not read", exc)
         return _error(503, NOTE_UNREAD)  # without the error's own text, which holds the full path
     # properties are parsed before whole lines are masked for escapes, which would remove their keys; every key
     # and value then goes through the full mask below
@@ -796,7 +821,8 @@ def related(
     try:
         if not is_there(file):
             return _error(404, "no such note")
-    except OSError:
+    except OSError as exc:
+        log_kind("vault note not looked up", exc)
         return _error(503, NOTE_UNREAD)
     try:
         found = vault.vb.related(vault.brain, f"vault:{rel}", limit)

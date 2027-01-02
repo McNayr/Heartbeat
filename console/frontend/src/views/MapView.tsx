@@ -1,11 +1,11 @@
-import { useBoard, usePortfolio } from '../api/queries'
+import { KEEP_READING, useBoard, usePortfolio } from '../api/queries'
 import { UnreadBoards } from '../components/board/UnreadBoards'
 import { ProjectMap } from '../components/map/ProjectMap'
 import { useReadingOld } from '../components/page/Freshness'
-import { OfflineLine } from '../components/page/OfflineLine'
+import { FirstRead } from '../components/page/FirstRead'
 import { Problem } from '../components/page/Problem'
 import { PORTFOLIO_OLD_MS, projectCardsUnknown, unreadBoards } from '../components/shell/boardUnread'
-import { ErrorState, LoadingState, EmptyState } from '../components/ui/EmptyState'
+import { EmptyState } from '../components/ui/EmptyState'
 import { useUi } from '../state/ui'
 import { UnreadProjects } from './ProjectsView'
 import { Radar } from 'lucide-react'
@@ -17,10 +17,8 @@ export function MapView() {
   const boardAge = useReadingOld(board.dataUpdatedAt, { paused: board.fetchStatus === 'paused' })
   const { selectedProject, selectProject, search } = useUi()
 
-  if (portfolio.isLoading) return <LoadingState className="p-6" label="Loading portfolio…" />
-  if (portfolio.isError && !portfolio.data) return <ErrorState error={portfolio.error} what="the portfolio" className="m-6" />
   const data = portfolio.data
-  if (!data) return portfolio.fetchStatus === 'paused' ? <OfflineLine className="p-6" /> : null
+  if (!data) return <FirstRead read={portfolio} what="the portfolio" label="Loading portfolio…" page />
   const errors = data.errors ?? []
   if (data.available === false) {
     return <EmptyState icon={Radar} tone="warn" title="Projects unknown" detail={`The project list could not be read: ${errors.join('; ')}.`} className="m-6" />
@@ -47,7 +45,7 @@ export function MapView() {
     <section aria-label="Map view" className="flex size-full flex-col">
       {board.isError && !board.data && (
         <div className="px-5 pt-3">
-          <Problem what="Could not read the cards." error={board.error} onRetry={() => void board.refetch()} />
+          <Problem what="Could not read the cards." error={board.error} onRetry={() => board.refetch(KEEP_READING)} />
         </div>
       )}
       <UnreadBoards boards={unreadBoards(board.data)} className="mx-5 mt-3" />

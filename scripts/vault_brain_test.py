@@ -684,6 +684,15 @@ class RestApiTests(VaultCase):
         self.assertEqual(self.read("Daily/2026-12-09.md"), "# Hermes log\n")
 
 
+# Invented `ps -A -ww -o etime= -o args=` output of a Mac with Obsidian open; nobody has run one.
+MAC_PS = """\
+ 3-04:05:06 /sbin/launchd
+      59:59 /Applications/Obsidian.app/Contents/Frameworks/Obsidian Helper (Renderer).app/Contents/MacOS/Obsidian Helper (Renderer) --type=renderer
+ 1-02:03:04 /Applications/Obsidian.app/Contents/MacOS/Obsidian
+      00:00 ps -A -ww -o etime= -o args=
+"""
+
+
 class ObsidianProcessTests(VaultCase):
     def test_only_the_operators_main_process_counts(self):
         self.assertTrue(vb._operator_obsidian("/usr/lib/electron43/electron -disable-gpu --enable-wayland-ime "
@@ -721,6 +730,82 @@ class ObsidianProcessTests(VaultCase):
         self.assertIn("daily-notes.json", st["settings_written_since_start"])
         setattr(vb, "obsidian_started", lambda: None)
         self.assertNotIn("settings_written_since_start", vb.status(self.brain))
+
+    def without_proc(self, stdout="", code=0, error=None):
+        """A machine without /proc whose ps gives this invented answer; returns the commands asked."""
+        asked = []
+
+        def run(cmd, **kwargs):
+            asked.append(cmd)
+            if error:
+                raise error
+            return vb.subprocess.CompletedProcess(cmd, code, stdout, "")
+        for patcher in (mock.patch.object(vb, "PROC", Path(self.tmp.name) / "no-proc", create=True),
+                        mock.patch.object(vb.subprocess, "run", run)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return asked
+
+    def assert_started(self, ago):
+        before = datetime.now().astimezone()
+        started = vb.obsidian_started()
+        after = datetime.now().astimezone()
+        self.assertIsNotNone(started)
+        self.assertTrue(before - ago <= started <= after - ago, started)
+
+    def test_without_proc_ps_finds_the_mac_app(self):
+        asked = self.without_proc(MAC_PS)
+        self.assert_started(timedelta(days=1, hours=2, minutes=3, seconds=4))      # the main process, not a helper
+        self.assertTrue(vb.obsidian_running())
+        self.assertEqual(asked[0], ["ps", "-A", "-ww", "-o", "etime=", "-o", "args="])
+
+    def test_without_proc_every_form_of_elapsed_time_is_read(self):
+        for etime, ago in (("00:07", timedelta(seconds=7)), ("12:00", timedelta(minutes=12)),
+                           ("03:00:09", timedelta(hours=3, seconds=9)), ("120-00:00:00", timedelta(days=120))):
+            with self.subTest(etime=etime):
+                self.without_proc(f"  {etime} /Applications/Obsidian.app/Contents/MacOS/Obsidian\n")
+                self.assert_started(ago)
+
+    def test_without_proc_the_earliest_main_process_counts(self):
+        app = "/Applications/Obsidian.app/Contents/MacOS/Obsidian"
+        self.without_proc(f"   05:00 {app}\n01:00:00 {app}\n   00:30 {app}\n")
+        self.assert_started(timedelta(hours=1))
+
+    def test_without_proc_a_readable_list_without_obsidian_is_closed(self):
+        self.without_proc("2-10:00:00 /sbin/launchd\n"
+                          "      10:00 /Applications/Obsidian.app/Contents/Frameworks/Obsidian Helper.app/Contents/MacOS/"
+                          "Obsidian Helper --type=renderer\n"
+                          "      00:00 ps -A -ww -o etime= -o args=\n")
+        self.assertIsNone(vb.obsidian_started())
+        self.assertFalse(vb.obsidian_running())
+        self.assertEqual(vb.status(self.brain)["obsidian"], "closed")
+
+    def test_without_proc_a_ps_that_fails_or_cannot_be_read_is_not_known(self):
+        cases = {"exit 1": {"stdout": "  00:10 /sbin/launchd\n", "code": 1},
+                 "no ps": {"error": FileNotFoundError("ps")},
+                 "timed out": {"error": vb.subprocess.TimeoutExpired("ps", 10)},
+                 "no output": {"stdout": ""},
+                 "blank output": {"stdout": "\n  \n"},
+                 "not a process list": {"stdout": "ps: illegal option\n"},
+                 "one line unread": {"stdout": "  00:10 /sbin/launchd\n- /Applications/Obsidian.app/Contents/MacOS/Obsidian\n"}}
+        for name, answer in cases.items():
+            with self.subTest(name):
+                self.without_proc(**answer)
+                with self.assertRaises(vb.ProcessesUnknown):
+                    vb.obsidian_started()
+                self.assertTrue(vb.obsidian_running())                              # careful: as if open
+                st = vb.status(self.brain)
+                self.assertEqual(st["obsidian"], "not known (ps failed or could not be read): treat it as open")
+                self.assertEqual(st["settings_written_since_start"], "not known")
+
+    def test_a_capital_name_counts_only_where_ps_is_asked(self):
+        self.assertFalse(vb._operator_obsidian("/Applications/Obsidian.app/Contents/MacOS/Obsidian"))
+
+    @unittest.skipUnless(Path("/proc/stat").is_file(), "needs /proc")
+    def test_with_proc_ps_is_not_asked(self):
+        with mock.patch.object(vb.subprocess, "run", side_effect=AssertionError("ps asked")) as run:
+            vb.obsidian_started()
+        run.assert_not_called()
 
     def test_task_note_adds_one_dated_remark(self):
         rel = vb.task_add(self.brain, "Restart Obsidian", contexts=["operator"], body="Why: settings.", now=NOW,

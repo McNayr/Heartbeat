@@ -3,6 +3,8 @@
  * offers Open in Obsidian: a partly filtered list is never shown as the whole one.
  */
 import { useState, type ReactNode } from 'react'
+import { isNoAnswer, rawText, readWords, useRetries } from '../../../lib/noAnswer'
+import { RawDetail } from '../../ui/NoAnswer'
 import { Calendar } from './Calendar'
 import { Note, OpenInObsidian, PathLink, Value, type Open } from './Parts'
 import { TaskChanges, TaskStatusControl, useTaskChanges } from './TaskStatusControl'
@@ -214,7 +216,10 @@ interface FrameProps {
 
 function Frame({ kind, query, open, onView, onOpen }: FrameProps) {
   const { data } = query
-  const failed = query.isError ? (query.error instanceof Error ? query.error.message : 'the request failed') : null
+  const lost = query.isError && isNoAnswer(query.error)
+  const retries = useRetries(query.error)
+  // A view already drawn stays through a restart; a refusal the server worded still replaces it.
+  const failed = query.isError && !(lost && data) ? (lost ? readWords(retries) : rawText(query.error)) : null
   const reason = failed ?? (data && !data.available ? (data.reason ?? 'n/a') : null)
   return (
     <div className="live-block my-2 space-y-2 rounded-panel border border-line px-3 py-2 text-[12.5px]">
@@ -241,11 +246,15 @@ function Frame({ kind, query, open, onView, onOpen }: FrameProps) {
       </div>
       <TaskChanges>
         {reason ? (
-          <Note>Not drawn: {reason}</Note>
+          <>
+            <Note>Not drawn: {reason}</Note>
+            {lost && <RawDetail text={rawText(query.error)} />}
+          </>
         ) : !data ? (
           <p className="text-fg-3">Loading…</p>
         ) : (
           <>
+            {lost && <p className="text-unranked">Not refreshed. {readWords(retries)}</p>}
             {!data.complete && (
               <div role="alert" className="rounded-md border border-unranked/40 px-2 py-1 text-unranked">
                 <p className="font-semibold">{data.layout === 'unsupported' ? 'Not drawn' : 'Not complete: rows may be missing'}</p>

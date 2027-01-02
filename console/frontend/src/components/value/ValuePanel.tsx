@@ -111,7 +111,7 @@ export function ValuePanel() {
   const data = value.data
   const paused = value.fetchStatus === 'paused'
   const age = useReadingOld(value.dataUpdatedAt, { limit: VALUE_OLD_MS, paused })
-  const retry = () => void value.refetch()
+  const retry = () => value.refetch()
   const failed = useFirstReadError(value)
   if (!data) {
     return (

@@ -102,8 +102,8 @@ function Sender({ chat, gate, tick, wake }: { chat: ChatContextValue; gate: RefO
         gate.current.notBefore = Date.now() + BUSY_RETRY_MS
         updateQueue(key, (q) => requeue(q, item, false))
       } else if (result.reason !== 'gone') {
-        // Not delivered (or not answered): keep his words and wait for him.
-        updateQueue(key, (q) => requeue(q, item, true))
+        // Not delivered, or not known to be: keep his words and wait for him, saying which.
+        updateQueue(key, (q) => requeue(q, result.unsure ? { ...item, unsure: true } : item, true))
       }
       // 'gone': this Console is closing; the message stays "sending" for the next lock holder.
     }).finally(() => {

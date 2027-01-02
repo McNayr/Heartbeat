@@ -51,6 +51,8 @@ export interface LocalMessage {
   role: ConversationRole
   text: string
   at: number
+  /** The browser's own words behind an error, for a copyable Details. */
+  detail?: string
 }
 
 export interface ChatState {
@@ -247,7 +249,7 @@ export function workingChats(state: Pick<ChatState, 'runs'>, listed: ChatRun[] |
 // ------------------------------------------------------------------ the conversation
 
 export type ConversationItem =
-  | { kind: 'message'; key: string; role: ConversationRole; text: string; at: number | null }
+  | { kind: 'message'; key: string; role: ConversationRole; text: string; at: number | null; detail?: string }
   | { kind: 'run'; key: string; run: LiveRun }
   | { kind: 'stream'; key: string; turn: StreamTurn }
 
@@ -331,7 +333,7 @@ export function buildConversation({
     const ended = outcome(run)
     if (ended) timed.push({ at: end, order: order++, item: { kind: 'message', key: `${run.runId}-outcome`, role: ended.role, text: ended.text, at: end } })
   }
-  for (const m of local) timed.push({ at: m.at, order: order++, item: { kind: 'message', key: m.id, role: m.role, text: m.text, at: m.at } })
+  for (const m of local) timed.push({ at: m.at, order: order++, item: { kind: 'message', key: m.id, role: m.role, text: m.text, at: m.at, ...(m.detail ? { detail: m.detail } : {}) } })
   if (pending) timed.push({ at: pending.at, order: order++, item: { kind: 'message', key: 'pending', role: 'user', text: pending.text, at: pending.at } })
   timed.sort((a, b) => a.at - b.at || a.order - b.order)
   const items = timed.map((t) => t.item)
@@ -344,6 +346,8 @@ export function buildConversation({
 export interface SendResult {
   ok: boolean
   reason?: 'empty' | 'busy' | 'refused' | 'error' | 'gone'
+  /** With 'error': the message may have arrived (no answer, or the reply was cut off), so sending it again could send it twice. */
+  unsure?: boolean
   /** The run that was started (none on the fallback paths, which have no run ids). */
   runId?: string
 }

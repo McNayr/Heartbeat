@@ -6,6 +6,12 @@ import { NAMED_BOARDS } from '../shell/boardUnread'
 /** Names each board the server could not read and what to do, so its cards are not taken for gone. */
 export function UnreadBoards({ boards, className }: { boards: BoardResponse['boards']; className?: string }) {
   if (!boards.length) return null
+  const checks: string[] = []
+  const single = boards.filter((b) => b.slug !== NAMED_BOARDS).length
+  if (single) checks.push(single === 1 ? "that board's kanban.db file" : "those boards' kanban.db files")
+  // "the boards folder" is the server's name for it, though the reason in the line above may not use it
+  // (a permission error says only "permission denied")
+  if (boards.some((b) => b.slug === NAMED_BOARDS)) checks.push('the boards folder (kanban/boards in your Hermes home)')
   return (
     <div
       role="alert"
@@ -26,8 +32,8 @@ export function UnreadBoards({ boards, className }: { boards: BoardResponse['boa
         })}
       </ul>
       <p className="mt-1.5">
-        The page checks again by itself. If this stays, run <code className="font-mono">hermes kanban boards list</code> and check that board&apos;s
-        kanban.db file.
+        The page checks again by itself. If this stays, run <code className="font-mono">hermes kanban boards list</code> and check{' '}
+        {checks.join(' and ')}.
       </p>
     </div>
   )

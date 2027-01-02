@@ -9,6 +9,7 @@ import { Section } from '../chrome/Section'
 import { Freshness, useReadingOld } from '../page/Freshness'
 import { OfflineLine } from '../page/OfflineLine'
 import { LoadingState } from '../ui/EmptyState'
+import { NoAnswerLine } from '../ui/NoAnswer'
 import { useWakeBudget, type Lane, type WakeBudget as Doc, type WakeItem } from './api'
 
 const OLD_AFTER_MS = 3 * 60_000
@@ -129,7 +130,7 @@ export function WakeBudget() {
   const failed = useFirstReadError(query)
   const paused = query.fetchStatus === 'paused'
   const age = useReadingOld(query.dataUpdatedAt, { limit: OLD_AFTER_MS, paused })
-  const retry = () => void query.refetch()
+  const retry = () => query.refetch()
   const cost = doc ? price(doc) : ''
   return (
     <Section title="Alert trial">
@@ -139,6 +140,7 @@ export function WakeBudget() {
         {failed && (
           <div role="alert" className="flex flex-col items-start gap-2">
             <p>Could not read the alert trial.</p>
+            <NoAnswerLine error={failed} />
             <button type="button" onClick={retry} className="rounded-md border border-line px-2.5 py-1 text-[12px] text-fg-2 hover:text-fg">
               Try again
             </button>
@@ -174,7 +176,7 @@ export function WakeBudget() {
                 {doc.undated > 0 && <p className="text-[11.5px] text-fg-3">{things(doc.undated)} without a usable time: counted under Now, and on no day.</p>}
               </>
             )}
-            <p className="text-[11.5px] text-fg-3">What cannot be placed counts as Now. A prompt you answered by typing in its own terminal leaves no record, so it is not counted. Nor is a prompt in Master Control’s chat that ran out before you answered.</p>
+            <p className="text-[11.5px] text-fg-3">What cannot be placed counts as Now. A prompt you answered by typing in its own terminal leaves no record, so it is not counted. Nor is a prompt in Master Control’s chat that ran out before you answered, or a staff prompt that ran out before anybody checked or answered it.</p>
           </>
         )}
       </div>

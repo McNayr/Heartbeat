@@ -14,6 +14,7 @@ import { MASTER_CONTROL } from '../../lib/names'
 import { absoluteTime, relativeTime } from '../../lib/time'
 import { openAsk } from '../ask/askStore'
 import { ApprovalControls, waitsForApproval } from '../agents/ApprovalControls'
+import { RawDetail } from '../ui/NoAnswer'
 import { KeyValue, Section, SidePanel, type KeyValueRow } from '../ui/SidePanel'
 import {
   TIER_LABEL,
@@ -62,14 +63,17 @@ function StatusChip({ staff, unread }: { staff: StaffMember; unread: boolean }) 
 
 function OutcomeLine({ outcome }: { outcome: OfficeOutcome }) {
   return (
-    <p
-      data-testid="office-outcome"
-      data-ok={String(outcome.ok)}
-      role={outcome.ok ? 'status' : 'alert'}
-      className={cn('mx-4 my-3 rounded-md border px-3 py-2 text-[12.5px] leading-relaxed', outcome.ok ? 'border-active/30 bg-active/10 text-active' : 'border-attention/40 bg-attention/10 text-attention')}
-    >
-      {outcome.text}
-    </p>
+    <>
+      <p
+        data-testid="office-outcome"
+        data-ok={String(outcome.ok)}
+        role={outcome.ok ? 'status' : 'alert'}
+        className={cn('mx-4 my-3 rounded-md border px-3 py-2 text-[12.5px] leading-relaxed', outcome.ok ? 'border-active/30 bg-active/10 text-active' : 'border-attention/40 bg-attention/10 text-attention')}
+      >
+        {outcome.text}
+      </p>
+      {outcome.raw && <RawDetail text={outcome.raw} className="mx-4 mb-3" />}
+    </>
   )
 }
 

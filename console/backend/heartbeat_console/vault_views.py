@@ -1420,7 +1420,8 @@ def views(request: Request, response: Response) -> dict[str, Any]:
                 unread.append(rel)
             elif rel.endswith(".base") and vault.listable(rel):
                 files.append(rel)
-    except OSError as exc:
+        vault.brain.vault.stat()  # raises when the vault went away during the walk, which then only gives a short list
+    except (OSError, vault.vb.BrainError) as exc:  # BrainError: it went away between opening it and the walk
         vault.log("vault views not listed", exc)
         return {"available": False, "reason": vault_api.VAULT_UNREAD, "vault": None, "files": [], "partial": None}
     return {"available": True, "reason": None, "vault": vault.brain.vault.name, "partial": _unread_text(vault, unread),
@@ -1468,7 +1469,7 @@ def block(
         vault = vault_api._open(request)
     except vault_api.Unavailable as exc:
         return _unavailable(str(exc))
-    found = vault_api.read_note(vault, path)
+    found = vault_api.read_one_note(vault, path)
     if isinstance(found, JSONResponse):
         return found
     blocks = (_normal(b[1]) for kind, b in scan(found["body"]) if kind == "block" and b[0] == lang)
@@ -1536,9 +1537,10 @@ def attachment(
         return JSONResponse({"error": str(exc)}, status_code=503)
     try:
         found = _find_image(vault, target, source)
+        vault.brain.vault.stat()  # as in `views`: else an image that was not reached would be called missing
     except _PartlyRead as exc:
         return JSONResponse({"error": str(exc), "partial": True}, status_code=503)
-    except OSError as exc:
+    except (OSError, vault.vb.BrainError) as exc:
         vault.log("vault image not looked up", exc)
         return JSONResponse({"error": vault_api.VAULT_UNREAD}, status_code=503)
     if found is None:
@@ -1560,7 +1562,8 @@ def image(request: Request, path: str = Query(..., min_length=1, max_length=1000
         data = file.read_bytes()
     except (FileNotFoundError, NotADirectoryError):  # deleted since it was looked up
         return JSONResponse({"error": "no such image"}, status_code=404)
-    except OSError:  # answered without its own text, which holds the full path
+    except OSError as exc:  # answered without its own text, which holds the full path
+        vault_api.log_kind("vault image not read", exc)
         return JSONResponse({"error": IMAGE_UNREAD}, status_code=503)
     media, looks_right = IMAGES[file.suffix[1:].lower()]
     if not looks_right(data):

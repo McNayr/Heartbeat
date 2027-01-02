@@ -3,6 +3,7 @@ import { cn } from '../../lib/cn'
 import { MASTER_CONTROL } from '../../lib/names'
 import { relativeTime } from '../../lib/time'
 import { Freshness } from '../page/Freshness'
+import { RawDetail } from '../ui/NoAnswer'
 import type { RunSignal } from './chatState'
 
 export interface SidebarChat {
@@ -14,7 +15,7 @@ export interface SidebarChat {
 }
 
 /** `ready` with `failed` or `paused`: the chats shown are from an earlier read. */
-export type SidebarState = { kind: 'loading' } | { kind: 'ready'; failed?: boolean; paused?: boolean } | { kind: 'unavailable' } | { kind: 'error'; message: string }
+export type SidebarState = { kind: 'loading' } | { kind: 'ready'; failed?: boolean; paused?: boolean } | { kind: 'unavailable' } | { kind: 'error'; message: string; raw?: string }
 
 const when = (startedAt: number | null) => (startedAt != null ? relativeTime(new Date(startedAt * 1000).toISOString()) : 'just now')
 
@@ -78,6 +79,7 @@ export function ChatSidebar({ chats, openId, state, onOpen, onNew }: { chats: Si
           {state.kind === 'error' && `Could not read your chats: ${state.message}`}
         </p>
       )}
+      {state.kind === 'error' && state.raw && <RawDetail text={state.raw} className="px-4 pb-3" />}
       {state.kind === 'ready' && notCurrent && (
         <div className="px-4 pb-3">
           <Freshness at={null} failed={state.failed} paused={state.paused} what="your chats" nameWhenOld quiet />

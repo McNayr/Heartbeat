@@ -21,6 +21,11 @@ could not be read is named in ``unread`` and its figures are null, never 0; with
 on the reviews alone. A token store that could not be read in full is named too: the sums of the rest stay, but none is
 0 and none is compared with the week before; without all of Claude Code and Codex, the stores that hold jobs' tokens,
 nothing is ranked. There is no cost: these are subscriptions.
+
+What is read from the head of a transcript to find its job is kept while the file is unchanged, and across restarts when
+the usage source keeps its own parses on disk, in a second file beside that one. Stored per transcript: its full path,
+its file signature (times, size, inode), the session id, the start time and SHA-256 digests of its first prompts. No
+text of a prompt. A transcript that cannot be opened is unread, whatever is kept.
 """
 
 from __future__ import annotations
@@ -38,6 +43,7 @@ from fastapi import APIRouter
 from . import board_jobs, office, runs, today, util
 from .cache import TTLCache
 from .config import Settings
+from .filecache import FileParseCache
 from .sources.claude_code import message_text
 from .sources.codex import _content_text, _id_from_filename
 from .sources.usage import TOKEN_STORES, Record, UsageSource, _jsonl
@@ -119,23 +125,57 @@ def _codex_head(path: Path) -> dict[str, Any]:
     return {"session": session, "started": started, "prompts": prompts}
 
 
-def _heads(usage: UsageSource, since: float, failed: set[str]) -> Iterator[tuple[str, dict[str, Any]]]:
+def _head_version() -> str | None:
+    """As `usage._parser_version`, for the code that reads a transcript's head."""
+    package = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    try:
+        for part in ("usage_value.py", "sources/claude_code.py", "sources/codex.py", "sources/usage.py", "runs.py", "util.py"):
+            digest.update((package / part).read_bytes())
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+# Taken as the code loads: a merge before the first request would stamp what this code read with the next code's version.
+HEAD_VERSION = _head_version()
+
+
+def _head_cache(usage: UsageSource) -> FileParseCache:
+    """Keeps the transcripts' heads: on disk beside the usage source's parses, if it keeps those there. A file of its
+    own, because one cache holds one result per path."""
+    beside = usage._parse_cache.store
+    return FileParseCache(
+        store=None if beside is None else beside.with_name(f"{beside.stem}-heads{beside.suffix}"),
+        version=None if beside is None else HEAD_VERSION,
+        max_age_s=(RESULTS_DAYS + 3) * DAY_S,  # the window, its day of slack and some to spare
+    )
+
+
+def _heads(usage: UsageSource, since: float, failed: set[str], cache: FileParseCache) -> Iterator[tuple[str, dict[str, Any]]]:
     # a subagent's usage carries the parent's session id, so only the parent's transcript is read
     claude = [path for path in usage._claude_files(since, failed) if path.parent.name != "subagents"]
-    for store, paths, read in (("claude_code", claude, _claude_head), ("codex", usage._codex_files(since, failed), _codex_head)):
+    codex = usage._codex_files(since, failed)
+    cache.load()
+    cache.reserve([*claude, *codex])
+    for store, paths, read in (("claude_code", claude, _claude_head), ("codex", codex, _codex_head)):
         for path in paths:
             try:
-                head = read(path)
+                with open(path, "rb"):  # a kept head must not stand in for a file that can no longer be read
+                    pass
+                head = cache.get(path, read, copied=False)  # only read here
             except FileNotFoundError:
                 continue  # deleted since it was listed
             except OSError:
                 failed.add(store)
                 continue
-            yield store, head
+            if head is not None:  # None: deleted since it was opened
+                yield store, head
+    cache.save()
 
 
 def _sessions_of_jobs(jobs: list[dict[str, Any]], usage: UsageSource, since: float, failed: set[str],
-                      no_prompt: list[str]) -> dict[Session, str]:
+                      no_prompt: list[str], heads: FileParseCache) -> dict[Session, str]:
     """Session -> the name of the job it ran. `failed` collects the stores with a transcript that could not be read,
     `no_prompt` the jobs whose saved prompt could not be read."""
     asked: dict[tuple[str, str], list[tuple[float, str]]] = defaultdict(list)
@@ -149,7 +189,7 @@ def _sessions_of_jobs(jobs: list[dict[str, Any]], usage: UsageSource, since: flo
             continue
         asked[(store, _digest(task[0].decode("utf-8", "replace")))].append((job["_started"], str(job["name"])))
     found: dict[Session, str] = {}
-    for store, head in _heads(usage, since, failed) if asked else ():
+    for store, head in _heads(usage, since, failed, heads) if asked else ():
         if head["started"] is None:
             continue
         mine = [entry for prompt in head["prompts"] for entry in asked.get((store, prompt), ())
@@ -275,8 +315,9 @@ def _count(number: int, one: str, many: str) -> str:
     return f"1 {one}" if number == 1 else f"{number} {many}"
 
 
-def build_value(settings: Settings, usage: UsageSource, repo: Path) -> dict[str, Any]:
-    """The value document. `usage` gives the token records and the clock, `repo` is the Console's git checkout."""
+def build_value(settings: Settings, usage: UsageSource, repo: Path, heads: FileParseCache | None = None) -> dict[str, Any]:
+    """The value document. `usage` gives the token records and the clock, `repo` is the Console's git checkout, and
+    `heads` keeps the transcripts' heads from one call to the next."""
     now = usage._now()
     since = now - RESULTS_DAYS * DAY_S
     co = office.company()
@@ -293,7 +334,9 @@ def build_value(settings: Settings, usage: UsageSource, repo: Path) -> dict[str,
     jobs, damaged = _read_jobs(settings, since, now)
     # before `failed` is looked at again: matching reads the transcripts too, and can add a store to it
     no_prompt: list[str] = []
-    owner = _sessions_of_jobs(jobs, usage, since, failed, no_prompt) if jobs and records else {}
+    owner: dict[Session, str] = {}
+    if jobs and records:
+        owner = _sessions_of_jobs(jobs, usage, since, failed, no_prompt, _head_cache(usage) if heads is None else heads)
     if no_stores:
         unread.append("tokens")
     unread.extend(name for name in TOKEN_STORES if name in failed)
@@ -402,9 +445,15 @@ def router(settings: Settings, usage: UsageSource, repo: Path) -> APIRouter:
     """GET /api/usage/value, read at most once every CACHE_TTL_S."""
     api = APIRouter()
     cache = TTLCache(ttl=CACHE_TTL_S)
+    kept: list[FileParseCache] = []  # one for the service's life, made by the first request: making the app reads no source
+
+    def build() -> dict[str, Any]:
+        if not kept:
+            kept.append(_head_cache(usage))
+        return build_value(settings, usage, repo, kept[0])
 
     @api.get("/api/usage/value")
     def usage_value_view() -> dict[str, Any]:
-        return cache.get_or_compute("value", lambda: build_value(settings, usage, repo))
+        return cache.get_or_compute("value", build)
 
     return api

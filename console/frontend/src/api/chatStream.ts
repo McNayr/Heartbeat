@@ -4,9 +4,11 @@
  *
  * - `progress`, `delta` and `approval` events reach `onUpdate` as they arrive; `done` resolves with the
  *   same `{reply, session_id}` as `POST /api/chat`; an `error` event rejects with `ChatStreamError`.
- * - Anything that fails before the first event (404 from an older backend, 503, network error, a
- *   stream that closes without events) rejects with `ChatStreamUnavailable`, and the caller falls
- *   back to `POST /api/chat`, which keeps owning the 503 "not configured" handling.
+ * - Anything that fails before the first event rejects with `ChatStreamUnavailable`. With no
+ *   `lostReply` (404 from an older backend, 503, another error status but 502 and 504) the message was
+ *   not taken, and the caller falls back to `POST /api/chat`, which keeps owning the 503 "not
+ *   configured" handling. With one (no answer, a proxy's 502 or 504, or a stream that broke off or
+ *   closed without events) it may have been delivered, and the caller must not send it again.
  * - An `approval` event is the orchestrator waiting on a dangerous-command approval; answer it with
  *   `answerChatApproval` (`POST /api/chat/approval`) while the stream stays open.
  */
@@ -15,19 +17,33 @@ import { parseExplain, type ApprovalExplain } from './approvalExplain'
 import { ApiError, apiBase, usingFixtures } from './client'
 import type { ChatProgress, ChatRequest, ChatResponse } from './types'
 
-/** The stream never started: fall back to `POST /api/chat`. */
+/** How a stream lost its reply: the connection broke off, or it ended cleanly with no `done` or `error`. */
+export type LostReply = 'broke-off' | 'ended'
+
+/** The stream never started. */
 export class ChatStreamUnavailable extends Error {
-  constructor(message: string) {
+  /** Unset: the message was not taken, so `POST /api/chat` may send it. Set: it may have been delivered. */
+  readonly lostReply?: LostReply | 'no-answer'
+
+  constructor(message: string, lostReply?: LostReply | 'no-answer') {
     super(message)
     this.name = 'ChatStreamUnavailable'
+    this.lostReply = lostReply
   }
 }
 
-/** The stream started, then the turn failed (an `error` event, or the stream broke off). */
+/** The turn failed on the stream (an `error` event), or the stream started and the reply was lost. */
 export class ChatStreamError extends Error {
-  constructor(message: string) {
+  /** Set when the reply was lost, so the message may have been acted on; unset for an `error` event. */
+  readonly lostReply?: LostReply
+  /** An `error` event's `maybe_sent`: the backend's word that the message may have reached the orchestrator. */
+  readonly maybeSent: boolean
+
+  constructor(message: string, lostReply?: LostReply, maybeSent = false) {
     super(message)
     this.name = 'ChatStreamError'
+    this.lostReply = lostReply
+    this.maybeSent = maybeSent
   }
 }
 
@@ -109,16 +125,22 @@ export async function streamChat(
     })
   } catch (e) {
     if (signal?.aborted) throw e
-    throw new ChatStreamUnavailable(`POST /api/chat/stream failed: ${describe(e)}`)
+    throw new ChatStreamUnavailable(`POST /api/chat/stream failed: ${describe(e)}`, 'no-answer')
   }
-  if (!res.ok || !res.body) throw new ChatStreamUnavailable(`POST /api/chat/stream answered HTTP ${res.status}`)
+  if (!res.ok || !res.body) {
+    // 502 and 504 are a proxy that gave up, not the Console: the Console may still have the message.
+    const lost = res.status === 502 || res.status === 504 ? 'no-answer' : undefined
+    throw new ChatStreamUnavailable(`POST /api/chat/stream answered HTTP ${res.status}`, lost)
+  }
 
   let started = false
   try {
     for await (const { event, data } of readEvents(res.body)) {
       const payload = parseData(data)
       if (event === 'done') return { reply: str(payload.reply), session_id: str(payload.session_id) }
-      if (event === 'error') throw new ChatStreamError(str(payload.error) || `${MASTER_CONTROL} stream failed`)
+      if (event === 'error') {
+        throw new ChatStreamError(str(payload.error) || `${MASTER_CONTROL} stream failed`, undefined, payload.maybe_sent === true)
+      }
       if (event === 'progress') {
         started = true
         onUpdate({ kind: 'progress', progress: { tool: str(payload.tool), preview: str(payload.preview) } })
@@ -132,11 +154,12 @@ export async function streamChat(
     }
   } catch (e) {
     if (e instanceof ChatStreamError || signal?.aborted) throw e
-    if (!started) throw new ChatStreamUnavailable(`POST /api/chat/stream broke off: ${describe(e)}`)
-    throw new ChatStreamError(`The chat stream broke off before the reply arrived (${describe(e)})`)
+    if (!started) throw new ChatStreamUnavailable(`POST /api/chat/stream broke off: ${describe(e)}`, 'broke-off')
+    throw new ChatStreamError(`The chat stream broke off before the reply arrived (${describe(e)})`, 'broke-off')
   }
-  if (!started) throw new ChatStreamUnavailable('POST /api/chat/stream ended without events')
-  throw new ChatStreamError('The chat stream ended before the reply arrived')
+  const ended = 'The chat stream ended before the reply arrived'
+  if (!started) throw new ChatStreamUnavailable(ended, 'ended')
+  throw new ChatStreamError(ended, 'ended')
 }
 
 /** `POST /api/chat/approval`: answer an `approval` event with `choice`, echoing its prompt ids. A non-2xx

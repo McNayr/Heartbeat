@@ -9,7 +9,7 @@ export interface QueuedMessage {
   at: number
   /** On its way: it stays stored until the server accepts it, and nothing else is sent meanwhile. */
   sending?: boolean
-  /** Its sender went away before the server answered (a reload, a closed tab): it may have arrived. */
+  /** It may have arrived: its send got no answer, or its sender went away first (a reload, a closed tab). */
   unsure?: boolean
 }
 

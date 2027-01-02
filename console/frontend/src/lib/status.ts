@@ -40,7 +40,6 @@ export const herdrTone: Record<HerdrState, Tone> = {
 }
 
 export const lifecycleTone = {
-  live: { label: 'live', color: 'var(--color-active)', chip: 'text-active bg-active/10 border-active/30' } as Tone,
   finished: { label: 'finished', color: 'var(--color-fg-4)', chip: 'text-fg-3 bg-tint/[0.03] border-line' } as Tone,
 }
 

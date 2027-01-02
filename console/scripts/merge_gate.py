@@ -310,8 +310,33 @@ def job_report(job: dict[str, Any], errors: str = "strict") -> str | None:
         return None
 
 
+def _undated(job: dict[str, Any]) -> bool:
+    return company.parse_iso(job.get("started_at")) is None
+
+
+def _no_place(job: dict[str, Any], commit: str) -> Stop:
+    return refuse(f"review job {job.get('name')} speaks of commit {commit[:9]} and has no readable start time: its place "
+                  "among the reviews cannot be told")
+
+
+def check_review_times(branch: str, commit: str, jobs: list[dict[str, Any]]) -> None:
+    """Refuses when a read-only staff job that speaks of this commit, whoever ran it and however it ended, has no
+    readable start time: an accept could hide a later no, or a no an accept, and no sort order can tell."""
+    for job in jobs:
+        if not job.get("employee") or job.get("mode") != "ask" or not _undated(job):
+            continue
+        try:
+            text = job_report(job, errors="replace")  # a stray byte must not hide what it says
+        except OSError as exc:
+            raise refuse(f"review job {job.get('name')} has no readable start time, and its report cannot be read "
+                         f"({type(exc).__name__}): it may speak of this commit") from None
+        if report_says(text or "", branch, commit):
+            raise _no_place(job, commit)
+
+
 def newest_word(reviewer: str, branch: str, commit: str, jobs: list[dict[str, Any]]) -> tuple[str, str] | None:
-    """(what, job name) of the reviewer's newest read-only (`ask`) job that exited 0 and speaks of this commit."""
+    """(what, job name) of the reviewer's newest read-only (`ask`) job that exited 0 and speaks of this commit. One
+    with no readable start time refuses: it is not known to be older or newer than the others."""
     found: tuple[str, str] | None = None
     for job in jobs:  # oldest first
         if job.get("employee") != reviewer or job.get("mode") != "ask" or job.get("exit") != 0:
@@ -322,6 +347,8 @@ def newest_word(reviewer: str, branch: str, commit: str, jobs: list[dict[str, An
             continue
         said = report_says(text or "", branch, commit)
         if said:
+            if _undated(job):
+                raise _no_place(job, commit)
             found = (said, str(job.get("name")))
     return found
 
@@ -415,7 +442,8 @@ def find_review(branch: str, worktree: Path | None, committed_at: int, tip: str 
     that of a later job with the branch moved on. An accept answers for a job other than its own only if it records
     this branch or a commit in `ahead`: a fix accepted on a stacked branch is not on this one. With `routine` no accept counts as senior, so it takes the later
     job and the new commit; and a send-back that records no commit is refused. A job with no readable start time is
-    refused, as it cannot be put in order. `--by` is recorded as given: this is a record, not a login.
+    refused, as it cannot be put in order; with `tip`, so is a review job that speaks of this commit
+    (`check_review_times`). `--by` is recorded as given: this is a record, not a login.
     """
     if worktree is None:
         raise refuse(f"no recorded accept: {branch} is not checked out in a worktree, so no job can be tied to it")
@@ -511,6 +539,7 @@ def find_review(branch: str, worktree: Path | None, committed_at: int, tip: str 
         if review.get("branch") != branch or review["commit"] != tip:
             raise refuse(f"{branch} is at {tip}, but the reviewed commit of {name} is {review['commit']} on "
                          f"{review.get('branch')}: review it again")
+        check_review_times(branch, tip, every_job)
         cancelled = ""  # names the job that took an accept back
         for row in reversed(placed[:placed.index(review) + 1]):  # the run of accepts that ends in this one
             if row["verdict"] != "accept" or stage_of(row) == "sent_back":
@@ -724,6 +753,7 @@ def run_checks(wt: Path, main: Path, built: Path, run: Any, say: Callable[[str],
                 raise refuse(f"{folder.relative_to(wt)} in the branch is not a folder: remove it")
             folder.mkdir(exist_ok=True)
         built.mkdir()
+        sandbox.name_in_line(str(wt))
         sandbox.prove(wt, main, True, run, read_only=True)
     except sandbox.Refused as exc:
         raise refuse(str(exc)) from None

@@ -24,6 +24,11 @@ Pick something small that you can see in a browser in about 20 minutes:
 
 Anything bigger can wait until tomorrow.
 
+If Hermes, Herdr or Obsidian is already on your Windows computer, keep it. You
+do not need to install anything else for this hour. On Windows, `hb doctor`
+shows those as `skip`: Hermes and Herdr say "Windows has ...", and the vault
+brain says "Obsidian is on Windows."; that is expected.
+
 ## 1. Open Heartbeat (5 minutes)
 
 Open a terminal (on Windows, the Ubuntu window) and type:
@@ -90,6 +95,8 @@ Run this once, which takes a few minutes, then type `hb console` again:
 ```bash
 ~/Projects/Heartbeat/scripts/console_update.sh --build
 ```
+
+If it ends with an error, copy everything it printed to your agent. Ask it: "Read the log it names, if any, and fix it."
 
 It opens on **Today**, the home page. It shows what needs you, who is working,
 what got done, and what is next. Your recipe card should appear there, with

@@ -79,9 +79,9 @@ def _clean(value: str) -> str:
     return value.encode("utf-8", "replace").decode("utf-8")
 
 
-def _plain(value: Any) -> str | None:
-    """A non-blank string on one line, cut as on the Today page; None for anything else. Not masked: to compare only."""
-    return today._line(_clean(value)) or None if isinstance(value, str) else None
+def _whole(value: Any) -> str | None:
+    """A non-blank string on one line, not cut; None for anything else. Not masked: to compare, and to check for secrets."""
+    return " ".join(_clean(value).split()) or None if isinstance(value, str) else None
 
 
 def _masked(text: str) -> str:
@@ -92,13 +92,14 @@ def _masked(text: str) -> str:
 
 
 def _text(value: Any) -> str | None:
-    """``_plain`` with its secrets masked, to show. Masked before the cut: the start of a secret alone would no longer
-    look like one. A text that was too long as written ends in "…" also when its mask made it short enough."""
+    """A non-blank string on one line with its secrets masked, cut as on the Today page; None for anything else. Masked
+    before the cut: the start of a secret alone would no longer look like one. A text that was too long as written ends
+    in "…" also when its mask made it short enough."""
     if not isinstance(value, str):
         return None
     written = _clean(value)
     shown = _masked(written.strip())
-    return _plain(f"{shown}…" if len(" ".join(written.split())) > today.TEXT_MAX else shown)
+    return today._line(f"{shown}…" if len(" ".join(written.split())) > today.TEXT_MAX else shown) or None
 
 
 def _required(record: dict[str, Any], key: str, where: str, read: Callable[[Any], str | None] = _text) -> str:
@@ -157,16 +158,16 @@ def _item(record: dict[str, Any], dispatch_dir: Path) -> Item:
 
 def _phases(document: dict[str, Any], dispatch_dir: Path) -> tuple[list[Phase], int]:
     """The phases with their items and counts, and how many items name a phase that is not listed."""
-    names: dict[str, str] = {}  # by the id as written: two ids can read the same once masked
+    names: dict[str, str] = {}  # by the whole id as written: two ids can read the same once masked or cut
     for record in _records(document, "phases"):
-        phase_id = _required(record, "id", "a phase", _plain)
+        phase_id = _required(record, "id", "a phase", _whole)
         if phase_id in names:
-            raise _BadFile(f"{PROGRESS_FILE} is not valid: two phases have the id {_masked(phase_id)!r}.")
+            raise _BadFile(f"{PROGRESS_FILE} is not valid: two phases have the id {_text(phase_id)!r}.")
         names[phase_id] = _required(record, "name", "a phase")
     items: dict[str, list[Item]] = {phase_id: [] for phase_id in names}
     unplaced = 0
     for record in _records(document, "items"):
-        phase_id = _plain(record.get("phase"))
+        phase_id = _whole(record.get("phase"))
         if phase_id in items:
             items[phase_id].append(_item(record, dispatch_dir))
         else:
@@ -178,6 +179,7 @@ def _phases(document: dict[str, Any], dispatch_dir: Path) -> tuple[list[Phase], 
         if mine:
             counts = {state: sum(i["state"] == state for i in mine) for state in STATES}
             counts["not_recorded"] = sum(i["state"] is None for i in mine)
+        # never cut: a secret cut in half is not found, and two long ids could become one
         phases.append({"id": today.shown_key(phase_id), "name": name, "counts": counts, "items": mine})
     return phases, unplaced
 

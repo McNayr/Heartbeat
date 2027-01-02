@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { parseTs, zonedTime } from '../../lib/time'
+import { RetryButton } from './RetryButton'
 
 /** A reading the browser received longer ago than this is old. */
 export const OLD_AFTER_MS = 2 * 60_000
@@ -95,7 +96,8 @@ interface Props extends AgeOptions {
   dated?: boolean
   /** Say nothing while the reading is fresh. */
   quiet?: boolean
-  onRetry?: () => void
+  /** Returns the reading's promise, so that the button can say it is trying. */
+  onRetry?: () => Promise<unknown>
   retryLabel?: string
 }
 
@@ -126,9 +128,7 @@ export function Freshness({ at, failed = false, what, nameWhenOld = false, recei
   return (
     <div role="alert">
       <p className="text-[11.5px] text-attention">{line}</p>
-      <button type="button" onClick={onRetry} className="mt-2 rounded-md border border-line-strong bg-tint/5 px-2.5 py-1 text-[12px] text-fg-2 hover:text-fg">
-        {retryLabel}
-      </button>
+      <RetryButton onRetry={onRetry} label={retryLabel} />
     </div>
   )
 }

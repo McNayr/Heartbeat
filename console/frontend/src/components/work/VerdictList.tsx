@@ -1,13 +1,15 @@
 /** The jobs escalated to the CEO, with his verdict buttons (POST /api/office/jobs/{name}/review). */
 import { createContext, useContext, type ReactNode } from 'react'
 import { api } from '../../api/client'
-import { useOffice } from '../../api/queries'
+import { KEEP_READING, useOffice } from '../../api/queries'
+import { MASTER_CONTROL } from '../../lib/names'
 import { useFirstReadError } from '../../lib/keptError'
 import { useUrlPatch } from '../../lib/urlState'
 import { firstName, useOfficeActions } from '../office/office'
 import { Freshness, useReadingOld } from '../page/Freshness'
 import { Problem } from '../page/Problem'
 import { plainTitle } from '../today/plain'
+import { RawDetail } from '../ui/NoAnswer'
 import { Details } from './Lists'
 import { needsNote } from './needsNote'
 
@@ -30,7 +32,7 @@ export function VerdictList() {
   if (problem) {
     return (
       <div className="px-5 py-2">
-        <Problem what="Could not check which jobs need your decision." error={problem} onRetry={() => void office.refetch()} />
+        <Problem what="Could not check which jobs need your decision." error={problem} onRetry={() => office.refetch(KEEP_READING)} />
       </div>
     )
   }
@@ -43,6 +45,8 @@ export function VerdictList() {
     ) : null
   }
   const items = data.needs_you ?? []
+  // The Chief of Staff's own jobs and verdicts read as Master Control, as on Today and in the team feed.
+  const chief = (slug: string) => !!data.chief_of_staff && slug === data.chief_of_staff
   const stale = (office.isError || old) && (
     <Freshness at={data.generated_at} received={office.dataUpdatedAt} failed={office.isError} old={old} what="the jobs that need your decision" />
   )
@@ -65,14 +69,15 @@ export function VerdictList() {
           const outcome = actions.outcomes[key]
           const busy = actions.pending[key] != null || outcome?.ok === true
           const review = (verdict: 'accept' | 'rework') => void actions.run(key, verdict, () => api.reviewJob(item.job, { verdict }))
+          const who = chief(item.slug) ? MASTER_CONTROL : item.name
           return (
             <li key={key} className="text-[12.5px] text-fg-2">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-fg">
-                  {item.name}: {plainTitle(item.task || item.job) ?? `Job for ${item.name}`}
+                  {who}: {plainTitle(item.task || item.job) ?? `Job for ${who}`}
                 </span>
                 <span>
-                  {firstName(item.by_name)} escalated it: {item.reason}
+                  {chief(item.by) ? MASTER_CONTROL : firstName(item.by_name)} escalated it: {item.reason}
                 </span>
                 {/* That job's report: the person's card shows their newest job, or is gone. */}
                 <button type="button" onClick={() => patch({ job: item.job, report: '1' }, { replace: false })} className="text-accent-strong hover:underline">
@@ -90,6 +95,7 @@ export function VerdictList() {
                   </span>
                 )}
               </div>
+              {outcome?.raw && <RawDetail text={outcome.raw} />}
               <Details lines={[item.task, item.job]} />
             </li>
           )

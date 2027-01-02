@@ -3,9 +3,9 @@
  * the live-events layer bumps it to 30 s while the SSE stream is healthy and
  * invalidates queries on `agents|board|portfolio` events.
  */
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { api, apiBase, ApiError, fixtureResponse, usingFixtures } from './client'
-import type { AgentSource, ChatRequest, CompanyActionResult, ShowInHerdrResult } from './types'
+import type { AgentSource, CompanyActionResult, ShowInHerdrResult } from './types'
 import { useLive } from '../state/live'
 
 export const qk = {
@@ -24,6 +24,10 @@ export const qk = {
 export const TODAY_POLL_MS = 10_000
 
 /** The Today page's snapshot, every 10 s (the event stream does not announce it, so it does not slow down). */
+/** For a refetch or an invalidation: wait for the reading already on its way. Without it, every new request drops the
+ * last one, and a reading slower than the requests never lands. */
+export const KEEP_READING = { cancelRefetch: false } as const
+
 export function useToday() {
   return useQuery({ queryKey: qk.today, queryFn: api.today, refetchInterval: TODAY_POLL_MS, retry: 1 })
 }
@@ -82,18 +86,6 @@ export function useBoard() {
 export function useOffice() {
   const { pollInterval } = useLive()
   return useQuery({ queryKey: qk.office, queryFn: api.office, refetchInterval: pollInterval, retry: 1 })
-}
-
-export function useChat() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (req: ChatRequest) => api.chat(req),
-    onSuccess: () => {
-      // The orchestrator may have created cards or spawned agents.
-      void qc.invalidateQueries({ queryKey: qk.board })
-      void qc.invalidateQueries({ queryKey: qk.agents })
-    },
-  })
 }
 
 // ------------------------------------------------------------------ office: Show in Herdr, start and rename

@@ -4,8 +4,8 @@ import type { Lane, LanesResponse, UnmatchedSpace } from '../api/types'
 import { LaneRow } from '../components/lanes/LaneRow'
 import { laneSections, orList, plural, useLaneActions, useLanes } from '../components/lanes/lanes'
 import { Freshness, useReadingOld } from '../components/page/Freshness'
-import { OfflineLine } from '../components/page/OfflineLine'
-import { EmptyState, ErrorState, LoadingState } from '../components/ui/EmptyState'
+import { FirstRead } from '../components/page/FirstRead'
+import { EmptyState } from '../components/ui/EmptyState'
 import { cn } from '../lib/cn'
 import { MASTER_CONTROL } from '../lib/names'
 import { zonedTime } from '../lib/time'
@@ -135,13 +135,11 @@ export function LanesView({ actions }: { actions: ReturnType<typeof useLaneActio
     </ul>
   )
 
-  if (lanes.isLoading || !data) {
+  if (!data) {
     return (
       <section aria-label="Lanes view" className="flex size-full flex-col">
         {header}
-        {lanes.isLoading && <LoadingState className="p-6" label="Reading lanes…" />}
-        {paused && <OfflineLine className="p-6" />}
-        {lanes.isError && <ErrorState error={lanes.error} what="lanes" className="m-6" />}
+        <FirstRead read={lanes} what="lanes" label="Reading lanes…" page />
       </section>
     )
   }

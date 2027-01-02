@@ -17,7 +17,8 @@ driven to do, and money, which no command line names. What it could not read is 
 `unknown: folder` (a `cd`), `unknown: file` (one that is written), `unknown: command` (its name holds a variable, or it is
 nested too deep), `unknown: input` (not text) or `unknown: call` (all of it, also when reading it took over READ_SECONDS or
 a text is longer than MAX_READ). Without another gate, a line with one of the last two shows `not read` and no part of the
-input, except that after one of those two limits the start of a command or of code follows. Text typed into a running program
+input, except that after one of those two limits the start of a command or of code follows. A patch that is too long keeps
+its gates, and its line names its files. Text typed into a running program
 (`process_manage`) is never shown, also not beside another gate.
 The guide lists what is not read and not logged either. Stdlib only.
 """
@@ -41,7 +42,7 @@ T = TypeVar("T")
 READ_SECONDS = 5  # for finding the gates. Hermes gives the whole hook 10, then lets the call through with no line
 PREVIEW_CHARS = 200  # of a command in the log
 PREVIEW_SECONDS = 2  # for showing the start of what was not read, after READ_SECONDS may be used up
-MAX_READ = 1_000_000  # characters of one text. The alarm cannot interrupt `ast.parse`, so a longer one is not read at all
+MAX_READ = 1_000_000  # characters of one text. The alarm cannot interrupt `ast.parse`, so a longer one is not read (of a patch: only the files it names)
 HERMES_READS = r"(status|config (show|path)|profile list|hooks (list|ls))"  # what anyone may run on the default profile
 
 # Each pattern is matched against one simple command, as `program argument argument`: the program without its folder.
@@ -416,8 +417,8 @@ class TooLong(Exception):
 
 def gates_of(payload: dict[str, Any]) -> tuple[list[str], str]:
     """(the gates a tool call falls under, what it was about to do). A part that is missing or no text is unknown, and costs
-    no gate of the other parts. TooLong when a part is over MAX_READ; the content of a written file is not read, so its
-    length does not matter."""
+    no gate of the other parts. TooLong when a part is over MAX_READ, but for a patch: that is `unknown: call` beside the
+    gates of the files it names. The content of a written file is not read, so its length does not matter."""
     name, given = payload.get("tool_name"), payload.get("tool_input")
     tool = str(name or "")
     args = given if isinstance(given, dict) else {}
@@ -447,14 +448,20 @@ def gates_of(payload: dict[str, Any]) -> tuple[list[str], str]:
         what = text("data")
         found = in_shell(what, cwd)
     elif tool in ("write_file", "patch", "read_file"):
-        files = [*filter(None, [text("path")]), *re.findall(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", text("patch"), re.M)]
+        patch = args.get("patch")
+        oversized = isinstance(patch, str) and len(patch) > MAX_READ
+        # Also of an oversized patch: this search takes time with its length alone, and nothing else here reads a patch.
+        files = [*filter(None, [text("path")]), *re.findall(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", patch if oversized else text("patch"), re.M)]
         cwd = Path(str(args.get("cwd") or cwd))
         found = {"accounts" for file in files if SECRET_FILE.search(file)}
         if tool != "read_file":
             found |= of_files([file.strip() for file in files], cwd)
-        if not files:
-            unread.add("unknown: input")
         what = " ".join(files)
+        if oversized:
+            unread.add("unknown: call")
+            what = f"not read: TooLong: {what}" if files else "not read: TooLong"
+        elif not files:
+            unread.add("unknown: input")
     elif tool == "manage_connections":
         found = set() if text("action") in ("", "status", "display") else {"accounts"}
         what = f"{text('action')} {json.dumps(args.get('connectors'))}"

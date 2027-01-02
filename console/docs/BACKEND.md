@@ -143,6 +143,7 @@ the whole chat message; at startup, unreadable run files and leftover `.tmp` fil
 | `HEARTBEAT_CONSOLE_DEV_PORTS` | none | the Vite dev and preview ports (`5173,4173`), only for a second Console used for development (`docs/FRONTEND.md`; `frontend/vite.config.ts` proxies `/api` with `changeOrigin: false`). Never for the live Console: a page on these ports could then change things in it |
 | `HEARTBEAT_CONSOLE_LANES_FILE` | `~/.config/heartbeat-console/lanes.json` | lane → Herdr space pins (read here; `scripts/lanes.py` writes it) |
 | `HEARTBEAT_CONSOLE_CHAT_RUNS_DIR` | `~/.config/heartbeat-console/chat-runs` | chat runs saved across restarts (written by the service; set empty to keep them in memory only) |
+| `HEARTBEAT_CONSOLE_USAGE_CACHE` | `~/.cache/heartbeat-console/usage-parse.jsonl` | what the usage report counted per unchanged transcript, kept across restarts (written by the service: each transcript's full path, which includes project folder names, its file times, size and inode, and the counted times, session ids, model names, provider, token and call counts; no conversation text; set empty to keep it in memory only; safe to remove while the Console is stopped). A second file beside it, `usage-parse-heads.jsonl`, keeps what ties a transcript to its job: its path and the same file details, session id, start time and SHA-256 digests of up to 5 opening prompts, never their text |
 | `HEARTBEAT_CONSOLE_GOALS_FILE` | `~/.config/heartbeat-console/goals.md` | the private goals file (read only; the operator writes it; set empty to read none). The default place needs a backup rule that encrypts the file (Heartbeat `integrations/backup/backup.json`, `secret_paths`); a custom place needs the same rule |
 | `HEARTBEAT_DISPATCH_DIR` | `~/.hermes/cache/dispatch` | `scripts/dispatch.py` job dirs (open jobs per lane; staff jobs in the Office view) |
 | `HEARTBEAT_CONSOLE_COMPANY_DIR` | `<HEARTBEAT_WORKSPACE>/company` | the company folder behind `/api/office` (`org.json`, `ledger.jsonl`, `staff/`, `alumni/`; only `scripts/company.py` writes it) |
@@ -368,6 +369,18 @@ within the TTL).
   Detail endpoints are uncached. Uncached `/api/agents` on real data ≈ 1.7 s cold (parsing
   ~40 MB of Claude transcripts) and milliseconds warm thanks to `FileParseCache` (per-file
   mtime/size memo); `/api/portfolio` ≈ 0.2 s cold (git on every home).
+- `GET /api/office` and the joined `GET /api/board` are not kept. `SharedBuilds` gives the requests that wait together
+  one build, and none takes a build that began before it arrived (so a request can wait for the running build and then
+  its own). The cached inputs above can still be up to the TTL old for changes made outside the Console.
+- Every `POST`, `PUT`, `PATCH` or `DELETE` that the guards let through empties the `TTLCache` before it answers
+  (`ForgetAfterChanges`).
+- Kept across requests: what git says about a commit of `main` (the board still runs `rev-parse` for each build; a
+  shallow clone that is deepened needs a restart), and the masking patterns' answer for a text of up to 8192
+  characters (the gateway's key is read every time).
+- That masking memo holds up to 8192 texts with their answers, in memory only. The texts are kept as the patterns got
+  them, before masking, so passwords and the gateway's key can be among them, until newer texts push them out or the
+  Console stops. Full, it can reach about 130 MB for plain ASCII text, and up to about four times that for other
+  scripts.
 - `/api/events` (SSE): on connect and then every `poll_interval` seconds emits `agents` and
   `board` with `reason: "poll"` (`portfolio` every 6th tick); Herdr subscription events publish an
   immediate `agents` (and `board` for workspace events) with `reason: "herdr"`. `?max_events=N`

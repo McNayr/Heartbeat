@@ -21,6 +21,8 @@ export interface BriefingDoc {
   needs_you: Section
   live: Section
   sent_back: Section
+  /** Sent back, then accepted and merged. */
+  made_it: Section
   decided: Section
 }
 
@@ -65,6 +67,7 @@ export async function fetchBriefing(since: number | null): Promise<BriefingDoc> 
     needs_you: section(raw.needs_you, 'what needs you'),
     live: section(raw.live, 'what went live'),
     sent_back: section(raw.sent_back, 'what was sent back'),
+    made_it: section(raw.made_it, 'what was sent back and then made it'),
     decided: section(raw.decided, 'what was decided'),
   }
 }

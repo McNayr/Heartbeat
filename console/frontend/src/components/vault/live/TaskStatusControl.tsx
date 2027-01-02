@@ -95,7 +95,7 @@ export function TaskChanges({ children }: { children: ReactNode }) {
                 type="button"
                 disabled={busy}
                 onClick={() => undo(notice.undoId!)}
-                className="ml-2 cursor-pointer text-accent-strong underline underline-offset-2"
+                className="ml-2 cursor-pointer text-accent-strong underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Undo
               </button>

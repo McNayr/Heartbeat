@@ -112,8 +112,8 @@ orch_heal() { # a pane-inherited gateway goes back under $U_ORCH when idle; prin
 orch_running() { orch_up || unit_up "$U_ORCH" || orch_lock_alive; }
 orch_ready() { # the preconditions orchestrator-gateway.sh run enforces
   [ -f "$PHOME/config.yaml" ] && grep -q '^API_SERVER_ENABLED=true' "$PHOME/.env" 2>/dev/null &&
-    grep -Eq '^\s*standalone:\s*true' "$PHOME/config.yaml" &&
-    grep -Eq '^\s*dispatch_in_gateway:\s*false' "$PHOME/config.yaml"
+    grep -Eq '^[[:space:]]*standalone:[[:space:]]*true' "$PHOME/config.yaml" &&
+    grep -Eq '^[[:space:]]*dispatch_in_gateway:[[:space:]]*false' "$PHOME/config.yaml"
 }
 chat_state() { # $1 = /api/health JSON
   if printf '%s' "$1" | grep -Eq '"orchestrator": ?true'; then echo on

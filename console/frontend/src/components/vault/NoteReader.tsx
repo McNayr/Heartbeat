@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Freshness } from '../page/Freshness'
 import { ErrorState, LoadingState } from '../ui/EmptyState'
+import { isNoAnswer } from '../../lib/noAnswer'
 import { useVaultNote, useVaultRelated } from './api'
 import { parseWiki, plainHeading, resolveLink } from './links'
+import { NoteEditor } from './NoteEditor'
 import { NoteLink, NoteMarkdown, type NoteContext } from './NoteMarkdown'
 import { KanbanNote } from './live/KanbanNote'
 import { OpenInObsidian } from './live/Parts'
@@ -91,7 +93,8 @@ export function NoteReader({ path, heading, paths, onOpen }: { path: string; hea
     found?.scrollIntoView?.({ block: 'start' })
   }, [heading, note.data])
 
-  if (note.isError) return <ErrorState error={note.error} what="the note" />
+  // A note already read stays through a restart.
+  if (note.isError && !(note.data && isNoAnswer(note.error))) return <ErrorState error={note.error} what="the note" />
   if (!note.data) return <LoadingState label="Loading the note…" />
 
   const { name, body, frontmatter, masked } = note.data
@@ -99,9 +102,11 @@ export function NoteReader({ path, heading, paths, onOpen }: { path: string; hea
   return (
     <article ref={article} aria-label={name} className="mx-auto max-w-[780px] space-y-3">
       <header>
+        {note.isError && <Freshness at={null} failed what="this note" />}
         <h2 className="text-[18px] font-semibold text-fg">{name}</h2>
         <p className="font-mono text-[11px] text-fg-4">{path}</p>
         <OpenInObsidian path={path} />
+        <NoteEditor key={path} path={path} />
         {masked > 0 && (
           <p className="text-[12px] text-unranked">
             {masked} {masked === 1 ? 'secret' : 'secrets'} masked

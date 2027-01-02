@@ -25,11 +25,19 @@ Read-only aggregation of three stores plus one CLI:
 Dates are bucketed in the laptop's local timezone (``tz`` injectable). Nothing here raises into
 the API. A store that is there but cannot be read, wholly or in part (database, folder, transcript, or a
 transcript over ``MAX_FILE_BYTES``), is named in ``unread``: its totals are incomplete, not zero. Missing
-stores are not unread; malformed lines are skipped and failing commands give null.
+stores are not unread; malformed lines are skipped and failing commands give null. One exception: a transcript
+already counted that can no longer be read, but whose time, size and inode are unchanged (its permissions changed, say),
+keeps its count and is not named.
+
+What was counted from a transcript is kept while the file is unchanged, and with ``cache_file`` across restarts too
+(``filecache.py``). Stored per transcript: its full path (which includes project folder names), its file signature
+(times, size, inode) and the counted facts (times, session ids, model names, provider, token and call counts). No text
+of a conversation.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -45,7 +53,7 @@ from typing import Any, Callable, Iterator
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .. import util
-from ..filecache import FileParseCache
+from ..filecache import FileParseCache, breathe
 from .antigravity import AntigravitySource
 from .codex import _id_from_filename as _codex_id_from_filename
 
@@ -150,10 +158,14 @@ def _fresh_enough(path: Path, since: float, failed: list[Path]) -> bool:
     return True
 
 
-def _jsonl(path: Path) -> Iterator[dict[str, Any]]:
-    """Like `util.iter_jsonl`, but a file that cannot be read raises instead of looking empty (and is not cached)."""
+def _jsonl(path: Path, wanted: Callable[[str], bool] | None = None) -> Iterator[dict[str, Any]]:
+    """Like `util.iter_jsonl`, but a file that cannot be read raises instead of looking empty (and is not cached).
+    With `wanted`, only the lines it picks are parsed."""
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
+            breathe()
+            if wanted is not None and not wanted(line):
+                continue
             try:
                 obj = json.loads(line.strip())
             except ValueError:
@@ -184,6 +196,19 @@ def system_timezone() -> tzinfo:
     return datetime.now().astimezone().tzinfo or timezone.utc
 
 
+def _parser_version() -> str | None:
+    """Changes with the code that turns a transcript into facts, so a stored result never outlives its parser.
+    None (nothing is stored) when that code cannot be read."""
+    package = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    try:
+        for part in ("sources/usage.py", "sources/codex.py", "util.py"):
+            digest.update((package / part).read_bytes())
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
 class UsageSource:
     def __init__(
         self,
@@ -198,6 +223,7 @@ class UsageSource:
         python: str | None = None,
         antigravity_home: Path | str | None = None,
         which: Callable[[str], str | None] | None = None,
+        cache_file: Path | str | None = None,  # keeps what was counted across restarts; None: in memory only
     ) -> None:
         self._which = which  # None: shutil.which, as `runs.installed` has it
         self.hermes_home = Path(hermes_home)
@@ -210,7 +236,11 @@ class UsageSource:
         self._now = now or time.time
         self._tz = tz or system_timezone()
         self._python = python or sys.executable
-        self._parse_cache = FileParseCache()
+        self._parse_cache = FileParseCache(
+            store=Path(cache_file) if cache_file is not None else None,
+            version=_parser_version() if cache_file is not None else None,
+            max_age_s=(MAX_DAYS + 3) * 86400.0,  # the widest window, its day of slack and the timezone's
+        )
         self._rate_limits_memo: tuple[float, dict[str, Any]] | None = None
 
     # ------------------------------------------------------------------ availability
@@ -313,12 +343,19 @@ class UsageSource:
         return fresh
 
     @staticmethod
-    def _parse_claude(path: Path) -> list[dict[str, Any]]:
+    def _may_hold_usage(line: str) -> bool:
+        """Whether a line can be an assistant message with usage, told without parsing it: tool results make up much
+        of a transcript. A line with an escaped lowercase letter (``\\u0061``–``\\u007a``) could spell either word, so it
+        is parsed."""
+        return ('"usage"' in line and '"assistant"' in line) or "\\u006" in line or "\\u007" in line
+
+    @classmethod
+    def _parse_claude(cls, path: Path) -> list[dict[str, Any]]:
         """Per-message usage facts (deduplicated on ``message.id``) for one transcript."""
         default_session = path.parent.parent.name if path.parent.name == "subagents" else path.stem
         seen: set[str] = set()
         out: list[dict[str, Any]] = []
-        for obj in _jsonl(path):
+        for obj in _jsonl(path, cls._may_hold_usage):
             if obj.get("type") != "assistant":
                 continue
             message = obj.get("message")
@@ -358,7 +395,7 @@ class UsageSource:
         out: list[Record] = []
         for path in files:
             try:
-                facts = self._parse_cache.get(path, self._parse_claude) or []
+                facts = self._parse_cache.get(path, self._parse_claude, copied=False) or []  # only read here
             except FileNotFoundError:
                 continue  # deleted since it was listed
             except OSError:
@@ -418,6 +455,7 @@ class UsageSource:
         calls = 0
         with open(path, "rb") as fh:  # an OSError goes to the caller, so a failed read is not cached as "no usage"
             for raw in fh:
+                breathe()
                 if not any(marker in raw for marker in cls._CODEX_MARKERS):
                     continue  # cheap pre-filter: tool outputs dominate the file
                 try:
@@ -473,7 +511,7 @@ class UsageSource:
         out: list[Record] = []
         for path in files:
             try:
-                fact = self._parse_cache.get(path, self._parse_codex)
+                fact = self._parse_cache.get(path, self._parse_codex, copied=False)
             except FileNotFoundError:
                 continue  # deleted since it was listed
             except OSError:
@@ -506,8 +544,11 @@ class UsageSource:
         """The records since `since`; `unread` collects the stores that could not be read, wholly or in part."""
         unread = set() if unread is None else unread
         claude, codex = self._claude_files(since, unread), self._codex_files(since, unread)
+        self._parse_cache.load()
         self._parse_cache.reserve([*claude, *codex])  # both stores share the cache
-        return self._hermes_records(since, unread) + self._claude_records(claude, unread) + self._codex_records(codex, unread)
+        records = self._hermes_records(since, unread) + self._claude_records(claude, unread) + self._codex_records(codex, unread)
+        self._parse_cache.save()
+        return records
 
     def usage(self, days: int = DEFAULT_DAYS) -> dict[str, Any]:
         days = max(1, min(int(days), MAX_DAYS))
@@ -516,10 +557,12 @@ class UsageSource:
         start_epoch = datetime.combine(start, datetime.min.time(), tzinfo=self._tz).timestamp()
         dated: list[tuple[date, Record]] = []
         unread: set[str] = set()
-        for rec in self._records(start_epoch - 86400, unread):
-            day = self._local_date(rec.ts)
-            if day is not None and start <= day <= today:
-                dated.append((day, rec))
+        with ThreadPoolExecutor(max_workers=1) as pool:  # the limit commands take seconds: they run beside the reading
+            limits = pool.submit(self.rate_limits)
+            for rec in self._records(start_epoch - 86400, unread):
+                day = self._local_date(rec.ts)
+                if day is not None and start <= day <= today:
+                    dated.append((day, rec))
         report = {
             "generated_at": util.now_iso(),
             "window_days": days,
@@ -533,7 +576,7 @@ class UsageSource:
             "by_day": self._by_day(dated),
             "by_source": self._by_source(dated),
             "by_profile": self._by_profile(dated),
-            "rate_limits": self.rate_limits(),
+            "rate_limits": limits.result(),
         }
         if self._antigravity is not None:
             report["antigravity"] = self._antigravity_activity(start, today)

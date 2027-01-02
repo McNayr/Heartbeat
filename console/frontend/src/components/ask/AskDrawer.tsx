@@ -18,6 +18,9 @@ import { pageName, safeLink, useScreenItem, withContext } from './context'
 
 const QUESTIONS = ['Explain this', 'What changed?', 'What should I do?']
 
+/** The items of failed sends that may have arrived. A kept entry holds the same `about` object it was given. */
+const maybeSent = new WeakSet<PinnedAbout>()
+
 /** Whether a key press belongs to something he is typing in. */
 function isTyping(el: EventTarget | null): boolean {
   return el instanceof Element && el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"]') != null
@@ -130,6 +133,7 @@ function Panel() {
     if (result.reason === 'busy') return enqueue()
     if (result.reason === 'gone') return
     settleSent(record.key, { phase: result.reason === 'refused' ? 'refused' : 'failed' })
+    if (result.unsure) maybeSent.add(was)
     keepFailed(typed, was)
   }
 
@@ -195,9 +199,10 @@ function Panel() {
         {kept.map((k) => (
           <div key={k.id} data-testid="ask-kept" className="mt-3 rounded-card border border-line bg-tint/[0.03] px-2.5 py-2">
             <p className="text-[12px] text-fg-3">
-              {k.failed ? 'This did not go through' : 'Set aside'}, about {subjectName(k.about, [pin, ...kept.map((other) => other.about)])}:
+              {!k.failed ? 'Set aside' : maybeSent.has(k.about) ? 'This may already have been sent' : 'This did not go through'}, about {subjectName(k.about, [pin, ...kept.map((other) => other.about)])}:
             </p>
             <p className="mt-1 text-[12.5px] break-words whitespace-pre-wrap text-fg-2">{k.text}</p>
+            {k.failed && maybeSent.has(k.about) && <p className="mt-1 text-[11px] text-unranked">Check the chat before you send it again.</p>}
             <button type="button" onClick={() => putBack(k.id)} className="mt-1.5 text-[12px] text-fg-2 underline underline-offset-2 hover:text-fg">
               Put it back
             </button>

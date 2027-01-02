@@ -29,7 +29,9 @@ import { Kbd } from '../components/ui/Chip'
 import { Markdown } from '../components/ui/Markdown'
 import { VoiceButton, VoiceStatusLine } from '../components/voice/VoiceButton'
 import { useVoiceChat, type Reply } from '../components/voice/useVoiceChat'
+import { RawDetail } from '../components/ui/NoAnswer'
 import { cn } from '../lib/cn'
+import { isNoAnswer, rawText, readWords, useRetries } from '../lib/noAnswer'
 import { MASTER_CONTROL } from '../lib/names'
 import { clockTime } from '../lib/time'
 
@@ -56,7 +58,7 @@ function AutoCheckChip({ text, at }: { text: string; at: number | null }) {
   )
 }
 
-function MessageBubble({ role, text, at }: { role: ConversationRole; text: string; at: number | null }) {
+function MessageBubble({ role, text, at, detail }: { role: ConversationRole; text: string; at: number | null; detail?: string }) {
   if (role === 'user' && isAutoCheck(text)) return <AutoCheckChip text={text} at={at} />
   if (role === 'note') {
     return (
@@ -76,6 +78,7 @@ function MessageBubble({ role, text, at }: { role: ConversationRole; text: strin
         )}
       >
         {role === 'assistant' ? <Markdown source={text} /> : <p className="whitespace-pre-wrap">{text}</p>}
+        {detail && <RawDetail text={detail} className="mt-1" />}
         {at != null && <div className="mt-1 text-right font-mono text-[10px] text-fg-4">{clockTime(new Date(at).toISOString())}</div>}
       </div>
     </li>
@@ -140,12 +143,15 @@ export function ChatView() {
     chats.push({ id: openId, title: history.data?.session.title || firstLine(first?.message ?? '') || 'New chat', startedAt: first ? first.startedAt / 1000 : null, signal: signals.get(openId) ?? null })
   }
   chats.sort((a, b) => Number(b.signal != null) - Number(a.signal != null) || (b.startedAt ?? Number.MAX_SAFE_INTEGER) - (a.startedAt ?? Number.MAX_SAFE_INTEGER))
+  const retries = useRetries(sessions.error)
   const sidebarState: SidebarState = sessions.data
     ? { kind: 'ready', failed: sessions.isError, paused: sessions.fetchStatus === 'paused' }
     : sessions.error instanceof RunsUnsupported || (chat.runsSupported === false && !sessions.isLoading)
       ? { kind: 'unavailable' }
       : sessions.error
-        ? { kind: 'error', message: sessions.error instanceof Error ? sessions.error.message : String(sessions.error) }
+        ? isNoAnswer(sessions.error)
+          ? { kind: 'error', message: readWords(retries), raw: rawText(sessions.error) }
+          : { kind: 'error', message: rawText(sessions.error) }
         : { kind: 'loading' }
 
   const stepCount = run?.steps.length ?? 0
@@ -175,6 +181,7 @@ export function ChatView() {
     const text = draft.trim()
     if (!text || disabled) return
     setDraft('')
+    voice.typedSent() // typed instead of repeated
     await deliver(text)
   }
 
@@ -292,7 +299,7 @@ export function ChatView() {
               ) : item.kind === 'stream' ? (
                 <StreamBubble key={item.key} turn={item.turn} />
               ) : (
-                <MessageBubble key={item.key} role={item.role} text={item.text} at={item.at} />
+                <MessageBubble key={item.key} role={item.role} text={item.text} at={item.at} detail={item.detail} />
               ),
             )}
           </ol>

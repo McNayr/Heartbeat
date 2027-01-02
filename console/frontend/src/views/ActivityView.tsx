@@ -8,9 +8,26 @@ import { runsOf, useActiveRuns, useChatSession, useChatSessions, useChatState, w
 import { ElapsedSeconds } from '../components/chat/ElapsedSeconds'
 import { Freshness } from '../components/page/Freshness'
 import { EmptyState } from '../components/ui/EmptyState'
+import { NoAnswerLine, RawDetail } from '../components/ui/NoAnswer'
+import { isNoAnswer, rawText } from '../lib/noAnswer'
 import { cn } from '../lib/cn'
 import { MASTER_CONTROL } from '../lib/names'
 import { useUrlPatch } from '../lib/urlState'
+
+/** A chat read that failed. The browser's own words, when nothing answered, go under Details. */
+function ChatsUnread({ error, title }: { error: unknown; title: string }) {
+  const lost = isNoAnswer(error)
+  return (
+    <EmptyState tone="error" title={title} detail={lost ? undefined : rawText(error)}>
+      {lost && (
+        <>
+          <NoAnswerLine error={error} />
+          <RawDetail text={rawText(error)} />
+        </>
+      )}
+    </EmptyState>
+  )
+}
 
 /** Follow the newest step only while the list is scrolled to (about) its end. */
 const BOTTOM_SLACK_PX = 32
@@ -137,7 +154,7 @@ export function ActivityView() {
       />
     )
   } else if (sessions.error && !sessions.data) {
-    body = <EmptyState tone="error" title="Could not read your chats" detail={sessions.error instanceof Error ? sessions.error.message : String(sessions.error)} />
+    body = <ChatsUnread error={sessions.error} title="Could not read your chats" />
   } else if (!ready) {
     body = <p className="text-[12.5px] text-fg-4">Reading your chats…</p>
   } else if (!selected && listUnknown) {
@@ -154,7 +171,7 @@ export function ActivityView() {
     body = detail.isLoading ? (
       <p className="text-[12.5px] text-fg-4">Reading this chat…</p>
     ) : detail.error ? (
-      <EmptyState tone="error" title="Could not read this chat" detail={detail.error instanceof Error ? detail.error.message : String(detail.error)} />
+      <ChatsUnread error={detail.error} title="Could not read this chat" />
     ) : chatPaused ? (
       <EmptyState icon={ListTree} tone="warn" title="Steps unknown" detail="This chat cannot be read while the browser is offline." />
     ) : (

@@ -54,12 +54,13 @@ are not typing to jump to it.
 | Work | `/work` | 4 | what is being built and what got done, in four tabs: Now; Board (`/work?pane=board`); Finished today; Next up |
 | Master Control | `/chat` | 5 | chat with the orchestrator, by typing or by voice |
 | Usage | `/usage` | 6 | how much of your AI plan's limits you have used |
-| Vault | `/vault` | v | read and search your Obsidian notes (read-only) |
+| Vault | `/vault` | v | read and search your Obsidian notes; editing is off as installed |
 
 Not on the menu:
 
 | Page | Address | Key | What it shows |
 | --- | --- | --- | --- |
+| Decided without you | `/decisions` | no key | the verdicts and decisions in your company's record that were not yours; opens from the Ctrl+K window (⌘K on a Mac) |
 | Activity | `/chat/steps` | 8 | what the orchestrator does in a chat, step by step |
 | Help | `/help` | no key | opens from the **Computer help** link at the bottom of Today, or from the Ctrl+K window (⌘K on a Mac) |
 

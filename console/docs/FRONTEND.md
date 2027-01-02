@@ -39,13 +39,15 @@ Dev servers bind `127.0.0.1` only (`vite.config.ts` `server.host`).
 `npm run dev` and `npm run preview` need a second Console that trusts their ports. Start it from the repo root:
 
 ```bash
-HEARTBEAT_CONSOLE_PORT=8788 HEARTBEAT_CONSOLE_DEV_PORTS=5173,4173 HEARTBEAT_CONSOLE_BRIDGE=none scripts/dev.sh --reload
+HEARTBEAT_CONSOLE_PORT=8788 HEARTBEAT_CONSOLE_DEV_PORTS=5173,4173 HEARTBEAT_CONSOLE_BRIDGE=none HEARTBEAT_CONSOLE_CHAT_RUNS_DIR= scripts/dev.sh --reload
 ```
 
 - The live Console (8787) refuses pages on the Vite ports (`host_not_allowed` or `origin_not_allowed`). Do not set
   `HEARTBEAT_CONSOLE_DEV_PORTS` for it, and do not point Vite at it.
 - This second Console reads the same real data, and its buttons act on it. `HEARTBEAT_CONSOLE_BRIDGE=none` turns only
   the chat off; leave it out to chat.
+- Always keep the empty `HEARTBEAT_CONSOLE_CHAT_RUNS_DIR=`, also to chat: this Console then keeps its chat runs in memory
+  only. Without it, one that starts while the live Console is down takes over the live chat runs.
 - `HEARTBEAT_CONSOLE_DEV_BACKEND=http://127.0.0.1:<port>` points Vite at another backend. If Vite takes another port
   because 5173 is in use, name that port in `HEARTBEAT_CONSOLE_DEV_PORTS`.
 - `npm run dev:fixtures` needs no backend.
@@ -55,7 +57,7 @@ HEARTBEAT_CONSOLE_PORT=8788 HEARTBEAT_CONSOLE_DEV_PORTS=5173,4173 HEARTBEAT_CONS
 ```
 frontend/
   index.html, vite.config.ts, tsconfig*.json, package.json
-  public/icon.svg                      favicon (template favicon.svg/icons.svg left in place)
+  public/icon.svg                      favicon (the unused template favicon.svg and icons.svg were removed)
   screenshots/                         browser captures (git-ignored, regenerated)
   src/
     main.tsx, App.tsx                  providers (QueryClient, LiveProvider, UiProvider) + routes
@@ -79,7 +81,7 @@ frontend/
       map/ProjectMap.tsx               React Flow canvas, ProjectNode/HubNode, RadialEdge, legend, fit button
       drawer/ContextDrawer.tsx         project drawer: Overview | Context (markdown) | Git
       agents/AgentDetailPanel.tsx      agent drawer with role-coloured transcript tail
-      usage/                           KpiCard, WindowSelector (1/7/30/90 d radiogroup), StackedBars (per-day stack by model, CSS columns),
+      usage/                           WindowSelector (1/7/30/90 d radiogroup), StackedBars (per-day stack by model, CSS columns),
                                        UsageTable (model × provider × store), BreakdownList (source / profile), RateLimitGauges,
                                        format.ts (fmtTokens/fmtUsd/dayRange/buildColumns/modelOrder…), useUsage.ts (query hook)
       lanes/                           lanes.ts (useLanes, useLaneActions, laneSections, labels), LaneRow.tsx (one lane)

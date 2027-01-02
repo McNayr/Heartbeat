@@ -9,6 +9,8 @@ import { Pencil } from 'lucide-react'
 import { qk, renameCompany, startCompany } from '../../api/queries'
 import type { CompanyActionResult } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { rawText, sendWords } from '../../lib/noAnswer'
+import { RawDetail } from '../ui/NoAnswer'
 
 const MAX_NAME = 60
 
@@ -18,7 +20,7 @@ function cleanName(raw: string): string {
   return name.length <= MAX_NAME ? name : ''
 }
 
-type Outcome = { ok: boolean; text: string }
+type Outcome = { ok: boolean; text: string; raw?: string }
 /** A rename's answer, with the names it was about: its note is true only while the Office shows one of them. */
 type RenameOutcome = Outcome & { names?: [string, string] }
 
@@ -27,19 +29,22 @@ async function ask(call: () => Promise<CompanyActionResult>): Promise<Outcome> {
     const r = await call()
     return { ok: r.ok, text: r.message }
   } catch (err) {
-    return { ok: false, text: `Could not reach the Console backend: ${err instanceof Error ? err.message : String(err)}` }
+    return { ok: false, text: sendWords('the name'), raw: rawText(err) }
   }
 }
 
 function OutcomeText({ outcome, className }: { outcome: Outcome; className?: string }) {
   return (
-    <p
-      role={outcome.ok ? 'status' : 'alert'}
-      data-ok={String(outcome.ok)}
-      className={cn('rounded-md border px-3 py-2 text-[12.5px] leading-relaxed', outcome.ok ? 'border-active/30 bg-active/10 text-active' : 'border-attention/40 bg-attention/10 text-attention', className)}
-    >
-      {outcome.text}
-    </p>
+    <>
+      <p
+        role={outcome.ok ? 'status' : 'alert'}
+        data-ok={String(outcome.ok)}
+        className={cn('rounded-md border px-3 py-2 text-[12.5px] leading-relaxed', outcome.ok ? 'border-active/30 bg-active/10 text-active' : 'border-attention/40 bg-attention/10 text-attention', className)}
+      >
+        {outcome.text}
+      </p>
+      {outcome.raw && <RawDetail text={outcome.raw} />}
+    </>
   )
 }
 

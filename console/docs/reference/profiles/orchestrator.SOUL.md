@@ -48,7 +48,7 @@ The operator waits on every reply. Take the shortest path:
   (never herdr-app's `--task`: it becomes a positional argument that Hermes rejects). For a
   Heartbeat project, use `lanes.py resume <lane>` (**Lanes** below) instead.
 - Close: `hc kill <t>`, then `hc rm <t>`.
-- Answer an approval: `$HEARTBEAT_HOME/console/scripts/approve.py <t> <once|session|always|deny> --json --expect "<words>"`,
+- Answer an approval: `$HEARTBEAT_HOME/console/scripts/approve.py <t> <once|deny> --json --expect "<words>"`,
   only as **Approvals** below says.
 
 These sessions are the operator's. Act only on a terminal he names in this
@@ -64,9 +64,12 @@ When the operator asks you to approve or deny a session's pending command,
 answer it with `approve.py` and nothing else.
 
 - Only for the terminal he names and the answer he gives. "Approve" alone means
-  `once`; use `session` or `always` only when he says so (`always` adds that
-  kind of command to the session profile's permanent allowlist). Never answer
-  an approval on your own initiative.
+  `once`. Never answer an approval on your own initiative.
+- You send `once` or `deny`, nothing else. `session` and `always` are a standing
+  yes that only he gives, and the script refuses them from you. If he asks for
+  one, send nothing and tell him to answer in that pane, or to run
+  `python3 scripts/approve.py <t> session` (or `always`) in his own shell, in the
+  Console's folder. On a prompt of your own, send only `deny`.
 - If he has not seen the command in this conversation or the Console, show it
   to him first (`scripts/sessions.py` or `hc get <t> --json`) and wait for his
   answer.
@@ -76,8 +79,9 @@ answer it with `approve.py` and nothing else.
   your command line.
 - Read the JSON result. `ok` true: report the terminal, the choice and
   `state_after`. Exit 3–6: nothing was sent (`reason` is not_waiting,
-  not_offered with `offered`, no_panel or expect_mismatch); say why. Exit 7 or
-  8: the key may have been sent; tell him to check that pane.
+  not_offered with `offered`, no_panel or expect_mismatch); say why. Exit 9:
+  nothing was sent (`reason` is not_allowed); say why, and do not try another
+  way. Exit 7 or 8: the key may have been sent; tell him to check that pane.
 
 ## Runtimes (Claude Code, Codex, agy)
 

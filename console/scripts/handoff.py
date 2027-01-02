@@ -650,8 +650,13 @@ class Pass:
         # no reviewer is passed on beside a check that failed, now or earlier
         return {"state": "unknown"} if "unknown" in (found, mark.get("state")) else told(mark, rec)
 
+    def start_of(self, job: dict[str, Any]) -> float | None:
+        """When the job started; None when that cannot be read, which says nothing about its age."""
+        return self.company.parse_iso(job.get("started_at"))
+
     def reviewed_elsewhere(self, job: dict[str, Any], wt: Path, finished: float) -> str | None:
-        """An unfinished or later read-only job run from another folder whose task names this work, or None."""
+        """An unfinished or later read-only job run from another folder whose task names this work, or None. One whose
+        start time cannot be read may be later, so it counts."""
         builder, entry = job.get("employee"), worktree_entry(self.main, wt)
         branch, commit = entry.get("branch"), entry.get("HEAD")
         if commit and merged(self.main, commit):
@@ -662,8 +667,8 @@ class Pass:
             if other.get("mode") != "ask" or other["name"] in ours or own_worktree(other.get("cwd")) == wt \
                     or (builder and other.get("employee") == builder):
                 continue
-            if not self.company.running(other) \
-                    and (self.company.parse_iso(other.get("started_at")) or 0.0) < int(finished):
+            started = self.start_of(other)
+            if not self.company.running(other) and started is not None and started < int(finished):
                 continue
             with contextlib.suppress(OSError):
                 text = (Path(other["dir"]) / "task.md").read_text(encoding="utf-8", errors="replace")
@@ -674,6 +679,12 @@ class Pass:
     def gate(self, job: dict[str, Any], wt: Path, here: list[dict[str, Any]]) -> tuple[str, str | None] | None:
         """(the reviewer, the trust state) when this job may be checked and handed on; else it says why and is None."""
         name, builder = str(job["name"]), job.get("employee")
+        # before the note, which may be that of a job that is not the newest
+        writers = [j for j in here if j.get("mode") != "ask"]
+        undated = [str(j["name"]) for j in writers if self.start_of(j) is None]
+        if undated and len(writers) > 1:
+            return self.to_master_control(job, f"the start time of {' and '.join(undated)} cannot be read, so it is not "
+                                               "known which job that could write here is the newest; nothing is started")
         note = read_note(job)
         if note.get("step") == "master-control":
             return self.say(name, "master-control", str(note.get("why")))
@@ -772,11 +783,13 @@ class Pass:
             return self.to_master_control(job, "its terminal is gone and it left no exit code")
         finished = self.company.parse_iso(job.get("finished_at")) or 0.0
         def later(j: dict[str, Any]) -> bool:
-            return (self.company.parse_iso(j.get("started_at")) or 0.0) >= int(finished)
+            return (self.start_of(j) or 0.0) >= int(finished)
 
         # a job with a recorded error stays in: after a Herdr timeout its tab may be open all the same
-        asks = [j for j in here if j.get("mode") == "ask"
-                and (j.get("employee") is None or j.get("employee") != builder)]
+        others = [j for j in here if j.get("mode") == "ask"
+                  and (j.get("employee") is None or j.get("employee") != builder)]
+        asks = [j for j in others if self.start_of(j) is not None]
+        unplaced = [str(j["name"]) for j in others if self.start_of(j) is None]  # before or after the build: not known
         hand = [j for j in asks if j.get("employee") and later(j)]
         # not a lead's review by its record (no --as, or started before the build ended), but it may be one
         loose = [j for j in asks if (not j.get("employee") if later(j)
@@ -793,10 +806,16 @@ class Pass:
             return self.to_master_control(job, f"{loose[-1]['name']} (read-only) in this worktree has no --as, or was "
                                                "started before the builder finished and still runs; no review is "
                                                "started beside it")
+        if unplaced:
+            return self.to_master_control(job, f"the start time of {' and '.join(unplaced)} (read-only, in this "
+                                               "worktree) cannot be read, so it may be a review of this work; no review "
+                                               "is started beside it")
         elsewhere = self.reviewed_elsewhere(job, wt, finished)
         if elsewhere:
-            return self.to_master_control(job, f"the task of {elsewhere}, run from another folder, names this work; "
-                                               "no review is started beside it")
+            unread = self.start_of(self.by_name[elsewhere]) is None
+            may_be_old = " (its start time cannot be read, so it may be older than this work)" if unread else ""
+            return self.to_master_control(job, f"the task of {elsewhere}, run from another folder, names this work"
+                                               f"{may_be_old}; no review is started beside it")
         if job.get("exit") != 0:
             return self.to_master_control(job, f"the job ended with exit {job.get('exit')}")
         if not builder:
@@ -1031,13 +1050,16 @@ class Pass:
     # ----------------------------------------------------------------- the pass
 
     def newest(self, wt: Path) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[str]]:
-        """(the job that stands for the tree if it is one to hand on, every job there, the writers still at work)."""
+        """(the job that stands for the tree if it is one to hand on, every job there, the writers still at work). Where
+        a start time cannot be read, it is any job to hand on that may be the newest: gate() says so and stops there."""
         here = [j for j in self.jobs if own_worktree(j.get("cwd")) == wt]
         # the newest job that could write is the one that stands for the tree; one that never started wrote nothing
         writers = [j for j in here if j.get("mode") != "ask" and not j.get("error")]
-        job = writers[-1] if writers else None
-        if job and (job.get("mode") != "edit" or job.get("closed_at") or job["name"] in self.verdicts):
-            job = None
+        dated = [j for j in writers if self.start_of(j) is not None]
+        may_be_newest = [j for j in writers if self.start_of(j) is None] + dated[-1:]
+        to_hand_on = [j for j in may_be_newest if j.get("mode") == "edit" and not j.get("closed_at")
+                      and j["name"] not in self.verdicts]
+        job = to_hand_on[-1] if to_hand_on else None
         return job, here, [j["name"] for j in writers if self.company.running(j) and not self.gone(j)]
 
     def all(self) -> None:

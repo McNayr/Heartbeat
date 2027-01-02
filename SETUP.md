@@ -121,6 +121,33 @@ Inside WSL, check before you go on:
   run `wsl --shutdown` in PowerShell and reopen Ubuntu. Heartbeat works
   without it.
 
+### Programs already on Windows
+
+Hermes, Herdr or Obsidian may already be installed on the Windows side. Heartbeat
+runs inside WSL, so it cannot use those copies yet, but nothing needs a second
+install: keep what the user has, and do not install Hermes, Herdr or Obsidian
+inside Ubuntu today. The doctor (step 10) names each Windows copy it finds.
+
+To look, only check whether a file exists under `/mnt/c`, which is WSL's view of
+the Windows C: drive. Never run a Windows program to find out, and never read
+inside the user's Windows folders. (Once step 8 points the vault brain at a
+Windows vault, the vault brain itself would read that vault's notes.)
+
+What works today, and what waits:
+
+- **Hermes on Windows:** it works there on its own. The Heartbeat parts of
+  Hermes (its skills, the orchestrator, `hermes-hb`) need the Ubuntu copy, so
+  step 4 waits, and the Console's chat stays off.
+- **Herdr on Windows:** keep it. The Heartbeat roles for Herdr (step 5) wait
+  until they are tested on Windows.
+- **Obsidian on Windows:** it works there on its own. The vault brain (step 8)
+  can be pointed at a vault under `/mnt/c/Users/<name>/...`; then the vault
+  brain itself would read that vault's notes. This setup cannot see that
+  vault's plugins, so those are checked in Obsidian on Windows.
+- **Codex:** always install it inside Ubuntu. `command -v codex` must print a
+  path that does not start with `/mnt/` (`/usr/local/bin` is fine too). A
+  Windows copy, or its sign-in, does not carry over.
+
 ### Tools
 
 Check: `bash --version`, `git --version`, `python3 --version` (3.11 or
@@ -199,9 +226,15 @@ changed unless they agree to `--force`, which backs theirs up first.
 
 ## 4. Hermes
 
-Check: `hermes --version`. If it prints a version, Hermes is already here:
-keep it, skip step 1, and do not install it again. Keep the user's existing
-setup and profiles as they are (see step 7 for the orchestrator profile).
+Check: `command -v hermes hermes.exe hermes.cmd`. The last two are the Windows
+names, which WSL finds only under those names. If any path it prints does not
+start with `/mnt/` (for example, it is in your own home folder), Hermes is
+already here: run `hermes --version`, keep it, skip step 1, and do not install
+it again. If every path starts with `/mnt/`, that is Hermes on Windows: do not run
+it from Ubuntu, skip this step today, and do not install a second one (see
+"Programs already on Windows" in step 1). If nothing prints, install it in step 1.
+Keep the user's existing setup and profiles as they are (see step 7 for the
+orchestrator profile).
 
 1. Install (ask first):
    `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`
@@ -231,8 +264,12 @@ setup and profiles as they are (see step 7 for the orchestrator profile).
 
 ## 5. Herdr
 
-Check: `command -v hc herdr-app`. If both print a path, Herdr is already
-installed: keep it, skip step 1, and do not install it again.
+Check: `command -v hc herdr-app hc.exe`. `hc.exe` is Herdr's Windows command,
+which WSL finds only under that name. If `hc` and `herdr-app` both print a path
+that does not start with `/mnt/`, Herdr is already installed: keep it, skip
+step 1, and do not install it again. Otherwise, a path that starts with `/mnt/`
+is Herdr on Windows: do not run it from Ubuntu, skip this step today, and do not
+install a second one (see "Programs already on Windows" in step 1).
 
 1. Install (ask first), on macOS and Linux:
    `curl -fsSL https://releases.herdr.dev/app/install.sh | sh`
@@ -352,7 +389,9 @@ Worker profiles for kanban cards, models and approvals:
 ## 8. Vault brain
 
 Run `python3 integrations/obsidian/check_obsidian.py` and work through its
-`todo` lines until it says `ready`. If Obsidian is already installed, keep it
+`todo` lines until it says `ready`. A check line marked `windows` means the
+vault is on the Windows side and `ready` cannot come: follow the Windows note
+below instead. If Obsidian is already installed, keep it
 and do not install it again; keep the user's existing vaults and plugins too.
 
 - No Obsidian: it lists the install commands for this system (ask first)
@@ -372,9 +411,14 @@ project docs into the vault runs as a user service on Linux (ask first); on
 macOS run `python3 scripts/vault_sync.py --watch 20` in a terminal of its own
 instead: [integrations/obsidian/README.md](./integrations/obsidian/README.md).
 
-Windows: Obsidian runs on Windows, but the check looks for it on the Linux
-side, and its plugin's address is not reachable from WSL by default. This is
-untested: skip it unless the user wants to experiment.
+Windows: Obsidian on Windows is found by its file under `/mnt/c` and works on
+its own; nothing needs a second install. A vault on Windows can be saved with
+`--set-vault /mnt/c/Users/<name>/<folder>`, but this check reads nothing inside a
+Windows folder: it cannot see that vault's plugins, and `--init` refuses to
+write there. Turn on the plugins and add the starter notes in Obsidian on
+Windows. The plugin's address is not reachable from WSL by default, and the
+vault brain is untested on Windows: skip the vault brain today unless the user
+wants to experiment.
 
 ## 9. First project
 
@@ -386,6 +430,9 @@ their agent in the kit folder and says "Open Heartbeat" (Codex:
 
 Run `scripts/doctor.sh` (or `hb doctor`). Every part they chose should read
 `ok`; fix the `todo` lines you can, and leave `skip` for parts they declined.
+On Windows, a `skip` line is expected for Hermes and Herdr (it says Windows has
+the program) and for `vault-brain` (it says Obsidian is on Windows): nothing
+needs a second install there today.
 Then tell the user in plain words what is set up and checked, what was
 skipped, and what is left for them (logins, Obsidian plugin clicks).
 

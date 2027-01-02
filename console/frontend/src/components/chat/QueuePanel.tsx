@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, Pencil, Play, X, Zap } from 'lucide-react'
 import { edit, move, queueKey, remove, resume, sendNow, type QueuedMessage } from '../../chat/queue'
-import { setEditing, updateQueue, useEditingId, useQueue, useQueueCount } from './queueStore'
+import { setEditing, updateQueue, useEditingId, useQueue, useQueueCount, useVoiceHold } from './queueStore'
 
 const ICON_BUTTON =
   'flex size-6 shrink-0 items-center justify-center rounded-md text-fg-3 transition-colors duration-150 enabled:hover:bg-tint/10 enabled:hover:text-fg disabled:opacity-30'
@@ -46,10 +46,21 @@ export function QueuePanel({ sessionId, working, onStop }: { sessionId: string |
   const queue = useQueue(key)
   const elsewhere = useQueueCount() - queue.items.length
   const editing = useEditingId()
+  const voiceHeld = useVoiceHold()
   // Leaving the page or the chat ends an edit, so its message is not held back for good.
   useEffect(() => () => setEditing(null), [key])
 
   if (queue.items.length === 0 && elsewhere <= 0) return null
+
+  // While voice holds the queue, "send now" only puts the message first: it goes out when voice lets go.
+  const sendLabel = `${voiceHeld ? 'Send next' : 'Send now'}${working ? ' (interrupt)' : ''}`
+  const sendTitle = voiceHeld
+    ? working
+      ? 'Stops the running turn (its reply is lost) and puts this one first; it goes out when voice lets the queue go'
+      : 'Puts this one first; it goes out when voice lets the queue go'
+    : working
+      ? 'Stops the running turn (its reply is lost) and sends this'
+      : 'Send this one now'
 
   const sendItNow = (id: string) => {
     updateQueue(key, (q) => sendNow(q, id))
@@ -75,7 +86,11 @@ export function QueuePanel({ sessionId, working, onStop }: { sessionId: string |
                 </button>
               </>
             ) : (
-              <span>Sent one at a time, as each turn finishes.</span>
+              <span>
+                {voiceHeld && queue.items.some((m) => !m.sending)
+                  ? 'Voice is holding the queue for now.'
+                  : 'Sent one at a time, as each turn finishes.'}
+              </span>
             )}
           </div>
           <ol aria-label="Queued messages" className="flex max-h-44 flex-col gap-1 overflow-y-auto">
@@ -114,11 +129,11 @@ export function QueuePanel({ sessionId, working, onStop }: { sessionId: string |
                       type="button"
                       className={TEXT_BUTTON}
                       disabled={working && !onStop}
-                      title={working ? 'Stops the running turn (its reply is lost) and sends this' : 'Send this one now'}
+                      title={sendTitle}
                       onClick={() => sendItNow(item.id)}
                     >
                       <Zap className="size-3" aria-hidden />
-                      {working ? 'Send now (interrupt)' : 'Send now'}
+                      {sendLabel}
                     </button>
                   </>
                 )}

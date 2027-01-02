@@ -13,6 +13,7 @@ import { Section } from '../chrome/Section'
 import { Freshness, useReadingOld } from '../page/Freshness'
 import { OfflineLine } from '../page/OfflineLine'
 import { LoadingState } from '../ui/EmptyState'
+import { NoAnswerLine } from '../ui/NoAnswer'
 import { notThere, useHandoffs, type HandoffPiece, type HandoffStep } from './api'
 
 /** Lanes shown before "Show older work". */
@@ -111,6 +112,7 @@ function FirstRead({ handoffs, retryLabel }: { handoffs: ReturnType<typeof useHa
   return (
     <div role="alert" className="flex flex-col items-start gap-2 px-4 pb-3 text-[12.5px] text-fg-2">
       <p>Could not read the handoffs.</p>
+      <NoAnswerLine error={failed} />
       <button type="button" className={BUTTON} onClick={() => void handoffs.refetch()}>
         {retryLabel}
       </button>

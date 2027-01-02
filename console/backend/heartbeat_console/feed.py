@@ -344,7 +344,8 @@ class _Feed:
         path = self.settings.company_dir / "ledger.jsonl"
         if not runs.absent(path):
             # company.read_ledger reads an unreadable ledger as an empty one, and skips a broken line without a word
-            for line in path.read_text(encoding="utf-8").splitlines():
+            # split as company.read_ledger does: str.splitlines also splits at a U+2028, which a note may hold
+            for line in path.read_text(encoding="utf-8").split("\n"):
                 try:
                     if line.strip() and not isinstance(json.loads(line), dict):
                         self._missed("reviews")

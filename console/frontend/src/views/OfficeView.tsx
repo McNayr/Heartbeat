@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Building2 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 import { api } from '../api/client'
-import { qk, useOffice } from '../api/queries'
+import { KEEP_READING, qk, useOffice } from '../api/queries'
 import type { Office, StaffActionResult, StaffMember, Vacancy } from '../api/types'
 import { CompanyName, StartCompanyForm } from '../components/office/CompanyName'
 import { ApprovalPanel, EmployeeCard, VacancyPanel } from '../components/office/EmployeeCard'
@@ -187,7 +187,7 @@ export function OfficeView() {
       received={office.dataUpdatedAt}
       failed={stale}
       paused={office.fetchStatus === 'paused'}
-      onRetry={() => void office.refetch()}
+      onRetry={() => office.refetch(KEEP_READING)}
     />
   )
   const actionsOff = stale && <p className="border-b border-line px-5 py-1.5 text-[12px] text-attention">Actions are off until the office can be read again.</p>
@@ -199,7 +199,7 @@ export function OfficeView() {
         {!failed && (office.fetchStatus === 'paused' ? <OfflineLine className="p-6" /> : <LoadingState className="p-6" label="Opening the office…" />)}
         {failed && (
           <div className="p-6">
-            <Problem what="Could not read the office." error={failed} onRetry={() => void office.refetch()} />
+            <Problem what="Could not read the office." error={failed} onRetry={() => office.refetch(KEEP_READING)} />
           </div>
         )}
       </section>

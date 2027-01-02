@@ -16,6 +16,7 @@ disk must not stop a turn.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import fcntl
 import json
@@ -52,7 +53,8 @@ class RunStore:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             if fd is not None:
-                os.close(fd)
+                with contextlib.suppress(OSError):  # the first error is the one to report
+                    os.close(fd)
             logger.warning("chat runs are not saved: cannot lock their folder (%s)", _fault(exc))
             return False
         self._lock_fd = fd
@@ -113,7 +115,7 @@ class RunStore:
             return
         try:
             self._path(run_id).unlink(missing_ok=True)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:  # ValueError: an id that cannot be encoded
             logger.warning("chat run %r: its file was not removed: %s", masked(str(run_id)), _fault(exc))
 
     def purge(self, keep: set[str], *, older_than: float) -> None:
@@ -121,7 +123,10 @@ class RunStore:
         files a crash left, once last modified before ``older_than`` (epoch seconds)."""
         if not self._owned():
             return
-        kept = {self._path(run_id) for run_id in keep}
+        kept: set[Path] = set()
+        for run_id in keep:
+            with contextlib.suppress(ValueError):  # an id that cannot be encoded names no file
+                kept.add(self._path(run_id))
         for path in [*self.directory.glob("*.jsonl"), *self.directory.glob("*.tmp")]:
             try:
                 if path not in kept and path.stat().st_mtime < older_than:

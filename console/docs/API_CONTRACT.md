@@ -70,11 +70,19 @@ at most, the rest are counted) that could not be: the list then holds only what 
 that there is nothing. A folder whose name looks like a secret is neither named nor counted, as its notes are left out
 anyway. A workspace whose `vault_brain.py` does not note unread folders (no `Brain.unread`) always gives `null`.
 
+## Writing to the vault: one switch for all of it
+
+The Console can change a task's status (`/api/vault/task`), save the answer to a question (`POST
+/api/questions/{id}/answer`), change the text of a note (`/api/vault/note/save`) and make a new note and undo that
+(`/api/vault/note/new`). All four are off by default.
+**One switch turns on all four together**: `HEARTBEAT_CONSOLE_VAULT_WRITE`, set to the configured vault's own folder.
+There is no switch for one of them alone. Each also needs `check_writable` in the workspace's `vault_brain.py`; without
+either, every write is refused.
+
 ## Task status: /api/vault/task (added 2027-01-02)
 
-The one write to the vault: a TaskNotes task's `status`, `completedDate` and `dateModified` lines. It is off until
-`HEARTBEAT_CONSOLE_VAULT_WRITE` is the configured vault's own folder, and it needs `check_writable` in the workspace's
-`vault_brain.py` (see `backend/heartbeat_console/vault_write.py`); without either, every write is refused.
+Changes a TaskNotes task's `status`, `completedDate` and `dateModified` lines, and nothing else
+(`backend/heartbeat_console/vault_write.py`).
 
 - `GET /api/vault/task?path=` → `{status, default_status, version, writable, reason, message, choices: [{value, label,
   done}]}`. Writes nothing. `version` is the SHA-256 of the file.
@@ -86,6 +94,49 @@ The one write to the vault: a TaskNotes task's `status`, `completedDate` and `da
 A refusal is `{ok: false, reason, message}`: **403** for an agent or another origin, **409** for what can be tried again,
 **422** for a note that is not changed, **503** when writing is off or its settings, hold list or undo records cannot be
 used. Undo records are kept in `~/.local/state/heartbeat-vault-write/`, are never pruned and hold only the changed lines.
+
+## Note text: /api/vault/note/edit and /save (added 2027-01-02)
+
+Changes the text of a note that is there (`backend/heartbeat_console/vault_note_write.py`). These two routes never make,
+delete, rename or empty a note; the next section has the ones that make a note and undo that.
+
+- `GET /api/vault/note/edit?path=` → `{writable, reason, message, text, version, in_project}`. Writes nothing. `text` and
+  `version` (the SHA-256 of the note) are `null` unless `writable` is `true`; `message` then says why.
+- `POST /api/vault/note/save` `{path, text, version}` → `{ok, result: "saved" | "unchanged", version, in_project}`.
+  `in_project: true`: the project's own file was written, and the vault sync brings it to the vault.
+
+A refusal is `{ok: false, reason, message}`, with the statuses of the task routes and **404** when there is no such note.
+When the note changed since it was read, it is **409** `conflict`, with the note's text now as `current` and its
+`version`.
+
+Read-only here: `Home.md`, `Templates/`, `_mdbase/`, `.base` files, and the files that tell agents what to do
+(`CLAUDE.md`, `AGENTS.md`, `GEMINI.md` and `SKILL.md`, in any folder and any letter case, a project's document included).
+A note is also refused, and its text not given, when `/api/vault/note` would mask anything in it, or when its properties
+hold text that would be masked as a value of the property it stands under. That covers text `/api/vault/note` leaves out
+without masking it: a comment, or the first of two properties with the same name. It can refuse a harmless one.
+
+## New note: /api/vault/note/new and /new/undo (added 2027-01-02)
+
+Makes a note where there is none, and undoes that (`backend/heartbeat_console/vault_note_new.py`). It never overwrites a
+file, makes no folder, and has no route that deletes a note by its path.
+
+- `GET /api/vault/note/new` → `{writable, reason, message}`: whether a note can be made here at all. Writes nothing.
+- `POST /api/vault/note/new` `{path, text}` → `{ok, path, in_project, undo_id}`. `path` is from the vault's root and ends
+  in `.md`. `in_project: true`: the file was made in the project's own folder, and the vault sync brings it to the vault.
+  `undo_id` is `null` when the note was made but its record could not be finished.
+- `POST /api/vault/note/new/undo` `{undo_id}` → `{ok, path, in_project}`. Removes the note only while it holds exactly
+  what was made (an edit of the vault's copy of a project's note stops it too), and a note of the vault alone only while
+  Obsidian is closed. With `in_project: true` the project's own file was removed, and the vault's copy can stay listed
+  until the sync has run.
+
+A refusal is `{ok: false, reason, message}`: **403** for an agent or another origin, **409** when the name is taken
+(`exists`, in any letter case), when the note changed, or for what can be tried again, **422** for a name, folder or text
+that is not accepted, **503** when writing is off or something it needs cannot be read.
+
+Never made here: `Home.md`, notes in `Templates/`, `_mdbase/` or dot-folders, and the files that tell agents what to do
+(the list above, in any folder and any letter case, in the vault and in a project: `instructions`). The folder must be
+there already, in a synced project on both sides: `no_folder` when it is nowhere, `only_in_vault` or `only_in_project`
+when one side has it, `folder_unread` when that cannot be told.
 
 ## GET /api/health
 ```json
@@ -265,16 +316,60 @@ with an `employee` is a read-only card (`source: "dispatch"`), joined when the b
   | no verdict, or only a CEO accept: a build (`edit`, `session`), closed or not, or an `ask` job not closed | `review` | Finished, waiting for review |
   | no verdict, a closed `ask` job | `done` | Closed; read-only, no review verdict needed |
   | sent back, and a later `-fix` or `-rework` round was started | `done` | Sent back for rework; replaced by a later round |
-  | accepted by the lead | `review` | Accepted by the lead, waiting for the final check |
+  | accepted by the lead | `review` | Accepted by the lead, waiting for Master Control's final check ("the final check" on the Chief of Staff's own job, or when no holder of that seat can be read) |
   | sent back | `review` | Sent back for rework |
   | escalated | `review` | Escalated to the CEO |
   | closed | `done` | Accepted, or Closed after review (the closing verdict was not an accept) |
+  | any `review` row above except escalated, with the whole ledger read and `follow_up` `merged`, or `later_job` by a staff job on the same branch (not by the next name alone) | `done` | Merged, or Carried on by a later job; no final verdict on record |
+
+  On a `triage` or `review` card of a job that was sent back at a time that cannot be read, `summary` also ends with
+  `; the time of the send-back cannot be read` (added 2027-01-02).
 
   Both added `done` rows (2027-01-02) need the whole ledger. A ledger with unread lines, or one that is missing or empty
   though a staff job is closed, gives a closed `ask` job without a verdict `triage` ("Review state unknown") and keeps
   sent-back work in `review`. A replacement is recognised only by its job name, and an `ask` round does not replace a
   build.
 
+- `follow_up` (added 2027-01-02): on a staff card that would be `triage` or `review` and may no longer wait for
+  anybody. Absent while the job waits, on an escalated job, and on every other card. With `merged`, or `later_job` on
+  the same branch, a `review` card is `done` (see the table above); with `later_job` by the next name alone it stays
+  `review`. `triage` never changes. The Work page counts by it. The first that fits, except that `merged` comes before
+  the next name (a name is a guess, a merge is a fact):
+
+  | `follow_up` | Meaning | On the Work page |
+  |---|---|---|
+  | `"closed_reviewed"` | an `ask` or `edit` job closed with no exit code, whose review a verdict closed (`status` stays `triage`) | not counted |
+  | `"later_job"` | a later job was launched on the same `checkout` and `branch` (not `main` or `master`; an `ask` job does not carry a build on; for sent-back work, only a job launched since the send-back); or, for sent-back work, under the next name (below) | not counted |
+  | `"merged"` | a commit the job made is on `main`, or its branch was merged into `main` after it finished. For sent-back work, only what reached `main` after the send-back (a commit arrives at the time of the commit on `main`'s first-parent line that took it in) | not counted |
+  | `"unknown"` | git, a job's record or the ledger was not read, so neither of the above, or the next, can be said; or Herdr was not read, so the job's own state is not known (then never `later_job` or `merged`) | "I can't tell whether it still waits" |
+  | `"closed_unreviewed"` | closed, with no verdict | "closed without a review verdict": not done, not waiting to be checked |
+
+  The next name (added 2027-01-02): sent-back work also counts as `"later_job"` when a later job that could write (not
+  `ask`) in the same repository has its name with a higher number at the end (`x-8`, then `x-9`), or with the first
+  number added (`x`, then `x-2`). It must have started after this job, and no more than five minutes before the
+  send-back or at any time after it: the review loop may start the next round just before it records the send-back,
+  while a job that had been running longer does not carry the rework. The repository is the Console's or the Heartbeat
+  workspace's (its checkout or its worktrees), else the same `checkout`.
+  This goes by the name only: nothing checks that the later job took over the
+  work (a separate `phone-slice-2` may follow `phone-slice-1`). So the name alone leaves a `review` card in `review`,
+  and only the Work page stops counting it. A later job on the same branch, launched since the send-back, does make it
+  `done` (the table above). A `-fix` or `-rework` round is also the table above, not this.
+
+  An accepted next round (added 2027-01-02) is a fact, not a guess by name: sent-back work is also `"later_job"`, and
+  its `review` card is `done` ("Sent back for rework; a later round was accepted"), when the whole ledger is read and it
+  holds a closing `accept` that was recorded after the send-back or no more than five seconds before it (the two are
+  often recorded in one go, the accept first), of a later job that could write, in the same repository, by the next name,
+  where the job, the later job and that verdict row all name the same branch (not `main` or `master`).
+  Here a round written `-rN` counts as a number too (`x`, then `x-r2`). The five-minute limit above does not apply.
+  Another branch, no branch in the row, no closing accept, or a ledger or time that cannot be read: as above.
+
+  Another job's start time that cannot be read is not taken for old (added 2027-01-02): when that job would otherwise be
+  the later one and nothing else answers, `follow_up` is `"unknown"` and `errors` names it.
+
+  Merges are looked for in the Console's checkout (jobs in its `console-*` worktrees) and the Heartbeat workspace (its
+  `.worktrees/heartbeat-*`); other repositories are not read. A git failure adds a `git: ...` note to `errors`.
+  Every `"unknown"` has a note in `errors` naming what was not read: `git: ...`, `herdr: ...`, `ledger: ...` or
+  `dispatch: ...` (such as a job folder with a report or exit code but no `meta.json`, or an unreadable exit file).
 - `triage` covers: the task was not delivered; the job stopped with an exit code or ended without finishing; an
   `ask` or `edit` job closed with no exit code ("Stopped before it finished"); Herdr could not be read; the ledger
   could not be read ("Review state unknown"). On an escalated job, the text for an undelivered task, an exit code, an
@@ -283,8 +378,9 @@ with an `employee` is a read-only card (`source: "dispatch"`), joined when the b
   An escalated job stays until the CEO's verdict.
 - `errors` (strings, empty when all was read) names what is missing or uncertain: `kanban: ...` (a board's database
   cannot be read), `board: ...` (no kanban board was found and something says one could not be read, see below),
-  `dispatch: ...` (the join failed, or a job or job folder was left out) and `ledger: ...` (the
-  ledger, or some of its lines, cannot be read). A `reviewed` row with an unknown `stage` is one of those lines and
+  `dispatch: ...` (the join failed, a job or job folder was left out, or a job's exit file cannot be read), `git: ...`
+  and `herdr: ...` (see `follow_up`) and `ledger: ...` (the ledger, or some of its lines, cannot be read, or it is
+  missing or empty when rows are needed). A `reviewed` row with an unknown `stage` is one of those lines and
   closes no card; when lines cannot be read and no `reviewed` row can, no review state is known.
 - An unreadable board (added 2027-01-01) stays in `boards` as `{"slug", "name", "tasks": null, "reason": "..."}`, never
   as a board with no cards; `tasks` holds the readable boards' cards. A readable entry has only `slug` and `name`.
@@ -336,9 +432,11 @@ timeout`). Before the stream starts it answers plain JSON: `503 {"error": "orche
 `422` for an invalid body. The turn is capped at the bridge timeout (600 s); keep-alives do not extend it. A
 client that disconnects does not cancel the turn; it runs to completion, like `POST /api/chat`.
 `HermesApiBridge` relays Hermes' streaming Chat Completions (`stream: true`, same `X-Hermes-Session-Id` /
-`X-Hermes-Session-Key` headers); bridges without streaming (`HermesCliBridge`) send a single `done`. The UI
-tries this endpoint first and falls back to `POST /api/chat` when the stream fails before its first event
-(404 from an older backend, 503, network error).
+`X-Hermes-Session-Key` headers); bridges without streaming (`HermesCliBridge`) send a single `done`. An `error`
+carries `"maybe_sent": true` (added 2027-01-02) when the message may have reached the orchestrator, so sending it
+again could run it twice. The UI tries this endpoint first and falls back to `POST /api/chat` only when it answers
+an error status other than 502 or 504 (404 from an older backend, 503). After a 502 or 504 (a proxy that gave up), no
+answer, or a stream lost before its first event, it does not send again.
 
 ## POST /api/chat/approval
 Answers the orchestrator's own pending approval (added 2026-11-13). Request: `{"run_id": "...", "choice": "once" |
@@ -737,7 +835,7 @@ it: as for every change, another origin or an agent's program is **403** (see Ho
 tell "never recorded" from "lost", so nothing else answers for him: `company.py found` is refused unless the Console
 runs it (`HEARTBEAT_RECORD_AUTO=1`). That mark stops mistakes, not a caller that sets it on purpose. The refusal of a
 change or verdict over a missing or empty ledger reads: "The company ledger {path} is missing. Nothing was recorded or
-changed. Open the Office page in the Console and answer the question at the top: "Has your company recorded anything
+changed. Open the Office floor tab on the Console's Team page and answer the question at the top: "Has your company recorded anything
 before?" If the page asks nothing, pause and resume someone there: that starts the record. Then try again." ("is
 empty" for an empty file). Every body is
 `{ok, slug: null, action: "found", message, error, reason}`:
@@ -762,7 +860,7 @@ missing, empty, cannot be opened or has a damaged line (`reason: error`; `messag
 rows, it keeps them and adds `reopened` instead, and it writes no roster over a ledger it cannot open or append to.
 The Office's `events` leave `reopened` out. For a company that started without a `founded` row, a roster change
 made from the Console writes it when that is safe (see `GET /api/office`), else only the CEO's answer on the Office
-page does (`POST /api/office/company/record`). A last line with no line ending is not damage.
+floor tab does (`POST /api/office/company/record`). A last line with no line ending is not damage.
 His `accept` on a job that is not escalated is recorded, but the
 stage does not change (the job stays on the desk), unless only he reviews it: then it closes the job. `rework` sends
 it back and `override` closes it. On an escalated job his `accept` or `override` closes it and his `rework` sends it
@@ -819,7 +917,12 @@ The home page (added 2027-01-01). Read-only; always 200 with every key; times ar
   `needs_you_unread` names what failed: `office`, `ledger`, `runs`, `dispatch`, `company`, `chat`, `herdr`, `approvals log`,
   `approvals`, `escalations`, `questions`, or `needs_you` (the whole check). `questions` is also named when a folder
   below the questions folder could not be read (added 2027-01-02, with a `vault_brain.py` that notes it): the questions
-  that were found are then in `needs_you_partial`, and the folder is not named.
+  that were found are then in `needs_you_partial`, and the folder is not named. It is named too (added 2027-01-02)
+  when `integrations/obsidian/vault_sync.json` is there and is not read, because it is not a regular file, is larger
+  than 1 MiB or cannot be opened: no question is listed then. The same holds for a question note, with a
+  `vault_brain.py` that has `Brain.iter_notes`: the other questions are still in `needs_you_partial`. With an older
+  one, a question that its list still gives and whose note the Console then does not read is listed by its title, and
+  `questions` is named too. A note that has gone since the folder was listed is not named.
 - `working_now`: who is working or blocked; `[]` when nobody is. `null` when it could not be read in full: the runs
   were not read, or a runs source other than `company` (`dispatch`, `kanban`, `delegation`, `chat`, `herdr`) is
   unavailable. A missing Hermes `state.db` makes `delegation` unavailable, unless Hermes was never set up. There is
@@ -867,7 +970,7 @@ any dispatch job, staff or not.
 { generated_at, name, employee | null, project | null, lane | null, runtime, mode, task,
   status: "done" | "error" | "closed" | "running", exit: int | null, started_at, finished_at | null,
   report: string | null, report_file: "report.md" | "last.md" | null, report_bytes: int | null, truncated: bool,
-  reviews: [{at, verdict, by, note, escalate?}], unread: [string] }
+  reviews: [{at, verdict, by, by_chief?, note, escalate?}], unread: [string] }
 ```
 
 - `status` comes from the job folder alone: the exit code (0 → `done`, else `error`), else `closed` (the job was
@@ -879,7 +982,9 @@ any dispatch job, staff or not.
   2027-01-02). A `heartbeat-message` block that is a JSON object is masked value by value and stays JSON; when something
   in it was hidden, the block is laid out anew. `report_bytes` is still the file's size.
 - `reviews`: the ledger's verdicts on this job, oldest first, with `by` as in `events`, the `note`, if any, and
-  `escalate` on a verdict that sent it to the CEO.
+  `escalate` on a verdict that sent it to the CEO. `by_chief: true` (added 2027-01-02) marks a verdict the Chief of
+  Staff gave, which the page signs Master Control; `by` stays the slug. It is absent on every other verdict, and on all
+  of them when the roster could not be read.
 - `unread`: `["ledger"]` when the ledger is there but was not read in full, or is missing or empty though a staff job
   is already closed, so an empty or short `reviews` does not mean none was given. `"exit"`: the exit file is there and
   was not read, so `exit` is `null`, and a `status` of `running` or `closed` does not say how the job ended; the page
@@ -1277,12 +1382,22 @@ The morning report (`briefing.py`): what happened while the CEO was away. Read-o
                      "open": null, "record": ["Commit bddb8c4, 2027-01-01 16:45: Merge next/runs: All runs page"]}],
           "unread": []},
  "sent_back": {"items": [], "unread": []},
+ "made_it": {"items": [], "unread": []},
  "decided": {"items": [], "unread": []},
  "needs_you": {"items": [], "unread": []}}
 ```
 - `live`: the `LIVE:` lines of the plan folders' tick logs, and the merges on the Console checkout's `main`.
   `sent_back`: the verdicts that sent work back. `decided`: work accepted or overruled, and commands allowed or denied,
   without the CEO; one line per job. `needs_you`: what waits for him now, from `/api/today`, whatever `since` is.
+- `made_it`: work that was sent back, then accepted, then reached `main` after `since` (added 2027-01-02). The ledger's
+  verdicts are grouped by person and branch. A group gives one item when it has a send-back with a branch other than
+  `main` and a commit, its last verdict is an accept (an override does not count), the accepted commit differs from every
+  sent-back commit, that commit reached `main` after `since` (found by hash), and neither it nor its merge was reverted.
+  The send-back may be older than `since`. `text` is the accepted job, `detail` is "accepted and merged", `at` is the
+  time of the merge, `open` is null and `record` holds the job, each send-back, the accept and the merge. Its send-backs
+  are left out of `sent_back`. It does not say that a fault is gone, only that a new commit was accepted. Verdicts
+  recorded without a branch (before about 21:30 on 2027-01-01) give no item. `unread` is the ledger's, plus "the git
+  history" when git cannot say; then there are no items and `sent_back` keeps everything.
 - Empty `items` with empty `unread` means nothing happened. A name in `unread` (words for the page, such as "the
   ledger") means that source was not read in full, and `items` holds only what was found.
 - `open` is a Console address, or null when there is no page for it; `record` holds the record's own lines. `detail`
@@ -1366,12 +1481,15 @@ A shadow: it reads records, and changes, holds back and sends nothing. Cached li
 - `source`: `question` (the vault's notes, answered ones too), `approval` (prompts left unanswered by the staff approval
   policy, prompts the CEO answered through the Console or `approve.py`, jobs escalated to him) or `message` (staff
   messages that `staff_message.route` sends to the CEO by the roster as it is now). The same prompt judged again counts
-  once until somebody's answer succeeded or another prompt was judged in that terminal; his retry after an answer that
-  failed is the same alert. A prompt answered by typing in its own terminal leaves no record and is not counted, and nor
-  is a prompt in Master Control's chat that ran out unanswered: neither log read here gets a line for it.
+  once until somebody's answer succeeded or another prompt was judged in that terminal; from then on its title says
+  "was waiting", not "is waiting". His retry after an answer that failed is the same alert; when nobody had judged the
+  prompt, only within an hour of his last failed answer. A prompt answered by typing in its own terminal leaves no
+  record and is not counted. Nor is a prompt in Master Control's chat that ran out unanswered, or a staff prompt that
+  ran out before anybody judged or answered it: neither log read here gets a line for them.
 - A job whose message and escalated review both reached him is one item, the one in the more urgent lane. A question
   note and a message about the same thing share no key, so they count as two.
-- A message of a job that stopped with a non-zero exit code is `now`, whatever it says.
+- A message of a job that stopped with a non-zero exit code is `now`, whatever it says, and so is one of a one-shot job
+  that was closed without an exit code: it never finished. A session needs no exit code.
 - `unread` names, in words for the page, what was not read in full. Every text is masked; 503 as for `/api/feed`.
 
 ## GET /api/goals (added 2027-01-02)
@@ -1440,6 +1558,38 @@ the merges on the Console checkout's `main`. Read-only; cached and masked like `
 - A merge is matched by the piece's branch, also when that branch came in through a batch, or by a reviewed commit that
   is not the one the job began from. Work outside the Console's own worktrees says that its merge is not known.
 - `unread` names the sources not read in full (`roster`, `reports`, `reviews`, `merges`).
+
+## GET /api/decisions (added 2027-01-02)
+What was decided without the CEO (`decisions.py`): every verdict and decision row of the company ledger, newest first.
+Read-only; cached and masked like `/api/feed`, with the same 503.
+
+Query, all optional: `who` (a staff slug, `ceo`, `cli`, `unrecorded` or `everyone`; without it, everybody but the
+CEO), `kind`, `project`, `q` (every word must be in the row as shown), `limit` (1 to 2000, default 50).
+```json
+{"generated_at": "2027-01-02T09:00:00+00:00",
+ "rows": [{"line": 12, "at": 1767303900.0, "kind": "rework", "label": "Sent back",
+           "who": {"slug": "morgan-hale", "name": "Morgan Hale"}, "about": "Parker Reed",
+           "why": "The empty state is missing", "undo": null, "job": "header", "title": "Fix the header",
+           "project": "console", "want": null, "class": null, "to": null, "report": true,
+           "record": {"event": "reviewed", "job": "header"}}],
+ "total": 1, "of": 1, "own_left_out": 0,
+ "people": [{"slug": "morgan-hale", "name": "Morgan Hale"}], "kinds": [{"kind": "rework", "label": "Sent back"}],
+ "projects": ["console"], "unread": [], "damaged": []}
+```
+- A row is any ledger line that is not a staff change (`founded`, `reopened`, `renamed`, `hired`, `fired`, `paused`,
+  `resumed`). `kind` is `accept`, `rework`, `override` or `escalated` (a review's verdict, the last one escalated to
+  the CEO); `approved`, `denied` or `returned` (a `decided` row, by its `decision`); `moved_up` (an `escalated` row: a
+  request moved up a level); or else the event's own name (`requested`, and any event this code does not know).
+- `want` and `class` are what a request asked for and its risk class. `to` names who a `moved_up` request went to.
+- `job` is the row's `job`, or else its `links.job`.
+- `who` is null when the row does not name anybody, as in rows from before `--by`. `why` is the first of `escalate`,
+  `why`, `reason` and `note`. Whatever a row does not hold is null.
+- `record` is the whole ledger row, masked; `line` is its line in `ledger.jsonl`. `report` says the job's folder is
+  there, so its report can be opened (`GET /api/office/jobs/{job}/report`).
+- `total` rows match, of `of` in all. `own_left_out` is how many of the CEO's own the default leaves out (0 with `who`).
+- `people`, `kinds` and `projects` are what the filters can offer, from all rows.
+- `damaged` numbers the ledger lines that cannot be read. `unread` names, in words for the page, what was not read in
+  full (`the ledger`, `job records`, `the team list`).
 
 ## Implementation notes (backend, 2026-11-06)
 

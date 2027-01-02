@@ -53,7 +53,12 @@ logger = logging.getLogger(__name__)
 
 
 class BridgeUnavailable(RuntimeError):
-    """Raised by ``chat`` when no orchestrator is reachable."""
+    """Raised by ``chat`` when no orchestrator is reachable. ``maybe_sent``: the message may have reached the
+    orchestrator before this failed, so sending it again could run it twice."""
+
+    def __init__(self, *args: object, maybe_sent: bool = False) -> None:
+        super().__init__(*args)
+        self.maybe_sent = maybe_sent
 
 
 class ApprovalNotPending(BridgeUnavailable):
@@ -250,16 +255,22 @@ class HermesApiBridge:
     @contextmanager
     def _transport_errors(self) -> Iterator[None]:
         """HTTP errors / unreachable server / unreadable body -> ``BridgeUnavailable``. The text reaches the
-        browser, so the key is scrubbed from it (``_hermes_error_detail`` says in which order)."""
+        browser, so the key is scrubbed from it (``_hermes_error_detail`` says in which order).
+
+        ``maybe_sent`` is unset only where the request did not get through: a 4xx refuses it, ``URLError``
+        is how urllib says that connecting or sending failed, and ``InvalidURL`` comes before both."""
         try:
             yield
         except urllib.error.HTTPError as exc:
             detail, _ = _hermes_error_detail(_error_body(exc), self._scrub)
-            raise BridgeUnavailable(_with_detail(f"orchestrator API answered HTTP {exc.code}", detail)) from exc
+            text = _with_detail(f"orchestrator API answered HTTP {exc.code}", detail)
+            raise BridgeUnavailable(text, maybe_sent=exc.code >= 500) from exc
         except (urllib.error.URLError, socket.timeout, OSError, ValueError) as exc:
-            raise BridgeUnavailable(self._scrub(f"orchestrator unreachable at {self.url}: {exc}")) from exc
+            text = self._scrub(f"orchestrator unreachable at {self.url}: {exc}")
+            raise BridgeUnavailable(text, maybe_sent=not isinstance(exc, urllib.error.URLError)) from exc
         except http.client.HTTPException as exc:  # the type only: BadStatusLine quotes the line the gateway sent
-            raise BridgeUnavailable(self._scrub(f"orchestrator unreachable at {self.url}: {type(exc).__name__}")) from exc
+            text = self._scrub(f"orchestrator unreachable at {self.url}: {type(exc).__name__}")
+            raise BridgeUnavailable(text, maybe_sent=not isinstance(exc, http.client.InvalidURL)) from exc
 
     def chat(self, message: str, session_id: str | None = None) -> dict[str, Any]:
         req, sid = self._completion_request(message, session_id, stream=False)
@@ -286,7 +297,7 @@ class HermesApiBridge:
         with self._transport_errors(), urllib.request.urlopen(req, timeout=self.timeout) as resp:
             for raw in resp:
                 if time.monotonic() > deadline:
-                    raise BridgeUnavailable(f"orchestrator turn exceeded the {self.timeout:g} s timeout")
+                    raise BridgeUnavailable(f"orchestrator turn exceeded the {self.timeout:g} s timeout", maybe_sent=True)
                 frame = frames.feed(raw.decode("utf-8", errors="replace"))
                 if frame is None:
                     continue
@@ -310,10 +321,10 @@ class HermesApiBridge:
                 finish_reason = choice.get("finish_reason") or finish_reason
                 failure = (payload.get("error") or {}).get("message") or failure  # a failed turn's finish chunk
             else:
-                raise BridgeUnavailable("orchestrator stream ended before the turn finished (no [DONE])")
+                raise BridgeUnavailable("orchestrator stream ended before the turn finished (no [DONE])", maybe_sent=True)
         reply = _without_key("".join(parts), key)
         if finish_reason == "error" and not reply.strip():  # the case non-streaming Hermes answers with 502
-            raise BridgeUnavailable(self._scrub(f"orchestrator turn failed: {failure or 'no reply'}"))
+            raise BridgeUnavailable(self._scrub(f"orchestrator turn failed: {failure or 'no reply'}"), maybe_sent=True)
         if rest := deltas.end():
             yield ("delta", {"text": rest})
         yield ("done", {"reply": _reply_text(reply, finish_reason), "session_id": sid})
@@ -790,9 +801,10 @@ class HermesCliBridge:
         try:
             proc = self._run(cmd, self.timeout)
         except (OSError, subprocess.SubprocessError) as exc:  # the type only: a timeout quotes the command, message and all
-            raise BridgeUnavailable(f"orchestrator CLI failed: {type(exc).__name__}") from exc
+            # OSError: the command never started. Anything later, a timeout above all, may have had the message.
+            raise BridgeUnavailable(f"orchestrator CLI failed: {type(exc).__name__}", maybe_sent=not isinstance(exc, OSError)) from exc
         if proc.returncode != 0:  # the code only: its output can hold anything
-            raise BridgeUnavailable(f"orchestrator CLI exit {proc.returncode}")
+            raise BridgeUnavailable(f"orchestrator CLI exit {proc.returncode}", maybe_sent=True)
         sid = session_id or self._newest_oneshot_session(exclude=known) or ""
         reply = _without_key((proc.stdout or "").strip(), read_api_key(self.profile_home / ".env"))
         return {"reply": reply, "session_id": sid}
@@ -828,7 +840,9 @@ class HermesCliBridge:
 # ----------------------------------------------------------------------------- streaming
 async def astream_chat(bridge: OrchestratorBridge, message: str, session_id: str | None = None) -> AsyncGenerator[ChatEvent, None]:
     """``POST /api/chat/stream`` events as ``(name, data)``: ``progress`` / ``delta`` / ``approval`` /
-    then exactly one terminal ``done`` or ``error`` (bridge failures become ``error``).
+    then exactly one terminal ``done`` or ``error`` (bridge failures become ``error``). An ``error`` carries
+    ``"maybe_sent": true`` when the message may have reached the orchestrator: the turn had shown an event,
+    the bridge says so (``BridgeUnavailable.maybe_sent``), or nobody knows (it ended with no reply, or broke).
 
     The (blocking) bridge runs in its own thread, never on the event loop, and is always drained to
     its end: a client that goes away mid-turn does not cut the orchestrator's turn short, the same as
@@ -846,20 +860,27 @@ async def astream_chat(bridge: OrchestratorBridge, message: str, session_id: str
         except RuntimeError:  # the event loop is closed (server shutdown)
             gone.set()
 
+    def fail(error: str, maybe_sent: bool) -> None:
+        emit(("error", {"error": error, **({"maybe_sent": True} if maybe_sent else {})}))
+
     def pump() -> None:
         finished = False
+        started = False  # the turn showed something, so the message got there
         try:
             for event in _bridge_events(bridge, message, session_id):
                 finished = finished or event[0] in ("done", "error")
+                started = started or event[0] in ("progress", "delta", "approval")
+                if started and event[0] == "error":  # a bridge's own ``error``, not through ``fail``
+                    event = ("error", {**event[1], "maybe_sent": True})
                 emit(event)
             if not finished:
-                emit(("error", {"error": "orchestrator stream ended without a reply"}))
+                fail("orchestrator stream ended without a reply", True)
         except BridgeUnavailable as exc:
-            emit(("error", {"error": str(exc) or "orchestrator not configured"}))
+            fail(str(exc) or "orchestrator not configured", started or exc.maybe_sent)
         except Exception as exc:  # noqa: BLE001 — a bridge bug must still end the stream readably
             log_error(logger, "orchestrator chat stream failed", exc)
             # the type only: the error's text can quote the gateway's reply
-            emit(("error", {"error": f"orchestrator stream failed: {type(exc).__name__}"}))
+            fail(f"orchestrator stream failed: {type(exc).__name__}", True)
         finally:
             emit(None)
 

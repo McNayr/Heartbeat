@@ -4,6 +4,7 @@ import { cn } from '../../lib/cn'
 import { herdrTone } from '../../lib/status'
 import { absoluteTime } from '../../lib/time'
 import { Chip } from '../ui/Chip'
+import { RawDetail } from '../ui/NoAnswer'
 import { hasAgent, laneStateText, laneTone, offersNewSession, plural, resumeLabel, savedAgo, spaceTitle, terminalLabel, type LaneOutcome } from './lanes'
 
 function Count({ testId, n, one, title, className }: { testId: string; n: number; one: string; title: string; className?: string }) {
@@ -177,6 +178,7 @@ export function LaneRow({
           {outcome.text}
         </p>
       )}
+      {outcome?.raw && <RawDetail text={outcome.raw} className="mt-1 pl-5" />}
     </li>
   )
 }

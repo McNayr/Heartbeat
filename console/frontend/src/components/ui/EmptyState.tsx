@@ -1,9 +1,11 @@
+import { RetryButton } from '../page/RetryButton'
 import { useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Loader2, type LucideIcon } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { MASTER_CONTROL } from '../../lib/names'
 import { isApiError } from '../../api/queries'
+import { RESTARTING, RETRIES, useRetries } from '../../lib/noAnswer'
 
 interface EmptyStateProps {
   icon?: LucideIcon
@@ -97,13 +99,14 @@ function CopyButton({ text, label }: { text: string; label: string }) {
  */
 export function ErrorState({ error, what, className }: { error: unknown; what: string; className?: string }) {
   const client = useQueryClient()
+  const retries = useRetries(error)
   // `fetch` rejects with a TypeError when nothing answers.
   const offline = error instanceof TypeError
   const message = error instanceof Error ? error.message : String(error)
   // A missing or refused route gets no fix; only a server failure on the board does.
   const boardFailed = what === 'the board' && isApiError(error) && error.status >= 500
   const fix = offline
-    ? 'Check that the Console is running, then press Try again.'
+    ? `${RESTARTING} ${retries ? RETRIES : 'Check that the Console is running, then press Try again.'}`
     : boardFailed
       ? `Try again. If it keeps failing, tell ${MASTER_CONTROL}.`
       : undefined
@@ -115,13 +118,7 @@ export function ErrorState({ error, what, className }: { error: unknown; what: s
       detail={fix}
       className={className}
     >
-      <button
-        type="button"
-        onClick={() => void client.refetchQueries({ type: 'active', predicate: (query) => query.state.status === 'error' })}
-        className="rounded-md border border-line-strong bg-tint/5 px-2.5 py-1 text-[12px] text-fg-2 hover:text-fg"
-      >
-        Try again
-      </button>
+      <RetryButton onRetry={() => client.refetchQueries({ type: 'active', predicate: (query) => query.state.status === 'error' }, { cancelRefetch: false })} />
       <details className="w-full text-[11.5px] text-fg-3">
         <summary className="cursor-pointer">Details</summary>
         <pre className="mt-1 font-mono break-words whitespace-pre-wrap">{message}</pre>

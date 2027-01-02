@@ -3,7 +3,9 @@ import { ShieldAlert } from 'lucide-react'
 import { ApiError } from '../../api/client'
 import { answerChatApproval, type ChatApproval } from '../../api/chatStream'
 import { MASTER_CONTROL } from '../../lib/names'
+import { isNoAnswer, rawText, sendWords } from '../../lib/noAnswer'
 import { ApprovalPrompt, type Offered } from '../approval/ApprovalPrompt'
+import { RawDetail } from '../ui/NoAnswer'
 import { ElapsedSeconds } from './ElapsedSeconds'
 
 const OUTCOME: Record<Offered, string> = {
@@ -14,7 +16,7 @@ const OUTCOME: Record<Offered, string> = {
 type CardState =
   | { phase: 'open' }
   | { phase: 'posting' }
-  | { phase: 'failed'; message: string } // the answer did not get through: try again
+  | { phase: 'failed'; message: string; raw?: string } // no confirmation that the answer got through
   | { phase: 'settled'; message: string } // answered here, or nothing is pending any more (409)
 
 /** The backend's `{"error": "..."}` text when there is one, else the error message. */
@@ -39,7 +41,8 @@ export function ApprovalCard({ approval, since }: { approval: ChatApproval; sinc
       setState({ phase: 'settled', message: OUTCOME[choice] })
     } catch (e) {
       const gone = e instanceof ApiError && e.status === 409
-      setState({ phase: gone ? 'settled' : 'failed', message: reason(e) })
+      if (isNoAnswer(e)) setState({ phase: 'failed', message: sendWords('your answer'), raw: rawText(e) })
+      else setState({ phase: gone ? 'settled' : 'failed', message: reason(e) })
     }
   }
 
@@ -77,9 +80,10 @@ export function ApprovalCard({ approval, since }: { approval: ChatApproval; sinc
         </p>
       )}
       {state.phase === 'failed' && (
-        <p role="alert" className="mt-1 text-[11.5px] text-attention">
-          {state.message}
-        </p>
+        <div role="alert" className="mt-1 text-[11.5px] text-attention">
+          <p>{state.message}</p>
+          {state.raw && <RawDetail text={state.raw} />}
+        </div>
       )}
     </div>
   )

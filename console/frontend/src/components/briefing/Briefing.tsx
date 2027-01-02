@@ -1,10 +1,10 @@
 /**
- * "While you were away": what needs the CEO, what went live, what was sent back and what was decided without him since
- * his last visit. Self-contained, for a page to mount: `<Briefing />`. Each line opens its record.
+ * "While you were away": what needs the CEO, what went live, what was sent back (and what then made it) and what was
+ * decided without him since his last visit. Self-contained, for a page to mount: `<Briefing />`. Each line opens its record.
  * `onToday` leaves what needs him to that page, shows only the parts with something in them, names an unread source
  * once, and with nothing new is one quiet line. It prints only plain words there; a line's record stays as written.
  * There, what is live comes first, merges are one line after it, and lines in a row that read the same are one line.
- * The time of the last visit is moved on only after the three dated sections were read in full, so after a source that
+ * The time of the last visit is moved on only after the four dated sections were read in full, so after a source that
  * could not be read, a returning browser asks from the same time again. A first visit has no saved time: it is not
  * saved either, and the next look asks for the backend's first-visit window as it is then, so older items drop off.
  * Damaged lines and older lines cut from a log are named but do not hold the time back (see WONT_COME_BACK).
@@ -15,6 +15,7 @@ import { Link } from 'react-router'
 import { zonedTime } from '../../lib/time'
 import { Freshness, useReadingOld } from '../page/Freshness'
 import { plainTitle } from '../today/plain'
+import { NoAnswerLine } from '../ui/NoAnswer'
 import { fetchBriefing, type BriefingDoc, type BriefingItem, type Section } from './api'
 import { markSeen, sinceFor } from './visit'
 
@@ -33,6 +34,8 @@ const SECTIONS = [
   { key: 'live', title: 'Went live', nothing: 'Nothing went live.' },
   { key: 'sent_back', title: 'Sent back', nothing: 'Nothing was sent back.' },
   { key: 'decided', title: 'Decided without you', nothing: 'Nothing was decided without you.' },
+  // on Today a part of its own under the others, and in no count
+  { key: 'made_it', title: 'Sent back, then made it', nothing: 'Nothing to show.' },
 ] as const
 
 const clock = (at: number) => zonedTime(at * 1000) ?? 'unknown'
@@ -65,7 +68,7 @@ const unreadIn = (doc: BriefingDoc, sections: readonly (typeof SECTIONS)[number]
 /** A report line as Today may print it: technical text becomes a plain line, technical pieces of the detail go. */
 function plainItem(section: (typeof PAST)[number]['key'], item: BriefingItem): BriefingItem {
   const instead =
-    section === 'sent_back' ? 'A job was sent back' : section === 'decided' ? 'A decision on a job' : item.id.startsWith('merge:') ? 'A change was merged' : 'A change went live'
+    section === 'made_it' ? 'A job that was sent back made it' : section === 'sent_back' ? 'A job was sent back' : section === 'decided' ? 'A decision on a job' : item.id.startsWith('merge:') ? 'A change was merged' : 'A change went live'
   const detail = item.detail.split(' · ').flatMap((piece) => plainTitle(piece, 200) ?? [])
   return { ...item, text: plainTitle(item.text, 200) ?? instead, detail: detail.join(' · ') }
 }
@@ -113,7 +116,7 @@ export function headline(doc: BriefingDoc): string {
   const unread = unreadIn(doc, SECTIONS)
   const found = counts(doc, doc.needs_you.items.length)
   if (unread.length) return [`Could not read ${unread.join(', ')}.`, found].filter(Boolean).join(' ')
-  return found || 'Nothing new, and nothing needs you.'
+  return found || (doc.made_it.items.length ? 'Nothing needs you.' : 'Nothing new, and nothing needs you.')
 }
 
 const LINE = 'line-clamp-2 block w-full text-left break-words text-[12.5px] text-fg hover:underline'
@@ -176,13 +179,15 @@ function Line({ item }: { item: BriefingItem }) {
 /**
  * `nothing` null: the report around it names what was not read, so this part does not.
  * `compact` (Today): lines are made by `together`, and the merges are one line of their own, never cut off with the rest.
+ * `newest`: only the newest line until asked, and the button for the others gives no number.
  */
-function Part({ title, nothing, section, compact = false }: { title: string; nothing: string | null; section: Section; compact?: boolean }) {
+function Part({ title, nothing, section, compact = false, newest = false }: { title: string; nothing: string | null; section: Section; compact?: boolean; newest?: boolean }) {
   const [all, setAll] = useState(false)
   const { items, unread } = section
   const merges = compact ? items.filter(isMerge) : []
   const rows = compact ? together(items.filter((i) => !isMerge(i))) : items.map((i) => [i])
-  const more = rows.slice(LIMIT).reduce((n, row) => n + row.length, 0)
+  const limit = newest ? 1 : LIMIT
+  const more = rows.slice(limit).reduce((n, row) => n + row.length, 0)
   return (
     <section aria-label={title} className="flex min-w-0 flex-col gap-1">
       <h3 className="text-[12px] font-semibold text-fg-2">{title}</h3>
@@ -190,7 +195,7 @@ function Part({ title, nothing, section, compact = false }: { title: string; not
       {items.length === 0 && unread.length === 0 && <p className="text-[12px] text-fg-3">{nothing}</p>}
       {rows.length > 0 && (
         <ul className="flex flex-col gap-1">
-          {(all ? rows : rows.slice(0, LIMIT)).map((row) => {
+          {(all ? rows : rows.slice(0, limit)).map((row) => {
             const first = row[0]!
             if (row.length === 1) return <Line key={first.id} item={first} />
             const words = (
@@ -208,7 +213,7 @@ function Part({ title, nothing, section, compact = false }: { title: string; not
       )}
       {more > 0 && (
         <button type="button" onClick={() => setAll(!all)} className="self-start text-[12px] text-fg-3 hover:text-fg hover:underline">
-          {all ? 'Show fewer' : `and ${more} more`}
+          {all ? 'Show fewer' : newest ? 'Show the others' : `and ${more} more`}
         </button>
       )}
       {merges.length > 0 && (
@@ -234,9 +239,12 @@ function Failed({ error, retry }: { error: unknown; retry: () => Promise<unknown
   const [kept, setKept] = useState(said)
   if (said && said !== kept) setKept(said)
   const message = said || kept
+  const [last, setLast] = useState(error)
+  if (error && error !== last) setLast(error)
   return (
     <div role="alert" className="flex flex-col items-start gap-1 text-[12.5px]">
       <p className="text-attention">Could not read the morning report.</p>
+      <NoAnswerLine error={error ?? last} />
       <button type="button" onClick={again} className="text-fg-2 underline hover:text-fg">
         {trying ? 'Trying again…' : 'Try again'}
       </button>
@@ -277,7 +285,7 @@ export function Briefing({ onToday = false }: { onToday?: boolean }) {
 
   useEffect(() => {
     if (!data || marked.current === visit.arrived || dataUpdatedAt < visit.arrived || !visible()) return
-    const unread = [data.live, data.sent_back, data.decided].flatMap((s) => s.unread)
+    const unread = [data.live, data.sent_back, data.made_it, data.decided].flatMap((s) => s.unread)
     if (unread.some((u) => !WONT_COME_BACK.some((start) => u.startsWith(start)))) return
     marked.current = visit.arrived
     markSeen(data.since, data.generated_at)
@@ -293,7 +301,7 @@ export function Briefing({ onToday = false }: { onToday?: boolean }) {
     <Freshness at={new Date(data.generated_at * 1000).toISOString()} failed={stale} received={dataUpdatedAt} limit={OLD_AFTER_MS} paused={fetchStatus === 'paused'} arriving quiet />
   )
 
-  if (data && onToday && !found && !unread.length) {
+  if (data && onToday && !found && !unread.length && !data.made_it.items.length) {
     return (
       <section aria-label="While you were away" className="min-w-0">
         {warning}
@@ -324,13 +332,18 @@ export function Briefing({ onToday = false }: { onToday?: boolean }) {
           {(!onToday || found) && (
             <p data-testid="briefing-headline" className="text-[12.5px] text-fg-2">{onToday ? found : headline(data)}</p>
           )}
-          <div className={onToday ? 'grid gap-3 md:grid-cols-3' : 'grid gap-3 md:grid-cols-2'}>
-            {onToday
-              ? PAST.filter((s) => data[s.key].items.length > 0).map((s) => (
-                  <Part key={s.key} title={s.title} nothing={null} compact section={{ ...data[s.key], items: data[s.key].items.map((i) => plainItem(s.key, i)) }} />
-                ))
-              : SECTIONS.map((s) => <Part key={s.key} title={s.title} nothing={s.nothing} section={data[s.key]} />)}
-          </div>
+          {(!onToday || found) && (
+            <div className={onToday ? 'grid gap-3 md:grid-cols-3' : 'grid gap-3 md:grid-cols-2'}>
+              {onToday
+                ? PAST.filter((s) => s.key !== 'made_it' && data[s.key].items.length > 0).map((s) => (
+                    <Part key={s.key} title={s.title} nothing={null} compact section={{ ...data[s.key], items: data[s.key].items.map((i) => plainItem(s.key, i)) }} />
+                  ))
+                : SECTIONS.map((s) => <Part key={s.key} title={s.title} nothing={s.nothing} section={data[s.key]} />)}
+            </div>
+          )}
+          {onToday && data.made_it.items.length > 0 && (
+            <Part title="Sent back, then made it" nothing={null} newest section={{ ...data.made_it, items: data.made_it.items.map((i) => plainItem('made_it', i)) }} />
+          )}
         </>
       )}
     </section>

@@ -4,7 +4,7 @@ Read-only and built from records, with no model call: the ``LIVE:`` lines of eac
 on main of the Console's checkout, the company ledger, Master Control's answers in ``approvals.jsonl``, and for what
 needs him now the Today document (today.py).
 
-Four sections, each ``{items, unread}``. Empty ``items`` with empty ``unread`` means nothing happened; a name in
+Five sections, each ``{items, unread}``. Empty ``items`` with empty ``unread`` means nothing happened; a name in
 ``unread`` means that source was not read in full, and ``items`` then holds only what was found. A source that was never
 set up is empty, not unread. An item opens its record: ``open`` is a Console address, or null when the Console has no
 page for it and ``record`` holds the record's own lines. Every time is in epoch seconds. Text taken from a record is
@@ -28,7 +28,7 @@ from typing import Any, Callable, TypedDict
 
 from fastapi import APIRouter, Query
 
-from . import office, progress, runs, today, tool_calls
+from . import office, progress, runs, today, today_overview, tool_calls
 from .config import Settings
 from .sources.hermes import masked
 from .titles import job_title
@@ -305,8 +305,8 @@ def _job_link(settings: Settings, name: str) -> str | None:
     return progress._job_link(settings.dispatch_dir, name) if shown == name else None
 
 
-def _verdicts(firm: _Company, since: float) -> tuple[list[Item], list[Decision], list[str]]:
-    """(sent back, accepted or overruled below the CEO, what was not read), from the ledger."""
+def _verdicts(firm: _Company, since: float) -> tuple[list[Item], list[Decision], list[str], list[dict[str, Any]]]:
+    """(sent back, accepted or overruled below the CEO, what was not read, the ledger's rows), from the ledger."""
     co = office.company()
     sent_back: list[Item] = []
     decided: list[Decision] = []
@@ -317,10 +317,10 @@ def _verdicts(firm: _Company, since: float) -> tuple[list[Item], list[Decision],
         # no ledger is a company with no history, unless Today's rule says there is a company: then the ledger moved
         gone = (bool(os.environ.get("HEARTBEAT_CONSOLE_COMPANY_DIR"))
                 or any(job.get("employee") for job in firm.jobs.values()))
-        return sent_back, decided, ["the ledger"] if gone else []
+        return sent_back, decided, ["the ledger"] if gone else [], []
     except OSError as exc:
         today.log_unread(logger, "briefing: the ledger could not be read", exc)
-        return sent_back, decided, ["the ledger"]
+        return sent_back, decided, ["the ledger"], []
     undated = 0  # verdicts that cannot be placed in time
     for index, event in enumerate(events):
         at = co.parse_iso(event.get("at"))
@@ -349,7 +349,62 @@ def _verdicts(firm: _Company, since: float) -> tuple[list[Item], list[Decision],
             decided.append((name, 1 if verdict == "accept" else 0, _item(
                 f"ledger:{index}", f"{firm.who(by)} {did} {firm.work(name, slug)}", at=at, opens=opens, record=record,
                 detail=today._line(note) or None)))
-    return sent_back, decided, ["part of the ledger"] if bad or undated else []
+    return sent_back, decided, ["part of the ledger"] if bad or undated else [], events
+
+
+def _made_it(firm: _Company, repo: Path, since: float,
+             events: list[dict[str, Any]]) -> tuple[list[Item], set[str], list[str]]:
+    """Work that was sent back, then accepted as a new commit, and reached main since `since`: (its lines, the ids in
+    `sent_back` that those lines replace, what was not read besides the ledger). Git is asked only when the ledger has a
+    candidate; when it cannot answer, there are no lines and `sent_back` keeps everything."""
+    co = office.company()
+    groups: dict[tuple[str, str], list[tuple[int, dict[str, Any]]]] = {}  # (person, branch), in file order
+    for index, event in enumerate(events):
+        slug, branch = str(event.get("slug") or ""), event.get("branch")
+        if (event.get("event") != "reviewed" or event.get("verdict") not in co.VERDICTS or not event.get("job")
+                or not slug or not isinstance(branch, str) or branch in ("", "main")):
+            continue
+        groups.setdefault((slug, branch), []).append((index, event))
+    candidates = []
+    for (slug, _branch), rows in groups.items():
+        last_index, last = rows[-1]
+        commit = last.get("commit")
+        back = [(i, e) for i, e in rows if e["verdict"] == "rework" and e.get("stage") != co.ESCALATED]
+        stopped = [e["commit"] for _i, e in back if e.get("stage") == co.SENT_BACK and e.get("commit")]
+        # the same commit accepted after all was not reworked
+        if last["verdict"] == "accept" and isinstance(commit, str) and commit and stopped and commit not in stopped:
+            candidates.append((slug, commit, back, last_index, last))
+    items: list[Item] = []
+    replaced: set[str] = set()
+    if not candidates or runs.absent(repo / ".git"):
+        return items, replaced, []
+    try:
+        # by hash, never by time: several merges can share a second
+        landed = today_overview._landed_today(repo, int(since))
+        reverted = _reverted(repo, since)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        today.log_unread(logger, "briefing: git log failed for the sent-back work", exc)
+        return items, replaced, ["the git history"]
+
+    def said(event: dict[str, Any]) -> list[str]:
+        at = co.parse_iso(event.get("at"))
+        note = masked(str(event.get("note") or "").strip())
+        line = f"{event['verdict']} by {firm.who(co.review_author(event))}, {'n/a' if at is None else _when(at)}"
+        return [line, *([note] if note else [])]
+
+    for slug, commit, back, last_index, last in candidates:
+        if commit not in landed:
+            continue
+        at, merge = landed[commit]
+        if at <= since or _same_commit(commit, reverted) or _same_commit(merge, reverted):
+            continue
+        name = str(last["job"])
+        record = [f"Job: {masked(name)}", *(row for _i, event in back for row in said(event)), *said(last),
+                  f"Commit {merge[:7]} on main, {_when(at)}"]
+        items.append(_item(f"made:{last_index}", firm.work(name, slug), detail="accepted and merged", at=at,
+                           record=record))
+        replaced.update(f"ledger:{index}" for index, _event in back)
+    return items, replaced, []
 
 
 def _command_answers(firm: _Company, since: float) -> tuple[list[Decision], list[str]]:
@@ -384,19 +439,24 @@ def _command_answers(firm: _Company, since: float) -> tuple[list[Decision], list
 
 # --------------------------------------------------------------------------- what needs him
 
-def _question_notes(settings: Settings) -> dict[str, str]:
+def _question_notes(settings: Settings, unread: list[str] | None = None) -> dict[str, str]:
     """Today's question id -> the note's path in the vault, without the notes whose name may not be shown: the link
-    would hold it, and the Vault page does not serve them."""
+    would hold it, and the Vault page does not serve them. When the notes were not all read, `unread` gets "questions",
+    the name Today uses."""
+    unread = [] if unread is None else unread
     try:
         vault = today._vault_brain(settings.heartbeat_workspace)
         if vault is None:
             return {}
-        brain = vault.Brain.from_config(settings.heartbeat_workspace / "integrations" / "obsidian" / "vault_sync.json")
+        brain = today_overview._open_brain(vault, settings.heartbeat_workspace)
         names = today.QuestionNames(settings.heartbeat_workspace)
-        return {names.item_id(q): str(q["rel"]) for q in vault.list_questions(brain, status="waiting")
-                if not names.hidden(str(q["rel"]))}
+        waiting, refused = today_overview._list_questions(vault, brain, "waiting")
+        if refused:
+            unread.append("questions")
+        return {names.item_id(q): str(q["rel"]) for q in waiting if not names.hidden(str(q["rel"]))}
     except Exception as exc:  # noqa: BLE001 - the link then stays Today's own
         today.log_unread(logger, "briefing: the question notes could not be listed", exc)
+        unread.append("questions")
         return {}
 
 
@@ -414,13 +474,13 @@ def _needs_you(settings: Settings, today_doc: Callable[[], dict[str, Any]]) -> S
     except Exception as exc:  # noqa: BLE001
         today.log_unread(logger, "briefing: what needs you could not be read", exc)
         return {"items": [], "unread": ["what needs you"]}
-    notes = _question_notes(settings) if any(i["id"].startswith("question:") for i in found) else {}
+    notes = _question_notes(settings, unread) if any(i["id"].startswith("question:") for i in found) else {}
     items: list[Item] = []
     for i in found:
         title, why = masked(i["title"]), masked(i.get("why") or "")
         opens = today._link("/vault", note=notes[i["id"]]) if i["id"] in notes else i.get("open") or None
         items.append(_item(i["id"], title, detail=why or None, opens=opens, record=[title, *([why] if why else [])]))
-    return {"items": items, "unread": unread}
+    return {"items": items, "unread": list(dict.fromkeys(unread))}
 
 
 # --------------------------------------------------------------------------- the document
@@ -433,13 +493,16 @@ def build_briefing(settings: Settings, repo: Path, since: float | None, today_do
     now = time.time() if now is None else now
     since = now - FIRST_VISIT_S if since is None else min(max(since, now - OLDEST_S), now)
     firm = _Company(settings)
-    sent_back, decided, ledger_unread = _verdicts(firm, since)
+    sent_back, decided, ledger_unread, events = _verdicts(firm, since)
+    made_it, replaced, git_unread = _made_it(firm, repo, since, events)
+    sent_back = [item for item in sent_back if item["id"] not in replaced]
     answers, approvals_unread = _command_answers(firm, since)
     return {
         "generated_at": now,
         "since": since,
         "live": _live(settings, repo, since, now),
         "sent_back": _section(sent_back, ledger_unread),
+        "made_it": _section(made_it, ledger_unread + git_unread),
         "decided": {"items": _per_job(decided + answers),
                     "unread": list(dict.fromkeys(ledger_unread + approvals_unread))},
         "needs_you": _needs_you(settings, today_doc),

@@ -68,7 +68,7 @@ all four checks, main's copy of this script, no list cut short, and the worktree
 One process at a time has sandboxes going on a machine; the others wait in line, first come first served, and say so on
 stderr, with the process id, the start time and the worktree of the run that holds the line. A run is refused once the
 first run in line has been the same for 30 minutes; the holder is never stopped. merge_gate.py's runs count too, and
-name no worktree.
+name the gate's temporary worktree (merge-gate-<random>/merged), and routine_check.py's its own (routine-check-...).
 HEARTBEAT_SANDBOX_LINE names another folder for the line (the tests').
 
 Each sandbox starts only when /proc/meminfo says that its own limit and 1 GiB more are available. A run waits up to 10
@@ -334,7 +334,7 @@ def check_limits() -> None:
 def run_sandboxed(argv: list[str], timeout: float) -> Ran:
     """Run bwrap's argv inside its limits, once it is this process's turn and there is memory for it."""
     check_limits()
-    take_turn()
+    take_turn(_named)
     kind = sandbox_kind(argv)
     limit = wait_for_memory(kind)
     # systemd-run replaces itself with bwrap, so stopping the process we started stops bwrap
@@ -414,6 +414,7 @@ def run_capped(argv: list[str], timeout: float, env: dict[str, str]) -> Ran:
 _ticket: tuple[Path, int] | None = None  # this process's place in the line, and the open file that holds it
 _sleep = time.sleep
 _waited = 0.0  # seconds this run has waited for memory, of MEMORY_WAIT
+_named = ""  # the worktree that a turn taken by run_sandboxed() names
 
 
 def line_folder() -> Path:
@@ -424,7 +425,7 @@ def line_folder() -> Path:
 class Place:
     """What a place in the line says about the run that holds it."""
 
-    worktree: str  # empty: none named (merge_gate.py's runs)
+    worktree: str  # empty: none named
     pid: int | None = None  # None: an older copy of this script took it, and wrote the worktree only
     since: str = ""  # when it joined the line
     number: int = 0  # the place's own, set by _ahead(): it tells two places that say the same apart
@@ -442,6 +443,13 @@ def _holder(place: Place) -> str:
     who = "a process that did not say which it is," if place.pid is None else f"process {place.pid}"
     where = f"on {_plain(place.worktree)}" if place.worktree else "(no worktree named)"
     return f"{who} {where}" if place.pid is None else f"{who} {where}, in line since {_plain(place.since)}"
+
+
+def name_in_line(worktree: str) -> None:
+    """For a caller that takes its turn with its first sandbox (merge_gate.py): the worktree that its place in the
+    line names, so that those who wait can tell which run holds them up. It takes no turn itself."""
+    global _named
+    _named = worktree
 
 
 def take_turn(worktree: str = "") -> None:
@@ -568,8 +576,8 @@ def wait_for_memory(kind: str = "other") -> int:
 
 def leave_line() -> None:
     """Give this process's turn back, if it has one. The run is over: the next one has its own waiting budget."""
-    global _ticket, _waited
-    _waited = 0.0
+    global _ticket, _waited, _named
+    _waited, _named = 0.0, ""
     if _ticket is not None:
         (place, held), _ticket = _ticket, None
         with contextlib.suppress(OSError), _line_locked(place.parent):
@@ -731,14 +739,18 @@ def _plain(text: str) -> str:
 # follows a stray ESC could be the start of a secret's name, and removing that would show the secret. For the same
 # reason a string stays when it ends where a value could follow or names a private key. So does ESC ] 52, which writes
 # the clipboard: it is shown spelled out. A string can still hold a label, and any code can keep two words apart, so
-# output is never hidden with these removed at once: see hidden_twice.
+# output is never hidden with these removed at once: see hidden_twice. ESC [hidden] is no code: it is a bare ESC before
+# the mark that took a value's place.
 CSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # the plain ESC [ codes, colours among them
 ANSI = re.compile(
     r"\x1b(?:"
-    r"\[(?:[<=>](?=\d))?[0-9;?]*(?:(?<=\d):[0-9;:]*)?(?:[A-Za-z@~]|(?<=\d) q|!p)"
+    r"\[(?!hidden\])(?:[<=>](?=\d))?[0-9;?]*(?:(?<=\d):[0-9;:]*)?(?:[A-Za-z@~]|(?<=\d) q|!p)"
     r"|\](?!52;)(?![^\x07\x1b\n]*PRIVATE KEY)[^\x07\x1b\n]*(?<![=:\s])(?:\x07|\x1b\\)"
     r"|[PX^_](?![^\x07\x1b\n]*PRIVATE KEY)[^\x07\x1b\n]*(?<![=:\s])\x1b\\"
     r"|[()*+][AB012]|#[3-8]|%[G@]|[78=>]|[DEHMc](?![A-Za-z]))")
+# Removing a code can leave another one, made of what stood around it. hidden_twice follows that this many deep, and
+# shows nothing of an output that goes deeper: the code under test writes it, and each layer is a pass over all of it.
+CODE_LAYERS = 8
 PYTEST_FINAL = re.compile(r"(?P<counts>\d+ \w+(?:, \d+ \w+)*) in [\d.]+s(?: \([\d:]+\))?")
 PYTEST_WORDS = {"error": "errors", "warning": "warnings"}
 
@@ -851,14 +863,18 @@ def tail(output: str, lines: int = TAIL_LINES) -> str:
 
 def hidden_twice(output: str, hide: Callable[[str], str]) -> str:
     """``output`` as ``hide`` shows it, read so that a code ANSI knows does not part a secret's name from its value
-    (merge_gate.py uses it too). It is hidden with only the CSI codes removed, and only then are the other codes removed
-    and it is hidden again: what a rule finds while those codes are there is gone before they are."""
-    first = hide(CSI.sub("", output))
-    bare = ANSI.sub("", first)
-    if bare == first:
-        return first
-    # a line that was cut is still long, so the second reading can cut inside its mark and leave a piece of it
-    return re.sub(r"(?: \[rest(?: not)?)+(?= \[rest not read\])", "", hide(bare))
+    (merge_gate.py uses it too). It is hidden with only the CSI codes removed. Then the other codes are removed one layer
+    at a time until none is left, and it is hidden again after each layer: what a rule finds while a code is there is
+    gone before that code is. Codes nested more than CODE_LAYERS deep leave nothing to show."""
+    shown = hide(CSI.sub("", output))
+    for layer in range(CODE_LAYERS + 1):  # the last pass only finds that nothing is left
+        bare, removed = ANSI.subn("", shown)
+        if not removed:
+            return shown
+        if layer < CODE_LAYERS:
+            # a line that was cut is still long, so another reading can cut inside its mark and leave a piece of it
+            shown = re.sub(r"(?: \[rest(?: not)?)+(?= \[rest not read\])", "", hide(bare))
+    return "(output unknown, not shown: its terminal codes are nested too deep)"
 
 
 def _hidden_check_output(output: str) -> str:

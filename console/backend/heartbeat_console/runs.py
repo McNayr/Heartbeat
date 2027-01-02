@@ -175,6 +175,7 @@ class _Context:
         self.claimed: set[str] = set()  # terminals that belong to a dispatch row
         self.pane_sessions: dict[tuple[Path, str], str] = {}  # (home, session id) -> terminal
         self.background: dict[str, int] = {}  # terminal -> running delegated tasks
+        self.at_work_only = False  # dispatch rows of jobs not at work get no title or activity time
 
     def fail(self, source: str, message: str) -> None:
         if message not in self.problems[source]:
@@ -191,11 +192,15 @@ class _Context:
 def build_runs(company_dir: Path, dispatch_dir: Path, hermes_home: Path, agents: dict[str, Any],
                chat_runs: list[dict[str, Any]] | None = None, *, now: float | None = None,
                pid_of: Callable[[str], int | None] = background_agents.hc_pid,
-               tty_of: Callable[[int], str | None] = background_agents.tty_of_pid) -> RunsDocument:
+               tty_of: Callable[[int], str | None] = background_agents.tty_of_pid,
+               at_work_only: bool = False) -> RunsDocument:
     """The runs document. `agents` is the GET /api/agents snapshot (only its ``herdr`` block is read); `chat_runs`
     are the run hub's ChatRuns, each optionally with its ``steps`` (ChatRunDetail), and None when the hub could not
-    be asked."""
+    be asked. `at_work_only` is for a page that words only what is working or blocked (today.py): every row is still
+    listed, but a dispatch job in any other state has an empty ``what``, no ``plain_title`` and no
+    ``last_activity_at``, which saves reading and masking them."""
     ctx = _Context(time.time() if now is None else now)
+    ctx.at_work_only = at_work_only
     try:
         verdicts = _read_company(ctx, Path(company_dir))
     except Exception as exc:  # noqa: BLE001 - a broken roster costs the names, not the runs
@@ -471,12 +476,15 @@ def _dispatch_rows(ctx: _Context, root: Path, verdicts: set[str]) -> list[Run]:
         if terminal:
             ctx.claimed.add(terminal)
         who = ctx.names.get(str(employee), str(employee)) if employee else str(meta.get("runtime") or "agent")
-        last = _latest(exit_at, _stat_mtime(folder / "report.md"), _stat_mtime(folder / "stderr.log"),
-                       pane.get("last_active_at") if pane else None)
         kind, target = ("herdr", terminal) if terminal and live else ("report", name)
-        what = titles.shown_title(folder, meta, _what_of_job(folder, meta), ctx.names)
+        last, what, title = None, "", None
+        if not ctx.at_work_only or state in ("working", "blocked"):
+            last = _latest(exit_at, _stat_mtime(folder / "report.md"), _stat_mtime(folder / "stderr.log"),
+                           pane.get("last_active_at") if pane else None)
+            what = titles.shown_title(folder, meta, _what_of_job(folder, meta), ctx.names)
+            title = titles.job_title(folder, meta, people=ctx.names.values())
         row = _row(f"dispatch:{name}", "dispatch", who, what, state, meta.get("started_at"), last, terminal, kind,
-                   target, titles.job_title(folder, meta, people=ctx.names.values()))
+                   target, title)
         if employee:
             project = meta.get("project")
             row["project"] = project if isinstance(project, str) and project else None

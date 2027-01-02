@@ -370,7 +370,10 @@ class Checkout(NamedTuple):  # not a dataclass: those need the module in sys.mod
 
 
 def checkout_of(folder: Path) -> Checkout | None:
-    """The git checkout `folder` is in, read from its files: no git program, which would run what its config names."""
+    """The git checkout `folder` is in, read from its files: no git program, which would run what its config names.
+
+    Any .git counts here, also an empty folder. What refuses or watches goes by this, and would look at less without it:
+    Codex, for one, may take settings from a .codex up to there. `repository_of` is for who asks if changes can be undone."""
     for root in (folder, *folder.parents):
         dot = root / ".git"
         if dot.is_dir():
@@ -379,6 +382,23 @@ def checkout_of(folder: Path) -> Checkout | None:
             shared = _shared_git(dot)
             return Checkout(root, shared or dot, shared is not None)
     return None
+
+
+def repository_of(folder: Path) -> Checkout | None:
+    """`checkout_of`, but only when there is a repository behind its .git: a HEAD file, and the folders objects and refs,
+    without which git takes none for one. Else None, also when a whole repository lies further up: the stricter answer.
+    Never use it to decide what is refused or watched."""
+    found = checkout_of(folder)
+    if found is None:
+        return None
+    git = found.git
+    try:
+        if not git.is_dir():  # a .git file that is no linked worktree's, such as a submodule's
+            git = found.root / _read_text(git).strip().removeprefix("gitdir:").strip()
+        whole = (git / "HEAD").is_file() and (git / "objects").is_dir() and (git / "refs").is_dir()
+    except (OSError, ValueError):
+        return None
+    return found if whole else None
 
 
 def _shared_git(dot: Path) -> Path | None:
@@ -398,6 +418,7 @@ SCRIPTS = frozenset({
     "dispatch.py", "company.py", "approve.py", "lanes.py", "staff_approvals.py", "merge_gate.py", "sandbox_checks.py",
     "parallel_tests.py", "trust.py", "standing_checks.py", "gated_command_hook.py", "install_gated_command_hook.py", "handoff.py",
     "permission_check.py", "staff_message.py",
+    "routine_check.py",  # what it lets through skips the orchestrator's reading
     "vault_brain.py", "vault_sync.py",  # the Heartbeat workspace's: the Console runs them inside itself (vault.py)
 })
 SKIPPED_DIRS = frozenset({"node_modules", "__pycache__", "venv"})  # and hidden ones, but for:
@@ -427,7 +448,7 @@ def _rule(path: Path, beside: set[str], codex: Path | None = None) -> bool | Non
     if name in SCRIPTS and folder == "scripts" or name == "staff-approval-policy.json":
         return True
     # the Console's alone: these names are common, so only beside its dispatch.py
-    if (name == "runtimes.py" and folder == "scripts" or name == "runtimes.json" and folder == "config") and (
+    if (name in ("runtimes.py", "policy.py") and folder == "scripts" or name in ("runtimes.json", "policy.example.json") and folder == "config") and (
             path.parent.parent / "scripts" / "dispatch.py").is_file():
         return True
     if "standing-checks" in path.parts and path.suffix != ".md" or name == "checks.json" and folder == "heartbeat-console":

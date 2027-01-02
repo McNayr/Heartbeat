@@ -33,7 +33,10 @@ export const OLD_PAGES: PaletteData['pages'] = [
 ]
 
 /** Pages with no menu entry or number key: the palette is one of their ways in. */
-export const UNLISTED_PAGES = [{ to: '/help', label: 'Help' }] as const
+export const UNLISTED_PAGES = [
+  { to: '/help', label: 'Help' },
+  { to: '/decisions', label: 'Decided without you' },
+] as const
 
 const ORCHESTRATOR = 'Master Control'
 const short = (text: string) => (text.length > 90 ? `${text.slice(0, 89)}…` : text)

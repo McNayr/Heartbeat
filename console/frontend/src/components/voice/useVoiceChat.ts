@@ -46,6 +46,8 @@ export interface VoiceChat {
   press: () => void
   /** A click anywhere while she talks. */
   stopSpeaking: () => void
+  /** He sent a typed message (not a queued one going out): "Please say it again" is not repeated. */
+  typedSent: () => void
 }
 
 const OFF: VoiceView = { phase: 'off', message: null }
@@ -139,8 +141,9 @@ export function useVoiceChat(input: VoiceChatInput): VoiceChat {
     })
   }, [])
   const stopSpeaking = useCallback(() => sessionRef.current?.stopSpeaking(), [])
+  const typedSent = useCallback(() => sessionRef.current?.typedSent(), [])
 
   const active = view.phase !== 'off' && view.phase !== 'error'
   const shown: VoiceView = offReason && !active ? { phase: 'error', message: offReason } : view
-  return { view: shown, active: shown.phase !== 'off' && shown.phase !== 'error', name, press, stopSpeaking }
+  return { view: shown, active: shown.phase !== 'off' && shown.phase !== 'error', name, press, stopSpeaking, typedSent }
 }

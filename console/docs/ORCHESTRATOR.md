@@ -147,14 +147,15 @@ The operator asked for the orchestrator to run Claude Code, Codex and Antigravit
 end to end. The orchestrator has no hc terminal of its own (it is an API server, so no
 `HC_TERMINAL_ID`, no parent link and no `<hc from=…>` reports), so one stdlib script does the
 whole cycle in single calls: `scripts/dispatch.py` (tests `backend/tests/test_dispatch_script.py`,
-99; delegation `deleg_d077ee83`).
+99 on 2026-11-18; delegation `deleg_d077ee83`).
 
 | Command | What it does |
 | --- | --- |
-| `start <claude\|codex\|agy\|worker-a\|worker-b> --cwd D --task T [--mode ask\|edit\|session] [--project P] [--lane L] [--model M] [--as STAFF]` | `--as` makes it a staff job: the person's persona goes before the task, their model applies unless `--model` is given, and `meta.json` records `employee` (paused or departed staff, the Chief of Staff and unknown names are refused, exit 5 or 64; **The company** below). Then it creates `~/.hermes/cache/dispatch/<name>/` (`task.md`, `meta.json`, and for one-shots `run.sh`, `report.md`, `stderr.log`, `exit`), then `hc run --bg --json --name <name> --cwd D --label by=orchestrator --label runtime=… --label mode=… [--label project=… lane=…] --outlive-parent --no-parent --no-notify -- …` |
+| `start <staff\|claude\|codex\|agy\|worker-a\|worker-b> --cwd D (--task T \| --task-file F) [--mode ask\|edit\|session] [--name N] [--project P] [--lane L] [--model M] [--as STAFF] [--report-to-parent] [--self-check] [--chosen-as-staff] [--plan-only] [--json]` | `--as` makes it a staff job: the person's persona goes before the task and `meta.json` records `employee` (paused or departed staff, the Chief of Staff and unknown names are refused, exit 5 or 64; **The company** below). Without `--model`, a Claude Code ask or edit job uses the person's model; a Codex ask or edit job chosen as for `staff` (`staff`, `--chosen-as-staff`, or a Codex-only install) uses the model `config/runtimes.json` names for their kind of work, if any; other runs get no model from the person. Then it creates `~/.hermes/cache/dispatch/<name>/` (`task.md`, `meta.json`, and for one-shots `run.sh`, `report.md`, `stderr.log`, `exit`), then `hc run --bg --json --name <name> --cwd D --label by=orchestrator --label runtime=… --label mode=… [--label project=… lane=…] --outlive-parent --no-parent --no-notify -- …` (the last two not with `--report-to-parent`). A staff ask or edit job opens as a Herdr tab instead, when it can (**The company** below) |
 | `wait <name> [--timeout S]` | exit 0 done, 2 still running, 3 blocked (on what), 1 error; a one-shot that exits 0 with an empty report says so |
 | `result <name> [--lines N]` | the report (head + tail), exit code, the stderr tail on failure; session jobs: `hc read` of the screen |
 | `ls [--all]` / `close <name>` | jobs it started, newest first / `hc kill` + `hc rm` only for a job with its `meta.json` and the `by=orchestrator` label; the job dir is kept. `close <name> --ended` closes a failed start whose name another terminal has by now, on the word of a person or the orchestrator's profile; that terminal is not touched |
+| `clear <name> --by WHO --note TEXT [--ended]` | records the Security review of a job that is `tampered` or flagged by the trust guard. `--by` is the CISO or `ceo`; an agent may record only the CISO's, from the orchestrator's profile; nobody reviews their own job. `--ended` is for the CEO only. When it refuses, and what a review covers: `docs/TRUST_GUARD.md` |
 
 Modes and command lines (one-shots run in their hc terminal through `run.sh`, so they are
 visible in the Console's Herdr tab and outlive the chat turn). `run.sh` first waits for a go-ahead (`go_ahead_at` in
@@ -185,8 +186,9 @@ stops it; one that opens later still runs unseen.
 | Codex | `codex exec -s read-only -C D --skip-git-repo-check -o last.md - < task.md` | `-s workspace-write` | `heartbeat-codex` |
 | agy | `agy -p "$(cat task.md)" --print-timeout 0 --mode plan` + "file tools only" in the prompt | `--mode accept-edits` | `heartbeat-antigravity` |
 
-Caps on live jobs: Codex 3, agy 3, worker-a 1, worker-b 1, Claude Code none (exit 4 names the
-jobs holding the cap). Session jobs end their reply with a short report (did / verified / not
+Caps on live jobs: Codex 3 (where `claude` is not on PATH, `codex_only_cap` of `config/runtimes.json`, 2 as shipped, if
+lower), agy 3, worker-a 1, worker-b 1, Claude Code none (exit 4 names the jobs holding the cap).
+Session jobs end their reply with a short report (did / verified / not
 verified / files changed / next step); they never write outside their workspace.
 
 Findings (2026-11-18):
@@ -238,7 +240,7 @@ no go-ahead, so no agent runs in it, also when it opens later or could not be cl
 runs in the background, and a tab that Herdr opened all the same runs no agent. With the Herdr window
 down, the job runs as before in a background `hc run --bg` terminal. `meta.json` gains `tab`; the start result gains
 `placement` (`project_space` | `office_space` | `background`) and prints "on screen: Herdr tab … (focus unchanged)".
-Plain and report-to-parent jobs stay background terminals; a staff session job does too, and also gets a viewer tab (`hc attach`). The Office page's Show in Herdr runs
+Plain and report-to-parent jobs stay background terminals; a staff session job does too, and also gets a viewer tab (`hc attach`). Show in Herdr on the Team page's Office floor tab runs
 `lanes.py focus <terminal>`. Live probe 2026-12-26: a `sleep` job opened as a tab in the SRV07 space with the focus
 unchanged, then was closed.
 
@@ -246,13 +248,29 @@ Your Company (Heartbeat `plans/2026-12-26-your-company.md`) makes the operator t
 company of 30 named staff. The orchestrator is its Chief of Staff, Avery Lane (the profile's
 `SOUL.md`, **The company** section): it turns his words into directives and hands them to staff.
 
-- Roster: Heartbeat `company/org.json` (rooms, seats, holders, former staff), `ledger.jsonl` (hired,
-  fired, paused, resumed, reviewed), `staff/<slug>.md` persona files (built from the agent catalog) and
+- Roster: Heartbeat `company/org.json` (rooms, seats, holders, former staff), `ledger.jsonl` (founded,
+  reopened, hired, fired, paused, resumed, reviewed, renamed, requested, decided, escalated),
+  `staff/<slug>.md` persona files (built from the agent catalog) and
   `alumni/`. `scripts/company.py` is the only writer: `init`, `roster`, `check`, `build`, `persona`,
-  `pause`, `resume`, `fire`, `hire`, `review`, `reviewer`, `scorecard`, `rename`, `later` (exit codes 0, 1, 2 usage, 3 unknown,
+  `pause`, `resume`, `fire`, `hire`, `review`, `reviewer`, `scorecard`, `rename`, `later`, `request`, `decide`,
+  `escalate`, `lessons`, `found` (the button on the Team page's Office floor tab only) (exit codes 0, 1, 2 usage, 3 unknown,
   4 conflict; `--json` prints one result line). Tests: `backend/tests/test_company_script.py`.
+- Reviews: `review` takes a verdict from the builder's line reviewer, the Chief of Staff or the CEO. Anyone
+  else on staff may record a plain `rework` (never `accept`, `override` or `--escalate`) when their own
+  read-only job exited 0, started after the build ended, in the same checkout, on the same branch and at the
+  commit the branch is still at, and they have no writing job on that branch. Once the branch has moved,
+  that review can no longer be recorded. The records do not say that a read-only job was a review, or what
+  its report concluded. A `rework` may carry `--tag <word>` (a-z, 0-9, dashes) naming the kind of mistake.
+  `company.py lessons` lists each tag on 3 or more `rework` rows of the last 14 days, with the `LESSONS.md` lines
+  that carry it and their `check` field, and counts rows without a tag as untagged. It says unknown over a ledger
+  that is missing, empty, damaged or cannot be opened.
 - Work: `dispatch.py start <runtime> --as <slug> ...`. Claude Code is the staff's default runtime; the
   routing table and the caps still apply.
+- Lessons: every staff task gets the rules of `company/LESSONS.md` right after the persona (at most 10 lines and 1,500
+  characters; the line format is at the top of `dispatch.py`). The task says that it and its refusal rules win over any
+  lesson. A missing, empty, oversized or unreadable file stops no job. `lessons` in the job's `meta.json` says whether they
+  were `included`, how many (`count`) and, if not, `why`. The file is a trust file, so Security
+  should read a change before it is merged; the trust guard accepts any committed change and does not enforce that order.
 - Only the CEO hires, pauses and fires. The Office view's buttons and the orchestrator (on his word,
   with his reason) both run `company.py`. Firing pauses the person, lets their running jobs finish
   unless he ticks "stop their work now", moves the persona to `alumni/`, leaves the seat vacant with
@@ -463,7 +481,8 @@ Safety of a second gateway beside the default one (kanban-multi-gateway.md):
 
 Herdr: the `herdr` skill only acts with `HERDR_ENV=1`, i.e. when the orchestrator's process
 runs inside a Herdr pane. The current gateway is not in a pane, so the orchestrator can create
-kanban cards and `delegate_task`. It starts agents in hc terminals through `scripts/dispatch.py` and opens Herdr tabs and spaces through `scripts/lanes.py`.
+kanban cards and `delegate_task`. It starts agents through `scripts/dispatch.py` (in hc terminals; a staff ask or edit job
+as a Herdr tab when it can) and opens Herdr tabs and spaces through `scripts/lanes.py`.
 
 ## Verified (2026-11-06 19:20–19:30 EST)
 

@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { useQueryClient } from '@tanstack/react-query'
 import { subscribeEvents } from '../api/events'
 import { usingFixtures } from '../api/client'
+import { KEEP_READING } from '../api/queries'
 
 export const POLL_INTERVAL_MS = 5_000
 export const POLL_INTERVAL_LIVE_MS = 30_000
@@ -41,8 +42,10 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     const handle = subscribeEvents(
       (name) => {
         setLastEventAt(Date.now())
-        void qc.invalidateQueries({ queryKey: [name] })
-        if (OFFICE_EVENTS.has(name)) void qc.invalidateQueries({ queryKey: OFFICE_KEY })
+        // What changed while a reading is on its way comes with the next event, or the next poll at the latest.
+        // Not so for the chat: it has no poll, and its event comes only on a change.
+        void qc.invalidateQueries({ queryKey: [name] }, name === 'chat' ? undefined : KEEP_READING)
+        if (OFFICE_EVENTS.has(name)) void qc.invalidateQueries({ queryKey: OFFICE_KEY }, KEEP_READING)
       },
       (ok) => setConnected(ok),
     )

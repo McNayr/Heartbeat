@@ -17,6 +17,7 @@ import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Callable, TypedDict, TypeVar
 
 from fastapi import APIRouter
@@ -105,8 +106,9 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout
 
 
-def _landed_today(repo: Path, midnight: float) -> dict[str, float]:
-    """Full hash -> when it reached main, for every commit that did so since `midnight`.
+def _landed_today(repo: Path, midnight: float) -> dict[str, tuple[float, str]]:
+    """Full hash -> (when it reached main, the full hash that took it there), for every commit that did so since
+    `midnight`. The morning report (briefing.py) passes the time of the last visit instead.
 
     A branch commit made earlier lands when main's own (first-parent) line takes it in, at that merge's time.
     """
@@ -122,15 +124,15 @@ def _landed_today(repo: Path, midnight: float) -> dict[str, float]:
     while step in commits:
         chain.append(step)
         step = next(iter(commits[step][0]), None)
-    landed: dict[str, float] = {}
+    landed: dict[str, tuple[float, str]] = {}
     for tip in reversed(chain):
         at, pending = commits[tip][1], [tip]
         while pending:
             commit = pending.pop()
             if commit in commits and commit not in landed:
-                landed[commit] = at
+                landed[commit] = (at, tip)
                 pending += commits[commit][0]
-    return {commit: at for commit, at in landed.items() if at >= midnight}
+    return {commit: how for commit, how in landed.items() if how[0] >= midnight}
 
 
 def _new_today(settings: Settings, repo: Path, midnight: float) -> list[NewItem]:
@@ -158,7 +160,7 @@ def _new_today(settings: Settings, repo: Path, midnight: float) -> list[NewItem]
     landed = _landed_today(repo, midnight)
     found: list[NewItem] = []
     for item in merged:
-        matches = [at for commit, at in landed.items() if commit.startswith(item["commit"])]
+        matches = [at for commit, (at, _merge) in landed.items() if commit.startswith(item["commit"])]
         if len(matches) == 1:
             found.append({"title": item["item"], "at": matches[0], "open": item["open"]})
     found.sort(key=lambda new: new["at"] or 0.0, reverse=True)
@@ -166,10 +168,10 @@ def _new_today(settings: Settings, repo: Path, midnight: float) -> list[NewItem]
 
 
 def _check_question_notes(folder: Path) -> None:
-    """Raise unless every note in `folder` can be opened.
+    """Raise unless every note in `folder` is a regular file within today.py's limit that can be read.
 
     vault_brain.list_questions skips a note it cannot open and returns [] without a folder, which would pass for a
-    smaller count.
+    smaller count. Like that list, this passes over links and dot-folders.
     """
     if not folder.is_dir():
         raise _Unread("there is no questions folder")
@@ -177,13 +179,35 @@ def _check_question_notes(folder: Path) -> None:
     def fail(error: OSError) -> None:
         raise error
 
-    for root, _dirs, names in os.walk(folder, onerror=fail):
+    for root, dirs, names in os.walk(folder, onerror=fail):
+        dirs[:] = [name for name in dirs if not name.startswith(".")]
         for name in names:
             note = Path(root) / name
-            # regular files only: a link is not followed, and opening a FIFO would hang
-            if note.suffix == ".md" and not name.startswith(".") and stat.S_ISREG(note.lstat().st_mode):
-                with note.open("rb"):
-                    pass
+            if note.suffix == ".md" and not name.startswith(".") and not stat.S_ISLNK(note.lstat().st_mode):
+                today._regular_bytes(note)
+
+
+def _open_brain(vault: ModuleType, workspace: Path) -> Any:
+    """The vault as scripts/vault_brain.py opens it. Raises OSError for a config that today.py refuses, such as a pipe,
+    which the script would wait on. briefing.py and wake_budget.py use this and ``_list_questions`` too."""
+    today._check_vault_config(workspace)
+    return vault.Brain.from_config(today._vault_config(workspace))
+
+
+def _list_questions(vault: ModuleType, brain: Any, status: str) -> tuple[list[dict[str, Any]], bool]:
+    """(vault_brain.list_questions, whether a note was refused and so is not in it). The list opens every note itself
+    and would wait on a pipe, so it is given today.py's reader for them."""
+    refused: list[bool] = []
+    walk = getattr(brain, "iter_notes", None)
+    if walk is not None:
+        brain.iter_notes = lambda *args, **kwargs: (
+            (rel, today._QuestionNote(path, lambda: refused.append(True))) for rel, path in walk(*args, **kwargs))
+    return vault.list_questions(brain, status=status), bool(refused)
+
+
+def _note_text(path: Path) -> str:
+    """A listed note's text. Raises OSError when it is gone or refused."""
+    return today._decoded(today._regular_bytes(path))
 
 
 def _questions(settings: Settings) -> Questions:
@@ -194,13 +218,14 @@ def _questions(settings: Settings) -> Questions:
     vault = today._vault_brain(workspace)
     if vault is None:
         raise _Unread("scripts/vault_brain.py is not in the Heartbeat workspace")
-    brain = vault.Brain.from_config(workspace / "integrations" / "obsidian" / "vault_sync.json")
+    brain = _open_brain(vault, workspace)
     _check_question_notes(brain.path(vault.QUESTIONS))
-    waiting = vault.list_questions(brain, status="waiting")
+    waiting, refused = _list_questions(vault, brain, "waiting")
+    if refused:
+        raise _Unread("a question note was refused")
     asked: list[float] = []
     for question in waiting:
-        text = brain.path(question["rel"]).read_text(encoding="utf-8", errors="replace")
-        at = runs._epoch(vault.parse_frontmatter(text).get("asked"))
+        at = runs._epoch(vault.parse_frontmatter(_note_text(brain.path(question["rel"]))).get("asked"))
         if at is not None:
             asked.append(at)
     oldest = min(asked) if asked and len(asked) == len(waiting) else None

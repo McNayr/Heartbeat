@@ -1,13 +1,19 @@
 """Tiny thread-safe TTL cache so the UI can poll without re-reading every store each time.
 
 Requests for a key that arrive while it is being built wait for that build and share its result, or its error. A build
-that has run for `wait` seconds is given up by the requests waiting for it: one of them builds again and the others join."""
+that has run for `wait` seconds is given up by the requests waiting for it: one of them builds again and the others join.
+
+`SharedBuilds` is for the pages that are built anew each time (the Office, the Board): it keeps nothing, and a request
+never takes a build that had begun before the request arrived. `ForgetAfterChanges` empties a TTLCache after a request
+that changes something, so that the next read sees the change."""
 
 from __future__ import annotations
 
 import threading
 import time
 from typing import Any, Callable
+
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
 class _Build:
@@ -101,3 +107,83 @@ class TTLCache:
             else:
                 self._items.pop(key, None)
                 self._builds.pop(key, None)
+
+
+class SharedBuilds:
+    """Requests for a key that arrive together share one build, and nothing is kept after it.
+
+    A request joins only a build that has not begun. One that arrives while a build runs waits for the next one, which
+    everybody else who arrives until then shares. So a document is never built from before its request arrived, whoever
+    changed the files (a button here, company.py or dispatch.py in a terminal), and for each key one build runs and at
+    most one waits. What the build takes from a TTLCache is as old as that cache allows."""
+
+    def __init__(self, wait: float = 60.0) -> None:
+        self.wait = wait  # seconds a build is waited for before a request stops counting on it
+        self._lock = threading.Lock()  # never held while computing or waiting
+        self._open: dict[str, _Build] = {}  # the build that has not begun: a new request joins it
+        self._newest: dict[str, _Build] = {}  # the last one handed out, until it is done
+
+    def get(self, key: str, compute: Callable[[], Any]) -> Any:
+        """``compute()``'s result or error, shared with the requests that wait for the same build. A build must not ask
+        for its own key."""
+        with self._lock:
+            build = self._open.get(key)
+            mine = build is None
+            if mine:
+                previous = self._newest.get(key)
+                build = self._open[key] = self._newest[key] = _Build(threading.get_ident())
+        if mine:
+            return self._run(key, build, previous, compute)
+        if not build.done.wait(2 * self.wait):  # its own wait for the build before it, then the build itself
+            return compute()
+        if build.error is not None:
+            raise build.error
+        return build.value
+
+    def _run(self, key: str, build: _Build, previous: _Build | None, compute: Callable[[], Any]) -> Any:
+        try:
+            if previous is not None:
+                previous.done.wait(self.wait)
+            with self._lock:  # it begins now: who arrives from here on takes the next one
+                if self._open.get(key) is build:
+                    del self._open[key]
+            build.value = compute()
+            return build.value
+        except BaseException as exc:
+            build.error = exc
+            raise
+        finally:
+            with self._lock:
+                if self._open.get(key) is build:
+                    del self._open[key]
+                if self._newest.get(key) is build:
+                    del self._newest[key]
+            build.done.set()
+
+
+CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+class ForgetAfterChanges:
+    """ASGI middleware: a request that changes something (an approval, a verdict, a company change) empties the cache
+    before its answer goes out, so the page's next read is built from what is there now. Also when the change failed or
+    timed out: it may have been made in part."""
+
+    def __init__(self, app: ASGIApp, cache: TTLCache) -> None:
+        self.app = app
+        self.cache = cache
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] not in CHANGING_METHODS:
+            await self.app(scope, receive, send)
+            return
+
+        async def forget_then_send(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                self.cache.invalidate()
+            await send(message)
+
+        try:
+            await self.app(scope, receive, forget_then_send)
+        finally:
+            self.cache.invalidate()

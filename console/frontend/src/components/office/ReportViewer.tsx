@@ -11,6 +11,8 @@ import remarkGfm from 'remark-gfm'
 import { X } from 'lucide-react'
 import { ApiError, apiBase, fetchRead, fixtureResponse, usingFixtures } from '../../api/client'
 import { cn } from '../../lib/cn'
+import { isNoAnswer } from '../../lib/noAnswer'
+import { NoAnswerLine, RawDetail } from '../ui/NoAnswer'
 import { MASTER_CONTROL } from '../../lib/names'
 import { absoluteTime, relativeTime } from '../../lib/time'
 import { useLive } from '../../state/live'
@@ -262,7 +264,9 @@ export function ReportViewer({ job, onClose }: { job: string; onClose: () => voi
           {query.isLoading && <p className="text-[12.5px] text-fg-3">Reading the report…</p>}
           {query.isError && !data && (
             <div role="alert" className="rounded-md border border-attention/40 bg-attention/10 px-3 py-2 text-[12.5px] text-attention">
-              <p>The report could not be read. {query.error.message}</p>
+              <p>The report could not be read. {isNoAnswer(query.error) ? null : query.error.message}</p>
+              <NoAnswerLine error={query.error} />
+              {isNoAnswer(query.error) && <RawDetail text={query.error.message} />}
               <button type="button" onClick={() => void query.refetch()} className="mt-1.5 rounded-md border border-attention/50 px-2.5 py-1 text-[12px] font-medium hover:bg-attention/15">
                 Try again
               </button>

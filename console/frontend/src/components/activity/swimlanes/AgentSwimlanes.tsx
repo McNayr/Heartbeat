@@ -1,3 +1,4 @@
+import { KEEP_READING } from '../../../api/queries'
 import { Unplug, Waypoints } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
@@ -6,8 +7,8 @@ import { cn } from '../../../lib/cn'
 import { useUrlParam, useUrlPatch } from '../../../lib/urlState'
 import { formatDuration, plainToolName, plural } from '../../chat/toolNames'
 import { Freshness, useReadingOld } from '../../page/Freshness'
-import { OfflineLine } from '../../page/OfflineLine'
-import { EmptyState, ErrorState, LoadingState } from '../../ui/EmptyState'
+import { FirstRead } from '../../page/FirstRead'
+import { EmptyState } from '../../ui/EmptyState'
 import { Tabs } from '../../ui/Tabs'
 import { CallInspector } from './CallInspector'
 import { placeCalls, sourceName, STATUS_TEXT, useToolCalls, WINDOWS, type CallStatus, type Lane, type ToolCallsDocument } from './toolCalls'
@@ -167,7 +168,8 @@ export function AgentSwimlanes({ modes }: { modes: ReactNode }) {
   const [minutes, setMinutes] = useUrlParam('minutes', '15', WINDOWS)
   const [params] = useSearchParams()
   const patch = useUrlPatch()
-  const { data: doc, error, dataUpdatedAt, fetchStatus, refetch } = useToolCalls(minutes)
+  const read = useToolCalls(minutes)
+  const { data: doc, error, dataUpdatedAt, fetchStatus, refetch } = read
   const laneId = params.get('lane')
   const callId = params.get('call')
   const lane = doc?.lanes.find((l) => l.id === laneId) ?? null
@@ -180,12 +182,21 @@ export function AgentSwimlanes({ modes }: { modes: ReactNode }) {
   const unknown = !!doc && doc.lanes.length === 0 && (!!error || age.old || unread.length > 0)
 
   let body: ReactNode
-  if (!doc && error instanceof ApiError && error.status === 404) {
-    body = <EmptyState icon={Unplug} tone="warn" title="Tool calls are not available on this Console server" detail="It does not have this route yet. The steps of a chat still work." />
-  } else if (error && !doc) {
-    body = <ErrorState error={error} what="tool calls" />
-  } else if (!doc) {
-    body = fetchStatus === 'paused' ? <OfflineLine /> : <LoadingState label="Reading the agents' tool calls…" />
+  if (!doc) {
+    // keyed by the window: one window's error is not another's
+    body = (
+      <FirstRead
+        key={minutes}
+        read={read}
+        what="tool calls"
+        label="Reading the agents' tool calls…"
+        failure={(failed) =>
+          failed instanceof ApiError && failed.status === 404 ? (
+            <EmptyState icon={Unplug} tone="warn" title="Tool calls are not available on this Console server" detail="It does not have this route yet. The steps of a chat still work." />
+          ) : undefined
+        }
+      />
+    )
   } else {
     body = (
       <>
@@ -195,7 +206,7 @@ export function AgentSwimlanes({ modes }: { modes: ReactNode }) {
           failed={!!error}
           paused={fetchStatus === 'paused'}
           old={age.old}
-          onRetry={() => void refetch()}
+          onRetry={() => refetch(KEEP_READING)}
         />
         {unknown ? (
           <EmptyState

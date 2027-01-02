@@ -476,8 +476,17 @@ def _mask_commands(text: str, depth: int = 0, *, first_reading: bool) -> str:
     return "".join([*shown, text[done:]])
 
 
+MEMO_MAX_TEXT = 8192  # a longer text is read afresh each time, so that the memo stays small
+
+
 def _mask_patterns(text: str) -> str:
+    """The pages mask the same texts on every read, so the answer for a short one is kept. It depends on the text and the
+    redactor alone: the gateway's key is `_mask`'s business, which asks for it every time."""
     redact = _redactor()
+    return (_kept_patterns if len(text) <= MEMO_MAX_TEXT else _read_patterns)(text, redact)
+
+
+def _read_patterns(text: str, redact: Callable[[str], str]) -> str:
     text = _LONG_RUN.sub(lambda run: run[0][:RUN_MAX], text)
     text = _PRIVATE_KEY.sub(HIDDEN, text)  # first: the other rules would hide its first line only
     # Two readings. The first finds what the Console has hidden since before the second was added; the second finds more, but
@@ -490,6 +499,9 @@ def _mask_patterns(text: str) -> str:
         # the word after -A bearer stays until the second time, which hides it
         text = "".join(map(redact, _BEARER_TYPE.split(text))) if first_reading else redact(text)
     return text
+
+
+_kept_patterns = lru_cache(maxsize=8192)(_read_patterns)
 
 
 def own_rules_hide(text: str) -> bool:

@@ -55,7 +55,7 @@ import uuid
 from array import array
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from operator import mul
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
@@ -1592,16 +1592,51 @@ def log_line(brain: Brain, text: str, lane: str = "", day: date | None = None,
 STARTUP_GRACE = 120         # seconds after launch in which Obsidian and plugins rewrite their own settings
 
 
-def _operator_obsidian(cmd: str) -> bool:
+PROC = Path("/proc")        # where it is missing (macOS), ps is asked instead
+PS = ["ps", "-A", "-ww", "-o", "etime=", "-o", "args="]        # -ww: never cut a command short
+PS_ROW = re.compile(r"\s*(?:(?:(\d+)-)?(\d+):)?(\d+):(\d\d)(?:\s+(.*))?")   # [[days-]hours:]minutes:seconds args
+
+
+class ProcessesUnknown(BrainError):
+    """The process list could not be read, so Obsidian may be open."""
+
+
+def _operator_obsidian(cmd: str, flags: int = 0) -> bool:
     """True for the operator's Obsidian main process: not a helper (--type=) and not a
     scratch copy (headless render checks run with their own --user-data-dir)."""
     if "--type=" in cmd or "--user-data-dir=" in cmd or "--ozone-platform=headless" in cmd:
         return False
-    return "obsidian/app.asar" in cmd or bool(re.search(r"(^|/)obsidian( |$)", cmd))
+    return "obsidian/app.asar" in cmd or bool(re.search(r"(^|/)obsidian( |$)", cmd, flags))
+
+
+def _started_by_ps() -> datetime | None:
+    """obsidian_started() without /proc. The Mac's program is 'Obsidian', so case is ignored here."""
+    try:
+        res = subprocess.run(PS, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ProcessesUnknown("ps could not be run") from exc
+    rows = [PS_ROW.fullmatch(line.rstrip()) for line in res.stdout.split("\n") if line.strip()]
+    if res.returncode != 0 or not rows:
+        raise ProcessesUnknown("ps failed or listed nothing")
+    ages = []
+    for row in filter(None, rows):
+        days, hours, minutes, seconds, cmd = row.groups()
+        if _operator_obsidian(cmd or "", re.I):
+            ages.append(timedelta(days=int(days or 0), hours=int(hours or 0), minutes=int(minutes),
+                                  seconds=int(seconds)))
+    if ages:
+        return datetime.now().astimezone() - max(ages)
+    if None in rows:                                      # an unread line may be Obsidian
+        raise ProcessesUnknown("ps gave a line that cannot be read")
+    return None
 
 
 def obsidian_started() -> datetime | None:
-    """Start time of the operator's Obsidian, None when it is closed."""
+    """Start time of the operator's Obsidian, None when it is closed.
+
+    Without /proc, raises ProcessesUnknown when ps cannot tell."""
+    if not PROC.is_dir():
+        return _started_by_ps()
     try:
         btime = int(next(line.split()[1] for line in Path("/proc/stat").read_text().splitlines()
                          if line.startswith("btime ")))
@@ -1625,7 +1660,11 @@ def obsidian_started() -> datetime | None:
 
 
 def obsidian_running() -> bool:
-    return obsidian_started() is not None
+    """False only when Obsidian is known to be closed."""
+    try:
+        return obsidian_started() is not None
+    except ProcessesUnknown:
+        return True
 
 
 def settings_changed_since(brain: Brain, started: datetime) -> list:
@@ -1652,10 +1691,16 @@ def settings_changed_since(brain: Brain, started: datetime) -> list:
 
 
 def status(brain: Brain) -> dict:
-    started = obsidian_started()
+    try:
+        started, known = obsidian_started(), True
+    except ProcessesUnknown:
+        started, known = None, False
     out = {"vault": str(brain.vault),
            "obsidian": f"running since {started:%Y-%m-%d %H:%M:%S}" if started else "closed"}
-    if started:
+    if not known:
+        out["obsidian"] = "not known (ps failed or could not be read): treat it as open"
+        out["settings_written_since_start"] = "not known"
+    elif started:
         out["settings_written_since_start"] = settings_changed_since(brain, started)
     port = rest_port(brain)
     out["rest_api"] = (f"port {port} " + ("listening" if port_open(port) else "not listening")) if port else "not set up"

@@ -10,7 +10,6 @@ interface SidePanelProps {
   header?: ReactNode
   children: ReactNode
   width?: number
-  labelledBy?: string
   testId?: string
 }
 

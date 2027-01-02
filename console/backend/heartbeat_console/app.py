@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Callable
@@ -31,11 +32,15 @@ from . import briefing
 from . import feed
 from . import replay
 from . import handoffs
+from . import decisions
 from . import vault_views
 from . import wake_budget
 from . import vault_write
+from . import vault_note_write
+from . import vault_note_new
 from . import goals
-from .cache import TTLCache
+from . import questions
+from .cache import ForgetAfterChanges, SharedBuilds, TTLCache
 from .chat_runs import ChatBusy, RunFinished, RunHub, RunsUnsupported
 from .chat_store import RunStore
 from .config import REPO_ROOT, Settings
@@ -129,12 +134,14 @@ def create_app(
     sources = sources or build_sources(settings)
     bridge = bridge or load_bridge(os.environ.get("HEARTBEAT_CONSOLE_BRIDGE")) or NullBridge()
     usage = usage or UsageSource(
-        settings.hermes_home, settings.claude_home, settings.codex_home, settings.hermes_bag_dir, antigravity_home=settings.antigravity_home
+        settings.hermes_home, settings.claude_home, settings.codex_home, settings.hermes_bag_dir, antigravity_home=settings.antigravity_home,
+        cache_file=settings.usage_cache_file,
     )
     # `herdr-app ls` (the Herdr window's spaces, for /api/lanes); tests hand in a fake
     herdr_app_ls = herdr_app_ls or lanes.herdr_app_ls_runner(settings.herdr_app_bin)
     cache = TTLCache(ttl=settings.cache_ttl)
     usage_cache = TTLCache(ttl=USAGE_CACHE_TTL)
+    shared = SharedBuilds()  # the Office and the Board: one build for the requests that arrive together, nothing kept
     # the limits shell out for up to 10 s, so Today takes the last reading and refreshes it behind the request
     today_limits = today.LastKnown(lambda: usage.rate_limits())
     hub = EventHub(poll_interval=settings.poll_interval)
@@ -158,6 +165,7 @@ def create_app(
     app = FastAPI(title="Heartbeat Console", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
     # Host and Origin checks before anything else (guard.py): a web page in his browser can neither drive the Console
     # with a cross-site POST nor read it through DNS rebinding. The lists come from the settings.
+    app.add_middleware(ForgetAfterChanges, cache=cache)  # innermost: only what the guards let through
     app.add_middleware(AgentGuard)  # runs after the Host and Origin checks: the last one added runs first
     app.add_middleware(HostOriginGuard, hosts=settings.host_allowlist(), origins=settings.origin_allowlist())
     app.add_middleware(SecurityHeaders)  # outermost, so a refusal carries the header too
@@ -261,10 +269,13 @@ def create_app(
         return {**shown, "herdr": {**shown["herdr"], "agents": rows}}
 
     @app.get("/api/office")
-    @office.read_once
     def office_view() -> dict[str, Any]:
         """The company's office: the roster joined with staff jobs, live agents, the Console's chat runs and where
         each Herdr pane belongs (the cached lanes join), in office.py."""
+        return shared.get("office", _office_payload)
+
+    @office.read_once
+    def _office_payload() -> dict[str, Any]:
         snapshot = cached("agents:200", lambda: _agents_payload(200))
         try:
             places = office.pane_places(_lanes(False))
@@ -347,9 +358,24 @@ def create_app(
     @app.get("/api/today")
     def today_view() -> dict[str, Any]:
         """The home page: what needs the CEO, who is working, what got done and what is next (today.py)."""
-        return tool_calls.without_gateway_key(cached("today", lambda: today.build_today(
-            settings, sources.herdr.agents(limit=200, screens=False), chat_runs=chat_runs.list(), rate_limits=today_limits.get(),
-            gateway=_bridge_available(), repo=today_repo)))
+        times = today.StageTimes()  # of the whole request: the waits before the build count too
+        built = False
+
+        def build() -> dict[str, Any]:
+            nonlocal built
+            built = True
+            with ThreadPoolExecutor(max_workers=1) as pool:  # the gateway's answer and Herdr's are waited for side by side
+                gateway = pool.submit(times.timed, "gateway", _bridge_available)
+                herdr = times.timed("herdr", lambda: sources.herdr.agents(limit=200, screens=False))
+            return today.build_today(settings, herdr, chat_runs=times.timed("chat runs", chat_runs.list),
+                                     rate_limits=today_limits.get(), gateway=gateway.result(), repo=today_repo,
+                                     times=times)
+
+        document = cached("today", build)
+        answer = times.timed("masking", lambda: tool_calls.without_gateway_key(document))
+        if built:  # a request that took the kept document, or waited for another's build, has no stages to tell
+            times.log_if_slow()
+        return answer
 
     # ------------------------------------------------------------------ progress
     @app.get("/api/progress")
@@ -360,10 +386,14 @@ def create_app(
     # ------------------------------------------------------------------ board
     @app.get("/api/board")
     def board() -> dict[str, Any]:
+        return shared.get("board", _joined_board)
+
+    def _joined_board() -> dict[str, Any]:
         # staff dispatch jobs are joined on each read (board_jobs.py); lanes take _kanban_board(), without them
         kanban = _kanban_board()
         joined = board_jobs.join_board(kanban, settings.company_dir, settings.dispatch_dir,
-                                       agents=lambda: cached("agents:200", lambda: _agents_payload(200)))
+                                       agents=lambda: cached("agents:200", lambda: _agents_payload(200)),
+                                       repos={"console-": today_repo, "heartbeat-": settings.heartbeat_workspace})
         # the join starts its own errors list, so the unreadable boards are added after it
         # the `named-boards` entry stands for a folder, not for one board
         unread = []
@@ -649,6 +679,9 @@ def create_app(
     app.include_router(voice.router)
     app.include_router(vault.router)  # GET /api/vault/*: read-only; see vault.py
     app.include_router(vault_write.router)  # /api/vault/task*: a task's status and undo, off by default; see vault_write.py
+    app.include_router(vault_note_write.router)  # /api/vault/note/{edit,save}: a note's text, off by default; see vault_note_write.py
+    app.include_router(vault_note_new.router)  # /api/vault/note/new{,/undo}: create a note, off by default; see vault_note_new.py
+    app.include_router(questions.router)  # /api/questions: Master Control's questions and their answers; see questions.py
     app.include_router(themes.router)  # /api/themes: saved, imported and generated theme files; see themes.py
     app.include_router(vault_views.router)  # GET /api/obsidian/*: the vault's live views; see vault_views.py
     app.include_router(today_overview.router(settings, cache, today_repo))  # GET /api/today/overview
@@ -660,6 +693,7 @@ def create_app(
     app.include_router(goals.router(settings))  # GET /api/goals: the private goals file, read-only; see goals.py
     app.include_router(replay.router(settings, cache, lambda: sources.herdr.agents(limit=200, screens=False), chat_runs.list))  # GET /api/replay
     app.include_router(handoffs.router(settings, cache, today_repo))  # GET /api/handoffs: who handed work to whom
+    app.include_router(decisions.router(settings, cache))  # GET /api/decisions: what was decided without the CEO
 
     # ------------------------------------------------------------------ root / static (mounted last)
     dist = Path(settings.frontend_dist)
